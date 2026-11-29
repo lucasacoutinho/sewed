@@ -45,6 +45,9 @@ importers:
 
   packages/create:
     devDependencies:
+      '@sewed/core':
+        specifier: workspace:*
+        version: link:../sewed
       '@sewed/react':
         specifier: workspace:*
         version: link:../react
@@ -72,54 +75,54 @@ importers:
       react-dom:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
-      sewed:
-        specifier: workspace:*
-        version: link:../sewed
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
 
   packages/devtools:
     devDependencies:
+      '@sewed/core':
+        specifier: workspace:*
+        version: link:../sewed
       '@sewed/vite':
         specifier: workspace:*
         version: link:../vite
       effect:
         specifier: 4.1.6
         version: 4.1.6
-      sewed:
-        specifier: workspace:*
-        version: link:../sewed
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
 
   packages/forge:
     devDependencies:
+      '@sewed/core':
+        specifier: workspace:*
+        version: link:../sewed
       effect:
         specifier: 4.1.6
         version: 4.1.6
       electron:
         specifier: 45.5.0
         version: 45.5.0
-      sewed:
-        specifier: workspace:*
-        version: link:../sewed
 
   packages/mcp:
     devDependencies:
+      '@sewed/core':
+        specifier: workspace:*
+        version: link:../sewed
       effect:
         specifier: 4.1.6
         version: 4.1.6
       electron:
         specifier: 45.5.0
         version: 45.5.0
-      sewed:
-        specifier: workspace:*
-        version: link:../sewed
 
   packages/react:
     devDependencies:
+      '@sewed/core':
+        specifier: workspace:*
+        version: link:../sewed
       effect:
         specifier: 4.1.6
         version: 4.1.6
@@ -129,9 +132,6 @@ importers:
       react-dom:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
-      sewed:
-        specifier: workspace:*
-        version: link:../sewed
 
   packages/sewed:
     dependencies:

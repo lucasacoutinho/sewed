@@ -6,7 +6,7 @@ React continues to own your interface, and your router handles navigation. Sewed
 
 ## Start from the scaffold
 
-`create-sewed` writes the wiring below into a new directory: shared contracts and slots, a clock worker, a main entry that spawns it and loads one window, the React bootstrap adapter, the Vite integration, and both compiler projects. Until the packages are published, pack them locally and let the scaffolder select the artifacts:
+`@sewed/create` writes the wiring below into a new directory: shared contracts and slots, a clock worker, a main entry that spawns it and loads one window, the React bootstrap adapter, the Vite integration, and both compiler projects. Until the packages are published, pack them locally and let the scaffolder select the artifacts:
 
 ```sh
 pnpm install
@@ -17,7 +17,7 @@ pnpm --dir ../my-app typecheck
 pnpm --dir ../my-app dev
 ```
 
-The local package directory must contain `sewed`, `@sewed/react`, and `@sewed/vite` tarballs named for the same version as `create-sewed`. Missing archives fail before the project is placed, leaving an existing empty destination intact. Paths are resolved from the command's working directory, including paths with spaces; use `--name` if the destination's name is not a valid package name. The generated app references the archives by absolute `file:` paths, so keep the package directory in place for subsequent installs.
+The local package directory must contain `@sewed/core`, `@sewed/react`, and `@sewed/vite` tarballs named for the same version as `@sewed/create`. Missing archives fail before the project is placed, leaving an existing empty destination intact. Paths are resolved from the command's working directory, including paths with spaces; use `--name` if the destination's name is not a valid package name. The generated app references the archives by absolute `file:` paths, so keep the package directory in place for subsequent installs.
 
 ## Read the application in this order
 
@@ -50,7 +50,7 @@ export const ClockProtocol = RpcGroup.make(
 A separate module names the client and declares exactly what the renderer receives:
 
 ```ts title="src/shared/bindings.ts"
-import { Binding } from "sewed";
+import { Binding } from "@sewed/core";
 import { ClockProtocol } from "./contracts.js";
 
 export const Clock = Binding.slot("clock", ClockProtocol);
@@ -61,7 +61,7 @@ The worker's default export is an inert definition. Main starts it, and Sewed bu
 
 ```ts title="src/worker/clock.ts"
 import { Stream } from "effect";
-import * as Worker from "sewed/worker";
+import * as Worker from "@sewed/core/worker";
 import { ClockProtocol } from "../shared/contracts.js";
 
 export default Worker.define(ClockProtocol, (implement) =>
@@ -82,8 +82,8 @@ Main acquires the owner and binds that exact instance to the window. The scaffol
 
 ```ts title="src/main/app.ts"
 import { Effect } from "effect";
-import { Binding, Renderer } from "sewed";
-import { App, BrowserWindow, Worker } from "sewed/main";
+import { Binding, Renderer } from "@sewed/core";
+import { App, BrowserWindow, Worker } from "@sewed/core/main";
 import { Clock, bindings } from "../shared/bindings.js";
 import { ClockProtocol } from "../shared/contracts.js";
 
@@ -147,7 +147,7 @@ The renderer entry supplies the same binding declarations and mounts `<App />` d
 
 ```tsx title="src/renderer/main.tsx"
 import { Cause } from "effect";
-import { Renderer } from "sewed";
+import { Renderer } from "@sewed/core";
 import { mount } from "@sewed/react";
 import { bindings } from "../shared/bindings.js";
 import { App } from "./App.js";
@@ -213,7 +213,7 @@ This application helper runs its input once, preserving its service requirements
 
 ```ts title="src/shared/attempt.ts"
 import { Effect } from "effect";
-import { SewedError } from "sewed";
+import { SewedError } from "@sewed/core";
 
 export type Attempt<A> =
   | { readonly status: "success"; readonly value: A }

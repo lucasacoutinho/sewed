@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Effect, Schema } from "effect";
-import { SewedError } from "sewed";
+import { SewedError } from "@sewed/core";
 
 /** Connection metadata written to disk while a live desktop MCP server is running. */
 export const Discovery = Schema.Struct({

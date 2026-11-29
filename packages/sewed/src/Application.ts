@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import * as Binary from "./Binary.ts";
 import * as Certificate from "./Certificate.ts";
 
-/** Inert schemas for the application surface that `App` in `sewed/main` operates. */
+/** Inert schemas for the application surface that `App` in `@sewed/core/main` operates. */
 
 export const PathName = Schema.Literals([
   "home",

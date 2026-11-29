@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { threadId } from "node:worker_threads";
 import { Effect, Stream } from "effect";
-import { Binding, SewedError } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binding, SewedError } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import {
   binaryProtocol,
   binarySlot,

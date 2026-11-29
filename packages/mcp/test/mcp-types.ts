@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from "effect";
 import { McpServer } from "effect/ai";
 import { Rpc, RpcGroup, RpcSchema } from "effect/rpc";
-import { Binary, type Binding, Capability, MainContext, type WebContents } from "sewed";
+import { Binary, type Binding, Capability, MainContext, type WebContents } from "@sewed/core";
 import * as Mcp from "../src/index.ts";
 import * as McpMain from "../src/main.ts";
 
@@ -94,7 +94,7 @@ export const checkFromOwner = (owner: Binding.Owner<RpcGroup.Rpcs<typeof SampleP
 export const checkCaptureTool = (target: {
   readonly capture: (
     options?: WebContents.CaptureOptions,
-  ) => Effect.Effect<WebContents.Capture, import("sewed").SewedError, MainContext>;
+  ) => Effect.Effect<WebContents.Capture, import("@sewed/core").SewedError, MainContext>;
 }) => {
   const layer = McpMain.captureTool(target);
   const ok: Layer.Layer<never, never, McpServer.McpServer | MainContext> = layer;

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { decodePartition, partitionKey } from "../src/internal/Session.ts";
 
 // `Session.fromPartition` itself calls Electron's own `session.fromPartition` at module scope
-// (`sewed/main` only, real Electron required), so it stays outside plain-Node coverage the way it
+// (`@sewed/core/main` only, real Electron required), so it stays outside plain-Node coverage the way it
 // always has; `partitionKey` is the pure computation `fromPartition` hands that call, and it is
 // exercised directly here — Electron-free, no fake native needed.
 

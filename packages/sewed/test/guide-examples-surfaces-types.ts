@@ -1,8 +1,15 @@
 import { Effect, Layer, Match, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, Dialog, MainContext, Remote, Screen as ScreenData, SewedError } from "sewed";
-import type { Renderer } from "sewed";
+import {
+  Binding,
+  Dialog,
+  MainContext,
+  Remote,
+  Screen as ScreenData,
+  SewedError,
+} from "@sewed/core";
+import type { Renderer } from "@sewed/core";
 import {
   BaseWindow,
   BrowserWindow,
@@ -20,8 +27,8 @@ import {
   WebContentsView,
   WindowControls,
   host,
-} from "sewed/main";
-import type { Session } from "sewed/main";
+} from "@sewed/core/main";
+import type { Session } from "@sewed/core/main";
 
 /**
  * The second file of guide examples, under the rules `guide-examples-types.ts` states: each

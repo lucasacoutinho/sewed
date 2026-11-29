@@ -12,7 +12,7 @@ Main code uses a surface directly. Queries, commands, and streams read like the 
 
 ```ts
 import { Effect, Stream } from "effect";
-import { App, NativeTheme, Notification, PowerMonitor, Shell } from "sewed/main";
+import { App, NativeTheme, Notification, PowerMonitor, Shell } from "@sewed/core/main";
 
 App.run(
   [],
@@ -45,7 +45,7 @@ A renderer never imports Electron. It reaches a surface through a capability mai
 
 ```ts
 // shared/bindings.ts
-import { NativeTheme, Shell, WindowControls } from "sewed";
+import { NativeTheme, Shell, WindowControls } from "@sewed/core";
 export const Theme = NativeTheme.capability.slot;
 export const Links = Shell.capability.slot;
 export const Controls = WindowControls.capability.slot;
@@ -110,7 +110,7 @@ Each surface is one root module and one main module with the same name, plus the
 - `packages/sewed/src/<Surface>.ts` holds only schemas, types, the `protocol` RPC group, and `capability`. It imports nothing from Electron, so shared contract files and renderers can import it. The root entry exports it as a namespace.
 - `packages/sewed/src/internal/<Surface>Policy.ts` holds the surface's rules: a `Core<R>` interface for whatever supplies the platform, and an `operations` function that checks the rules once and returns operations over that core. It imports nothing from Electron, so both layers of the capability and a Node test run the same rules.
 - `packages/sewed/src/internal/<Surface>.ts` supplies the Electron core, exports `native`, and re-exports the root schemas so main code needs one import path. The main entry exports it under the same name.
-- `packages/sewed/src/internal/<Surface>Memory.ts` supplies a stand-in core and exports `memory` through `sewed/testing`. A per-owner surface has none, because its `native` takes the owner as an argument and imports no Electron, so a test supplies the owner itself.
+- `packages/sewed/src/internal/<Surface>Memory.ts` supplies a stand-in core and exports `memory` through `@sewed/core/testing`. A per-owner surface has none, because its `native` takes the owner as an argument and imports no Electron, so a test supplies the owner itself.
 - Surfaces that extend an existing handle extend that handle instead of adding a namespace: web contents extras hang off `window.webContents`, session extras off `Session`, window extras off the window handle and `WindowControls.protocol`.
 
 Names follow Electron's module names, so a reader who knows Electron finds the surface: `NativeTheme`, `PowerMonitor`, `SafeStorage`, `Shell`, `Clipboard`, `Notification`. Sewed keeps its own names only where it already deviates.
@@ -136,7 +136,7 @@ The library deliberately does not expose Electron callbacks, event emitters, nat
 Bodies are not implemented; signatures and rules are the contract.
 
 ```ts
-// sewed (root): Shell.ts
+// @sewed/core (root): Shell.ts
 export const Policy = Schema.Array(UrlRule.Rule);
 export const OpenResult = Schema.Struct({ opened: Schema.Boolean, message: Schema.String });
 export const protocol = RpcGroup.make(
@@ -156,20 +156,20 @@ export interface Options {
 }
 export const capability = Capability.define("shell", protocol);
 
-// sewed/main: internal/Shell.ts
+// @sewed/core/main: internal/Shell.ts
 // The policy travels with this Layer, so a served renderer call obeys the rules a main call does.
 export const native: (
   options: Shell.Options,
 ) => Layer<typeof Shell.capability, SewedError, MainContext>;
 
-// sewed/testing: internal/ShellMemory.ts
+// @sewed/core/testing: internal/ShellMemory.ts
 export const memory: (
   options: Shell.Options,
 ) => Layer<typeof Shell.capability | Testing.Recorder, SewedError>;
 ```
 
 ```ts
-// sewed (root): NativeTheme.ts
+// @sewed/core (root): NativeTheme.ts
 export const Source = Schema.Literals(["system", "light", "dark"]);
 export const State = Schema.Struct({
   source: Source,
@@ -184,7 +184,7 @@ export const protocol = RpcGroup.make(
   Rpc.make("setSource", { payload: { source: Source }, error: SewedError }),
 );
 
-// sewed/main: internal/NativeTheme.ts
+// @sewed/core/main: internal/NativeTheme.ts
 export const state: Stream<NativeTheme.State, SewedError, MainContext>; // replays, follows `updated`
 export const current: Effect<NativeTheme.State, SewedError, MainContext>;
 export const setSource: (source: NativeTheme.Source) => Effect<void, SewedError, MainContext>;
@@ -194,7 +194,7 @@ export const native: (options?: {
 ```
 
 ```ts
-// sewed (root): PowerMonitor.ts
+// @sewed/core (root): PowerMonitor.ts
 export const Event = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("suspend") }),
   Schema.Struct({ kind: Schema.Literal("resume") }),
@@ -223,7 +223,7 @@ export const protocol = RpcGroup.make(
   Rpc.make("events", { success: Event, stream: true, error: SewedError }),
 );
 
-// sewed/main: internal/PowerMonitor.ts
+// @sewed/core/main: internal/PowerMonitor.ts
 export const state: (
   idleThresholdSeconds: number,
 ) => Effect<PowerMonitor.State, SewedError, MainContext>;
@@ -232,7 +232,7 @@ export const native: () => Layer<typeof PowerMonitor.capability, SewedError, Mai
 ```
 
 ```ts
-// sewed (root): Notification.ts
+// @sewed/core (root): Notification.ts
 export const Options = Schema.Struct({
   title: Schema.String,
   body: Schema.optionalKey(Schema.String),
@@ -260,7 +260,7 @@ export const protocol = RpcGroup.make(
   Rpc.make("show", { payload: Options, success: Event, stream: true, error: SewedError }),
 );
 
-// sewed/main: internal/Notification.ts
+// @sewed/core/main: internal/Notification.ts
 export const supported: Effect<boolean, SewedError, MainContext>;
 export const show: (
   options: Notification.Options,
@@ -273,7 +273,7 @@ export const native: () => Layer<typeof Notification.capability, SewedError, Mai
 ```
 
 ```ts
-// sewed (root): Clipboard.ts
+// @sewed/core (root): Clipboard.ts
 export const Format = Schema.Literals(["text", "html", "rtf", "image", "bookmark"]);
 export const Content = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("text"), text: Schema.String }),
@@ -300,7 +300,7 @@ export const protocol = Binary.protocol(
   ),
 );
 
-// sewed/main: internal/Clipboard.ts
+// @sewed/core/main: internal/Clipboard.ts
 export const read: (
   format: Clipboard.Format,
 ) => Effect<Clipboard.Content | null, SewedError, MainContext>;
@@ -313,7 +313,7 @@ export const native: (
 ```
 
 ```ts
-// sewed (root): SafeStorage.ts
+// @sewed/core (root): SafeStorage.ts
 export const Availability = Schema.Struct({
   available: Schema.Boolean,
   backend: Schema.String, // Electron's selected backend name, informational
@@ -321,7 +321,7 @@ export const Availability = Schema.Struct({
 // No protocol: ciphertext and plaintext stay in main. Applications that need renderer access
 // wrap it in their own host with their own contract.
 
-// sewed/main: internal/SafeStorage.ts
+// @sewed/core/main: internal/SafeStorage.ts
 export const availability: Effect<SafeStorage.Availability, SewedError, MainContext>;
 export const encrypt: (value: Redacted<string>) => Effect<Uint8Array, SewedError, MainContext>; // Native when unavailable
 export const decrypt: (bytes: Uint8Array) => Effect<Redacted<string>, SewedError, MainContext>;
@@ -396,7 +396,7 @@ Wave numbers order the work; the shapes say what to copy. "Owner" marks a surfac
 | no Electron API of its own; the `electron` package's own binary, resolved for a launcher                                                                                                                                                                                                      | `resolveElectron({ cwd?, electronPath? })` (`@sewed/vite`)                                                                                                                                                                                                                                                           | resolver function, before Electron starts                       | no                                                        | 16      |
 | `webContents`'s `did-navigate` `httpResponseCode`                                                                                                                                                                                                                                             | `window.webContents.state`'s `ready.httpStatus`                                                                                                                                                                                                                                                                      | state stream field                                              | no                                                        | 18      |
 | `webContents.capturePage`'s and a guest tab's own image size                                                                                                                                                                                                                                  | `WebContents.Capture` (`window.webContents.capture`, a guest tab's `capture`)                                                                                                                                                                                                                                        | query returning a struct                                        | no                                                        | 18      |
-| `nativeImage` decode, resize, encode                                                                                                                                                                                                                                                          | `Image.decode`, `resize`, `encode` (`sewed/main`); `Image.Bitmap`, `Layer`, `compose` (`sewed`)                                                                                                                                                                                                                      | inert schema, pure function, query                              | no                                                        | 18      |
+| `nativeImage` decode, resize, encode                                                                                                                                                                                                                                                          | `Image.decode`, `resize`, `encode` (`@sewed/core/main`); `Image.Bitmap`, `Layer`, `compose` (`@sewed/core`)                                                                                                                                                                                                          | inert schema, pure function, query                              | no                                                        | 18      |
 | `MenuItemConstructorOptions.role`, every role but `shareMenu`, and a submenu carrying one                                                                                                                                                                                                     | `Menu.Role.role`, `Menu.ApplicationSubmenu.role`                                                                                                                                                                                                                                                                     | inert schema, command                                           | no                                                        | 19      |
 | `Dock.setIcon`                                                                                                                                                                                                                                                                                | `App.dock.setIcon`                                                                                                                                                                                                                                                                                                   | command, platform-gated with `Native` elsewhere                 | no                                                        | 19      |
 | permission check/request handlers' `mediaType`/`mediaTypes`                                                                                                                                                                                                                                   | `Decidables.Session.Permission`'s `mediaTypes`, `Permission.Rule.mediaTypes`                                                                                                                                                                                                                                         | decidable event field, policy rule                              | no                                                        | 19      |

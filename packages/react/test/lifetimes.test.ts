@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { Cause, Context, Deferred, Effect, Stream } from "effect";
-import { SewedError } from "sewed";
+import { SewedError } from "@sewed/core";
 import * as Action from "../src/internal/Action.ts";
 import * as Connection from "../src/internal/Connection.ts";
 import * as Streams from "../src/internal/Stream.ts";

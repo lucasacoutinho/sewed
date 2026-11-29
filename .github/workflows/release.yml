@@ -78,13 +78,13 @@ jobs:
 
           # Publish base package first, then scoped dependents and scaffolder.
           for spec in \
-            "sewed:sewed-${version}.tgz" \
+            "@sewed/core:sewed-core-${version}.tgz" \
             "@sewed/devtools:sewed-devtools-${version}.tgz" \
             "@sewed/forge:sewed-forge-${version}.tgz" \
             "@sewed/mcp:sewed-mcp-${version}.tgz" \
             "@sewed/react:sewed-react-${version}.tgz" \
             "@sewed/vite:sewed-vite-${version}.tgz" \
-            "create-sewed:create-sewed-${version}.tgz"; do
+            "@sewed/create:sewed-create-${version}.tgz"; do
             name="${spec%%:*}"
             tarball="./release/${spec#*:}"
             test -s "$tarball"

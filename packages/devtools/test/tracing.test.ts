@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Layer, Schema, Tracer } from "effect";
 import { DevToolsClient } from "effect/devtools";
-import { Diagnostics } from "sewed";
+import { Diagnostics } from "@sewed/core";
 import { observeAttributes, traceStore } from "../lib/tracing.js";
 
 test("an unfinished upstream RPC span exposes its binding attributes", async () => {

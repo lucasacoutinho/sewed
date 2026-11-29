@@ -1,6 +1,6 @@
 import { Effect, Scope } from "effect";
-import { MainContext, Renderer, SewedError, WebContents, WindowControls } from "sewed";
-import { BaseWindow, BrowserWindow, ImageView, View, WebContentsView } from "sewed/main";
+import { MainContext, Renderer, SewedError, WebContents, WindowControls } from "@sewed/core";
+import { BaseWindow, BrowserWindow, ImageView, View, WebContentsView } from "@sewed/core/main";
 
 const baseOptions: BaseWindow.Options = { width: 1000, height: 700, show: false };
 const viewOptions: WebContentsView.Options = {};

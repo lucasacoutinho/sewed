@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Session } from "electron";
 import { Effect, Schema } from "effect";
-import { Net } from "sewed";
+import { Net } from "@sewed/core";
 import * as ProtocolSchemas from "../src/Protocol.ts";
 import * as Testing from "../src/Testing.ts";
 import * as Protocol from "../src/internal/Protocol.ts";

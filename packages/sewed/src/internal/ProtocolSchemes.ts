@@ -10,7 +10,7 @@ import * as StandardSchemes from "./StandardSchemes.ts";
  * `protocol` values at module scope. Kept apart from `internal/Protocol.ts` (`serve`, `handle`,
  * `serveWeb`, `handleWeb`, scheme validation) so that module stays importable under plain Node —
  * this one imports back from it (`validateScheme`, `protocolError`), never the reverse, and
- * `ProtocolMain.ts` is the only file that combines both into `sewed/main`'s own `Protocol`.
+ * `ProtocolMain.ts` is the only file that combines both into `@sewed/core/main`'s own `Protocol`.
  */
 const startupError = (message: string, cause?: unknown) =>
   new SewedError({ code: "Startup", message, ...(cause === undefined ? {} : { cause }) });

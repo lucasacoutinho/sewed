@@ -504,7 +504,7 @@ export const gate = (native: Session, refuses: Gate): (() => void) => {
  * name the scope at the call site is what keeps that visible — as the `Rules<R>` bundle this
  * replaces did. Which decidables are stages, what a filter selects, and the wrapper that makes a
  * decider answer {@link Decision.Pass} for a request its own filter does not select all live in
- * `internal/RequestStages.ts`, which has no Electron in it, so `sewed/testing`'s owner stand-in
+ * `internal/RequestStages.ts`, which has no Electron in it, so `@sewed/core/testing`'s owner stand-in
  * applies a feature's filter with this same code. The union filter above is only Electron's half of
  * the same question.
  *

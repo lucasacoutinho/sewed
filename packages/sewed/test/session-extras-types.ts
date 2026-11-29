@@ -16,9 +16,9 @@ import {
   SessionStorage,
   SewedError,
   WebRequest,
-} from "sewed";
-import { Capability, Cookies, Session } from "sewed/main";
-import * as Testing from "sewed/testing";
+} from "@sewed/core";
+import { Capability, Cookies, Session } from "@sewed/core/main";
+import * as Testing from "@sewed/core/testing";
 
 class Audit extends Context.Service<Audit, { readonly note: (line: string) => void }>()(
   "session-extras/Audit",

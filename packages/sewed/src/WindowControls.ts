@@ -231,7 +231,7 @@ export const protocol = RpcGroup.make(
 
 /**
  * One window's controls as one capability. Unlike the ambient surfaces, this one belongs to an
- * owner: `WindowControls.native(window)` in `sewed/main` carries the window it was built for, so
+ * owner: `WindowControls.native(window)` in `@sewed/core/main` carries the window it was built for, so
  * every operation reaches that window and no other. `Capability.client` reaches it from a
  * document, and serving it twice for two windows gives two owners over this one protocol.
  */

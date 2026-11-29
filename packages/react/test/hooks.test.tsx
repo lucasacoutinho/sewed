@@ -4,7 +4,7 @@ import * as React from "react";
 import { renderToString } from "react-dom/server";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, SewedError } from "sewed";
+import { Binding, SewedError } from "@sewed/core";
 import * as Action from "../src/internal/Action.ts";
 import type * as Connection from "../src/internal/Connection.ts";
 import { RuntimeProvider, useAction, useClient, useResource, useStream } from "../src/index.ts";

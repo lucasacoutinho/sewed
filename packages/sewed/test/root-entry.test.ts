@@ -58,7 +58,7 @@ const electronModules = (modules: ReadonlyMap<string, string>) =>
 
 // `host` builds an RPC server and requires `MainContext`, which none of these runtimes can
 // provide, and only main may touch Electron. `Capability.serve` builds a server too, which is why
-// it lives in `internal/CapabilityServe.ts` behind `sewed/main` rather than beside `define` and
+// it lives in `internal/CapabilityServe.ts` behind `@sewed/core/main` rather than beside `define` and
 // `client`: every capability's root module imports `Capability.ts` to define its contract, so a
 // server reachable from there entered the bundle of every renderer that bound any surface.
 // Every test here asserts a negative, and a negative passes trivially when the walk found almost
@@ -66,9 +66,9 @@ const electronModules = (modules: ReadonlyMap<string, string>) =>
 // directly: if the walk stopped at the entry's own imports, that module is absent and the test
 // fails. `size > 1` is the floor; the named module is what proves the graph was really traversed.
 const runtimeEntries = [
-  { entry: "sewed", file: "index.ts", traversed: "Binding.ts" },
-  { entry: "sewed/worker", file: "WorkerApi.ts", traversed: "Runtime.ts" },
-  { entry: "sewed/utility", file: "UtilityApi.ts", traversed: "Runtime.ts" },
+  { entry: "@sewed/core", file: "index.ts", traversed: "Binding.ts" },
+  { entry: "@sewed/core/worker", file: "WorkerApi.ts", traversed: "Runtime.ts" },
+  { entry: "@sewed/core/utility", file: "UtilityApi.ts", traversed: "Runtime.ts" },
 ] as const;
 
 for (const { entry, file, traversed } of runtimeEntries) {
@@ -88,37 +88,40 @@ for (const { entry, file, traversed } of runtimeEntries) {
   });
 }
 
-// `sewed/testing` is the one entry with a different rule. It may reach the RPC server, because
+// `@sewed/core/testing` is the one entry with a different rule. It may reach the RPC server, because
 // `Testing.host` and `Testing.layer` exist to run one in process, but it must reach no Electron:
 // the testing guide promises a Node test can import it without starting Electron.
-test("sewed/testing hosts in process and still reaches no Electron", () => {
+test("@sewed/core/testing hosts in process and still reaches no Electron", () => {
   const modules = reachableFrom("Testing.ts");
   const files = named([...modules.keys()]);
   assert.ok(modules.size > 1, "the walk found no modules, so it proves nothing");
-  assert.ok(files.includes("Host.ts"), "sewed/testing hosts in process");
+  assert.ok(files.includes("Host.ts"), "@sewed/core/testing hosts in process");
   // `Testing.ts` imports `Host.ts` directly, so that assertion alone proves only one hop. The
   // transport a host opens sits beneath `Host.ts` and is not a direct import of this entry.
   assert.ok(
     files.includes(join("internal", "Transport.ts")),
-    "sewed/testing reaches internal/Transport.ts only through Host.ts, so its absence means the walk did not traverse",
+    "@sewed/core/testing reaches internal/Transport.ts only through Host.ts, so its absence means the walk did not traverse",
   );
-  assert.deepEqual(electronModules(modules), [], "sewed/testing must not reach Electron");
+  assert.deepEqual(electronModules(modules), [], "@sewed/core/testing must not reach Electron");
 });
 
 test("the main entry does reach what the other entries may not", () => {
   const modules = reachableFrom("main.ts");
   const files = named([...modules.keys()]);
   assert.ok(modules.size > 1, "the walk found no modules, so it proves nothing");
-  assert.ok(files.includes("Host.ts"), "sewed/main owns host");
+  assert.ok(files.includes("Host.ts"), "@sewed/core/main owns host");
   assert.ok(
     files.includes(join("internal", "CapabilityServe.ts")),
-    "sewed/main owns Capability.serve",
+    "@sewed/core/main owns Capability.serve",
   );
   // Reached through `BrowserWindow.ts`, never directly, so a graph that stopped at main's own
   // imports would not contain it.
   assert.ok(
     files.includes(join("internal", "Window.ts")),
-    "sewed/main reaches internal/Window.ts only indirectly, so its absence means the walk did not traverse",
+    "@sewed/core/main reaches internal/Window.ts only indirectly, so its absence means the walk did not traverse",
   );
-  assert.ok(electronModules(modules).length > 0, "sewed/main owns the Electron implementations");
+  assert.ok(
+    electronModules(modules).length > 0,
+    "@sewed/core/main owns the Electron implementations",
+  );
 });

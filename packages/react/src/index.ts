@@ -9,8 +9,8 @@ import {
 import type { DependencyList, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Cause, Context, Effect, Scope, Stream } from "effect";
-import { Binding, Capability, ClientContext, SewedError } from "sewed";
-import type { RendererContext } from "sewed";
+import { Binding, Capability, ClientContext, SewedError } from "@sewed/core";
+import type { RendererContext } from "@sewed/core";
 import type { Rpc } from "effect/rpc";
 import * as Action from "./internal/Action.ts";
 import * as Connection from "./internal/Connection.ts";

@@ -69,7 +69,7 @@ try {
         readFileSync(join(root, file)),
         `${pkg.name}: stale ${file}`,
       );
-    if (pkg.name === "sewed") {
+    if (pkg.name === "@sewed/core") {
       assert.deepEqual(
         readdirSync(join(packed, "docs")).sort(),
         readdirSync(join(root, "docs")).sort(),
@@ -82,7 +82,7 @@ try {
         );
     }
   }
-  run("tar", ["-xzf", tarballOf("create-sewed"), "-C", toolsDirectory]);
+  run("tar", ["-xzf", tarballOf("@sewed/create"), "-C", toolsDirectory]);
   run(process.execPath, [
     join(toolsDirectory, "package", "bin", "create-sewed.mjs"),
     consumerDirectory,
@@ -98,7 +98,7 @@ try {
   const devDependencies = (manifest.devDependencies ??= {});
   for (const [name, tarball] of tarballs) {
     if (
-      name !== "create-sewed" &&
+      name !== "@sewed/create" &&
       dependencies[name] === undefined &&
       devDependencies[name] === undefined
     )
@@ -108,10 +108,10 @@ try {
   const effectVersion = dependencies.effect;
   assert.ok(effectVersion !== undefined, "Scaffold must declare Effect");
   for (const profile of [
-    { name: "core", packages: ["sewed"] },
+    { name: "core", packages: ["@sewed/core"] },
     { name: "vite", packages: ["@sewed/vite"] },
-    { name: "devtools", packages: ["sewed", "@sewed/devtools"] },
-    { name: "mcp", packages: ["sewed", "@sewed/mcp"] },
+    { name: "devtools", packages: ["@sewed/core", "@sewed/devtools"] },
+    { name: "mcp", packages: ["@sewed/core", "@sewed/mcp"] },
   ]) {
     const directory = join(temporaryDirectory, `${profile.name}-consumer`);
     cpSync(join(root, "scripts", "test", "fixtures", "consumer"), directory, {
@@ -158,7 +158,7 @@ import { fileURLToPath } from "node:url";
 const entries = ${JSON.stringify(entries)};
 for (const entry of entries) {
   assert.ok(statSync(fileURLToPath(import.meta.resolve(entry))).isFile(), entry);
-  if (!["sewed/main", "sewed/preload", "@sewed/forge"].includes(entry)) await import(entry);
+  if (!["@sewed/core/main", "@sewed/core/preload", "@sewed/forge"].includes(entry)) await import(entry);
 }
 console.log("Resolved all " + entries.length + " public exports; imported every Node-compatible entry.");
 `,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Context, Effect } from "effect";
-import { Renderer, RendererContext, SewedError } from "sewed";
+import { Renderer, RendererContext, SewedError } from "@sewed/core";
 import * as Connection from "../src/internal/Connection.ts";
 import { connect } from "../src/index.ts";
 

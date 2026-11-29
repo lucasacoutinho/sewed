@@ -6,7 +6,7 @@ Acquiring the resource installs the menu. The stream delivers future custom sele
 
 ```ts
 import { Effect, Match, Stream } from "effect";
-import { App, BrowserWindow } from "sewed/main";
+import { App, BrowserWindow } from "@sewed/core/main";
 
 App.run(
   [],
@@ -46,7 +46,7 @@ The command deliberately targets the captured window owner. Using it after that 
 
 ## Data and boundaries
 
-`Menu.ApplicationOptions`, `Menu.ApplicationItem`, and `Menu.Selection` are inert schemas from `sewed`. Menu installation is `App.menu` in `sewed/main`, a scoped main resource; its `selections` stream carries no requirement of its own because the handle was acquired under `MainContext`. React and worker programs cannot observe it directly. To forward selections to a renderer, keep a main-owned observer and expose its data through a host and explicit binding. The renderer's subscription then owns only its transport connection.
+`Menu.ApplicationOptions`, `Menu.ApplicationItem`, and `Menu.Selection` are inert schemas from `@sewed/core`. Menu installation is `App.menu` in `@sewed/core/main`, a scoped main resource; its `selections` stream carries no requirement of its own because the handle was acquired under `MainContext`. React and worker programs cannot observe it directly. To forward selections to a renderer, keep a main-owned observer and expose its data through a host and explicit binding. The renderer's subscription then owns only its transport connection.
 
 Top-level items are labeled submenus or standard menu roles: `appMenu`, `fileMenu`, `editMenu`, `viewMenu`, and `windowMenu`. Submenus accept commands, checkboxes, radio items, separators, nested submenus, and supported native roles. Custom IDs are nonempty and unique across the entire tree. Menus are nonempty and cannot contain only separators. Checkbox and radio items require an initial `checked` value. Options are decoded and copied at startup; later mutation does not update the menu.
 

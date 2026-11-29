@@ -61,7 +61,7 @@ export interface Options {
 }
 
 /**
- * The whole shell surface as one capability: `Shell.native` in `sewed/main` carries the policy,
+ * The whole shell surface as one capability: `Shell.native` in `@sewed/core/main` carries the policy,
  * `Capability.client` reaches it from a document, and `Testing.Shell.memory` stands in for tests.
  */
 export const capability = Capability.define("shell", protocol);
@@ -75,7 +75,7 @@ export const capability = Capability.define("shell", protocol);
  * This is a plain, inert service declaration: it carries no Electron and no `node:` import, so it
  * is fine to declare here alongside {@link capability}, in a module every runtime can import. What
  * is privileged is a Layer that can ever produce a live instance of it — only `Shell.native` (in
- * `sewed/main`) and `Testing.Shell.memory` build one, each from the very `operations` call that
+ * `@sewed/core/main`) and `Testing.Shell.memory` build one, each from the very `operations` call that
  * checks every shell operation, so a grant is never a second, drifting copy of the containment
  * rule. `Grants` is a separate service from {@link capability}: `Capability.serve` only ever serves
  * a capability's own protocol, so a document bound to the shell has no route to widen its own

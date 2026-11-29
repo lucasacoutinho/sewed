@@ -31,7 +31,7 @@ let succeeded = false;
 try {
   run(process.execPath, [join(root, "scripts/release.mjs"), "pack", tarballs]);
   mkdirSync(tools);
-  run("tar", ["-xzf", join(tarballs, `create-sewed-${version}.tgz`), "-C", tools]);
+  run("tar", ["-xzf", join(tarballs, `sewed-create-${version}.tgz`), "-C", tools]);
   stage = "scaffold";
   run(
     process.execPath,
@@ -66,8 +66,8 @@ try {
     `import assert from "node:assert/strict";
 import { threadId } from "node:worker_threads";
 import { Effect, Stream } from "effect";
-import { Binding } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binding } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import { Clock } from "./dist/shared/bindings.js";
 import { ClockProtocol } from "./dist/shared/contracts.js";
 

@@ -1,6 +1,6 @@
 import { Context, Deferred, Effect, Schema, SchemaGetter } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, SewedError } from "sewed";
+import { Binding, SewedError } from "@sewed/core";
 
 export const Encoding = Context.Service<
   "walkthrough/Encoding",

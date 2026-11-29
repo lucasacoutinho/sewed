@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { Effect, Fiber, Schema, Stream } from "effect";
-import { Diagnostics } from "sewed";
+import { Diagnostics } from "@sewed/core";
 import { Sink } from "../lib/internal/Diagnostics.js";
 import { forwardDiagnostics, FromWorker } from "../lib/internal/WorkerBindings.js";
 

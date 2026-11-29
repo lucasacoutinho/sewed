@@ -10,7 +10,7 @@ import {
   SewedError,
   WebContents,
   WebRequest,
-} from "sewed";
+} from "@sewed/core";
 import {
   App,
   BrowserWindow,
@@ -21,9 +21,9 @@ import {
   Protocol,
   Session,
   View,
-} from "sewed/main";
-import type { GuestView } from "sewed/main";
-import * as Testing from "sewed/testing";
+} from "@sewed/core/main";
+import type { GuestView } from "@sewed/core/main";
+import * as Testing from "@sewed/core/testing";
 
 /**
  * Guide examples are not type-checked where they are written. This file holds the **natural

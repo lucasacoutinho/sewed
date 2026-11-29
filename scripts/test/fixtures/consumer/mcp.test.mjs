@@ -14,7 +14,7 @@ const PingProtocol = RpcGroup.make(
 test("MCP server runs without Electron, Vite, or React installed", async () => {
   absent({
     packages: ["electron", "vite", "@sewed/vite", "react"],
-    entries: ["sewed", "@sewed/mcp", "@sewed/mcp/main"],
+    entries: ["@sewed/core", "@sewed/mcp", "@sewed/mcp/main"],
   });
   const access = Mcp.policy({ initial: "read-only" });
   await Effect.runPromise(

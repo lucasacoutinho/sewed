@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Binary, Binding, Capability, SewedError } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binary, Binding, Capability, SewedError } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import {
   Cause,
   Context,

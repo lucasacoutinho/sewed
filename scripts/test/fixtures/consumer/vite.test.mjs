@@ -6,7 +6,7 @@ import { absent } from "./absent.mjs";
 
 test("the standalone Vite helper and plugin definition need no optional peers", () => {
   absent({
-    packages: ["electron", "vite", "typescript", "effect", "sewed", "react"],
+    packages: ["electron", "vite", "typescript", "effect", "@sewed/core", "react"],
     entries: ["@sewed/vite"],
   });
   assert.equal(

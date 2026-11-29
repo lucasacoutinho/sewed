@@ -1,7 +1,7 @@
 import { isMainThread, threadId } from "node:worker_threads";
 import { Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Worker from "sewed/worker";
+import * as Worker from "@sewed/core/worker";
 
 export const MathWorkerProtocol = RpcGroup.make(
   Rpc.make("where", {

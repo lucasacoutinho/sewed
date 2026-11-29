@@ -12,7 +12,7 @@ import * as WebRequest from "../WebRequest.ts";
  *
  * It is a module of its own because both doors need all three and only one of them has a native
  * session. `internal/WebRequest.ts` adds the native half — the listeners, the union filter, and
- * upload assembly — and `sewed/testing`'s owner stand-in adds nothing, so a feature's filter is
+ * upload assembly — and `@sewed/core/testing`'s owner stand-in adds nothing, so a feature's filter is
  * exercised in a Node test by the same code that applies it in production. Body *assembly* stays
  * native: it reads Electron's `uploadData` off the request listener's own details, so a test hands
  * its decider the `body` it wants it to see instead.

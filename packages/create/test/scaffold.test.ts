@@ -55,7 +55,7 @@ test("create-sewed writes a complete project named after its directory", () => {
       readonly devDependencies: Record<string, string>;
     };
     assert.equal(manifest.name, "clock-app");
-    assert.equal(manifest.dependencies["sewed"], own.version);
+    assert.equal(manifest.dependencies["@sewed/core"], own.version);
     assert.equal(manifest.dependencies["@sewed/react"], own.version);
     assert.equal(manifest.devDependencies["@sewed/vite"], own.version);
   } finally {
@@ -130,7 +130,7 @@ test("an invalid local archive preserves the existing destination and its mode",
     const mode = statSync(target).mode;
     const archives = join(root, "packages");
     mkdirSync(archives);
-    mkdirSync(join(archives, `sewed-${own.version}.tgz`));
+    mkdirSync(join(archives, `sewed-core-${own.version}.tgz`));
     const result = spawnSync(process.execPath, [bin, target, "--local-packages", archives], {
       encoding: "utf8",
     });

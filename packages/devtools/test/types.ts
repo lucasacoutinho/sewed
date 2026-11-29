@@ -1,8 +1,8 @@
 import { Effect, Layer } from "effect";
 import type { Scope } from "effect";
 import { DevTools as EffectDevTools } from "effect/devtools";
-import { MainContext, RendererContext, SewedError } from "sewed";
-import { BrowserWindow } from "sewed/main";
+import { MainContext, RendererContext, SewedError } from "@sewed/core";
+import { BrowserWindow } from "@sewed/core/main";
 import * as DevTools from "../lib/index.js";
 import { sewedDevTools } from "../lib/vite.js";
 

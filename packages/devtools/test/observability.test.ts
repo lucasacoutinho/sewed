@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Option, Stream } from "effect";
-import { Diagnostics } from "sewed";
-import * as Testing from "sewed/testing";
+import { Diagnostics } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 
 test("forwarded running spans include ownership before their stream ends", async () => {
   await Effect.runPromise(

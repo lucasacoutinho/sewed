@@ -1,6 +1,6 @@
 {
-  "name": "sewed",
-  "version": "0.0.0-prototype.54",
+  "name": "@sewed/core",
+  "version": "0.0.0-prototype.55",
   "description": "Electron applications as Effects",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {

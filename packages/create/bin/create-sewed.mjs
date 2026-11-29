@@ -76,7 +76,7 @@ const localDependencies = (source, directory, version) => {
     if (dependencies === undefined) continue;
     if (!isRecord(dependencies)) throw new Error(`Scaffold ${field} must contain an object`);
     for (const name of Object.keys(dependencies)) {
-      if (name !== "sewed" && !name.startsWith("@sewed/")) continue;
+      if (!name.startsWith("@sewed/")) continue;
       const archive = resolve(
         directory,
         `${name.replace(/^@/, "").replaceAll("/", "-")}-${version}.tgz`,
@@ -105,7 +105,7 @@ export const scaffold = ({ directory, name, localPackages }) => {
     typeof own.version !== "string" ||
     own.version === ""
   )
-    throw new Error("create-sewed package.json requires a version string");
+    throw new Error("@sewed/create package.json requires a version string");
   const localManifest =
     localPackages === undefined
       ? undefined

@@ -4,8 +4,8 @@ import * as React from "react";
 import { renderToString } from "react-dom/server";
 import { Effect, Exit, Schema, Scope, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, Capability, SewedError } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binding, Capability, SewedError } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import { store } from "../src/testing.ts";
 import { RuntimeProvider, useCapability, useClient } from "../src/index.ts";
 

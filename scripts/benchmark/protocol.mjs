@@ -1,7 +1,7 @@
 import { Effect, Schema, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binary, Binding, SewedError } from "sewed";
-import * as Worker from "sewed/worker";
+import { Binary, Binding, SewedError } from "@sewed/core";
+import * as Worker from "@sewed/core/worker";
 
 export const configuration = Object.freeze({
   warmups: 2,

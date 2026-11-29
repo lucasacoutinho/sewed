@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { ContentTracing, NetLog, PowerSaveBlocker } from "sewed";
+import { ContentTracing, NetLog, PowerSaveBlocker } from "@sewed/core";
 
 test("operation schemas keep their closed sets and bounds", () => {
   const kind = Schema.decodeUnknownExit(PowerSaveBlocker.Kind);

@@ -5,7 +5,7 @@ Run an RPC owner in an Electron utility process with `Utility`. Define its handl
 Utility entries use file URLs and the same protocol and handler-layer checks as workers. Their runtime service is `UtilityContext`.
 
 ```ts
-import * as Utility from "sewed/utility";
+import * as Utility from "@sewed/core/utility";
 import { Protocol } from "../shared/protocol.js";
 
 export default Utility.define(Protocol, (implement) =>
@@ -19,8 +19,8 @@ The main program chooses the owner and supplies its bindings:
 
 ```ts
 import { Effect } from "effect";
-import { Binding } from "sewed";
-import { App, Utility } from "sewed/main";
+import { Binding } from "@sewed/core";
+import { App, Utility } from "@sewed/core/main";
 import { Compute, Protocol } from "../shared/protocol.js";
 
 App.run(

@@ -1,5 +1,5 @@
 import { Cause, Effect, Exit, Stream } from "effect";
-import type { SewedError } from "sewed";
+import type { SewedError } from "@sewed/core";
 import type { ActionServices, Services } from "./Action.ts";
 import * as Connection from "./Connection.ts";
 import * as Store from "./Store.ts";

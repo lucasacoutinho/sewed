@@ -1,6 +1,6 @@
 import { Match, Option, Tracer } from "effect";
 import type { DevToolsSchema } from "effect/devtools";
-import { Diagnostics } from "sewed";
+import { Diagnostics } from "@sewed/core";
 import type { Health, Span } from "./model.ts";
 
 type Observation = Diagnostics.Observation;

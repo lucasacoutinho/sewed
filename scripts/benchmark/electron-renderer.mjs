@@ -1,5 +1,5 @@
 import { Cause, Effect, Schema } from "effect";
-import { Binding, Renderer } from "sewed";
+import { Binding, Renderer } from "@sewed/core";
 import {
   binarySlot,
   configuration,

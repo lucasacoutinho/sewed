@@ -5,8 +5,8 @@ import {
   MainContext,
   Protocol as ProtocolContract,
   SewedError,
-} from "sewed";
-import { App, Download, Protocol, Session } from "sewed/main";
+} from "@sewed/core";
+import { App, Download, Protocol, Session } from "@sewed/core/main";
 
 class HandlerService extends Context.Service<HandlerService, { readonly body: string }>()(
   "session-resources/HandlerService",
@@ -99,7 +99,7 @@ App.run([Protocol.declare(scheme)], Effect.void);
 // @ts-expect-error registerSchemes is no longer public; Protocol.declare is the only door.
 Protocol.registerSchemes([scheme]);
 
-// Shared contracts expose definitions only. Native acquisition stays in `sewed/main`.
+// Shared contracts expose definitions only. Native acquisition stays in `@sewed/core/main`.
 // @ts-expect-error Renderer-safe Download has no native start operation.
 DownloadContract.start({} as Session.Handle, options);
 // @ts-expect-error Renderer-safe Protocol has no native handler operation.

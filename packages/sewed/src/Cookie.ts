@@ -77,7 +77,7 @@ export const protocol = RpcGroup.make(
 );
 
 /**
- * A session's cookies as one capability: `Cookies.native(session, policy)` in `sewed/main` carries
+ * A session's cookies as one capability: `Cookies.native(session, policy)` in `@sewed/core/main` carries
  * the origin policy for one acquired session, `Capability.client` reaches it from a document, and
  * `Testing.Cookies.memory` stands in for tests.
  */

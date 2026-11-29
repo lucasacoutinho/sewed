@@ -1,6 +1,6 @@
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import type { Scope } from "effect";
-import type { SewedError } from "sewed";
+import type { SewedError } from "@sewed/core";
 import * as Connection from "./Connection.ts";
 import * as ScopedRun from "./ScopedRun.ts";
 import { subscribers } from "./Store.ts";

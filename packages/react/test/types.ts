@@ -9,8 +9,8 @@ import {
   Renderer,
   SewedError,
   WorkerContext,
-} from "sewed";
-import { App, BrowserWindow, Session } from "sewed/main";
+} from "@sewed/core";
+import { App, BrowserWindow, Session } from "@sewed/core/main";
 import * as ReactModule from "../lib/index.js";
 import { store as makeTestingStore } from "../lib/testing.js";
 import {

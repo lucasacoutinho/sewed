@@ -23,7 +23,7 @@ export type {
 // test can import it directly under plain Node. `declare`'s own registration (`app.isReady()`,
 // `protocol.registerSchemesAsPrivileged`) lives in `ProtocolSchemes.ts`, which imports back from
 // here (`validateScheme`, `protocolError`) rather than the reverse, so nothing here ever pulls
-// Electron in; `ProtocolMain.ts` is the one place that combines both for `sewed/main`'s own barrel.
+// Electron in; `ProtocolMain.ts` is the one place that combines both for `@sewed/core/main`'s own barrel.
 const schemePattern = /^[a-z][a-z0-9+.-]*$/;
 const reservedSchemes = new Set([
   "about",

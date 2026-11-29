@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Worker from "sewed/worker";
+import * as Worker from "@sewed/core/worker";
 
 export const CrashProtocol = RpcGroup.make(Rpc.make("crash"));
 export default Worker.define(CrashProtocol, (implement) =>

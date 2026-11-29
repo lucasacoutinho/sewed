@@ -75,7 +75,7 @@ export const protocol = RpcGroup.make(
 );
 
 /**
- * The whole notification surface as one capability: `Notification.native` in `sewed/main` provides
+ * The whole notification surface as one capability: `Notification.native` in `@sewed/core/main` provides
  * it, `Capability.client` reaches it from a document, and `Testing.Notification.memory` stands in
  * for tests. The surface carries no policy; the options are checked on every call.
  */

@@ -1,16 +1,16 @@
 import { Effect, Schema, Stream } from "effect";
 import { HttpClient } from "effect/http";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binary, Binding, Capability, Diagnostics, SewedError } from "sewed";
-import { Capability as Serving, Net, Utility, Worker } from "sewed/main";
-import type { Session } from "sewed/main";
-import * as UtilityDefinition from "sewed/utility";
-import * as WorkerDefinition from "sewed/worker";
+import { Binary, Binding, Capability, Diagnostics, SewedError } from "@sewed/core";
+import { Capability as Serving, Net, Utility, Worker } from "@sewed/core/main";
+import type { Session } from "@sewed/core/main";
+import * as UtilityDefinition from "@sewed/core/utility";
+import * as WorkerDefinition from "@sewed/core/worker";
 
 /**
  * The third file of guide examples, under the rules `guide-examples-types.ts` states. These are
  * the guides for bindings, workers, utility processes, binary transport and operations. One more
- * liberty here: a guide imports `sewed/worker` and `sewed/main` both as `Worker` in different
+ * liberty here: a guide imports `@sewed/core/worker` and `@sewed/core/main` both as `Worker` in different
  * files, so the definition side is named `WorkerDefinition` (and `UtilityDefinition`) in this one.
  */
 

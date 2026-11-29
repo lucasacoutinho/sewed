@@ -95,8 +95,8 @@ try {
       ),
     ]),
   );
-  const created = tarballs.get("create-sewed");
-  assert.ok(created !== undefined, "no packed create-sewed");
+  const created = tarballs.get("@sewed/create");
+  assert.ok(created !== undefined, "no packed @sewed/create");
   run("tar", ["-xzf", created, "-C", toolsDirectory]);
   run(process.execPath, [
     join(toolsDirectory, "package", "bin", "create-sewed.mjs"),

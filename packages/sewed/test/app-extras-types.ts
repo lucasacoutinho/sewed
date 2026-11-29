@@ -9,8 +9,8 @@ import {
   Permission,
   Renderer,
   SewedError,
-} from "sewed";
-import { App, CommandLine, Gpu } from "sewed/main";
+} from "@sewed/core";
+import { App, CommandLine, Gpu } from "@sewed/core/main";
 
 const entry = Renderer.entry(new URL("file:///renderer.html"), { bindings: [] });
 

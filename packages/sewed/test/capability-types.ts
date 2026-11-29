@@ -1,8 +1,8 @@
 import { Context, Effect, Layer, Schema, Scope } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, Capability, ClientContext, MainContext, Renderer, SewedError } from "sewed";
-import { BrowserWindow, Capability as MainCapability } from "sewed/main";
-import * as Testing from "sewed/testing";
+import { Binding, Capability, ClientContext, MainContext, Renderer, SewedError } from "@sewed/core";
+import { BrowserWindow, Capability as MainCapability } from "@sewed/core/main";
+import * as Testing from "@sewed/core/testing";
 
 const Protocol = RpcGroup.make(
   Rpc.make("double", { payload: { value: Schema.Finite }, success: Schema.Finite }),
@@ -89,7 +89,7 @@ const declaredEntry = Renderer.entry(url, { bindings: [Capability.declaration(Ca
 const typedDeclaration: Renderer.Entry<typeof Calculator.key> = declaredEntry;
 void typedDeclaration;
 
-// `serve` builds an RPC server and requires `MainContext`, so it lives behind `sewed/main` beside
+// `serve` builds an RPC server and requires `MainContext`, so it lives behind `@sewed/core/main` beside
 // `host`. The root entry a renderer imports must not reach it, and every capability's root module
 // imports `Capability.ts`, so a `serve` there would enter every renderer bundle.
 // @ts-expect-error The root capability module does not expose `serve`.

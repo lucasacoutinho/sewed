@@ -1,5 +1,5 @@
 import { Cause } from "effect";
-import { Renderer } from "sewed";
+import { Renderer } from "@sewed/core";
 import { mount } from "@sewed/react";
 import { bindings } from "../shared/bindings.js";
 import { App } from "./App.js";

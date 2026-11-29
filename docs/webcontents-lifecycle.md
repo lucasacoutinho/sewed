@@ -71,7 +71,7 @@ restart and owner cleanup.
 
 ## API details
 
-`WebContents.State` is a host-neutral Effect Schema exported by `sewed`. `window.webContents` exposes `state: Stream<WebContents.State, never, MainContext>`. A private native adapter owns the state, event listeners, load validation, and bridge configuration.
+`WebContents.State` is a host-neutral Effect Schema exported by `@sewed/core`. `window.webContents` exposes `state: Stream<WebContents.State, never, MainContext>`. A private native adapter owns the state, event listeners, load validation, and bridge configuration.
 
 Native callbacks update one scoped state reference. Subscribers receive the current value and subsequent changes. Full document navigation enters loading; same-document navigation only updates a ready URL. Main-frame load failures and renderer loss are state values, so observers remain available for explicit recovery. Subframe failures cannot fail the top-level document. Completion follows native web contents destruction or closure of its owning scope. There is no promised terminal snapshot after destruction.
 

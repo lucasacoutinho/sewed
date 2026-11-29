@@ -3,23 +3,26 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { threadId } from "node:worker_threads";
 import { Effect } from "effect";
-import { Binding } from "sewed";
-import * as Testing from "sewed/testing";
-import "sewed/utility";
+import { Binding } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
+import "@sewed/core/utility";
 import { absent } from "./absent.mjs";
 import { Protocol } from "./protocol.mjs";
 
 test("dependency isolation sees private package dependencies", () => {
   assert.throws(() => import.meta.resolve("msgpackr"), { code: "ERR_MODULE_NOT_FOUND" });
-  assert.ok(createRequire(import.meta.resolve("sewed")).resolve("msgpackr"));
-  assert.throws(() => absent({ packages: ["msgpackr"], entries: ["sewed"] }), {
+  assert.ok(createRequire(import.meta.resolve("@sewed/core")).resolve("msgpackr"));
+  assert.throws(() => absent({ packages: ["msgpackr"], entries: ["@sewed/core"] }), {
     code: "ERR_ASSERTION",
     message: /Missing expected exception: msgpackr/,
   });
 });
 
 test("core runs and releases a real worker without Electron or React", async () => {
-  absent({ packages: ["electron", "react", "react-dom", "@sewed/react"], entries: ["sewed"] });
+  absent({
+    packages: ["electron", "react", "react-dom", "@sewed/react"],
+    entries: ["@sewed/core"],
+  });
   const tasks = Binding.slot("minimal-consumer", Protocol);
   const owner = await Effect.runPromise(
     Effect.scoped(

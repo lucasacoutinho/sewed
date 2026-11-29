@@ -17,7 +17,7 @@ yield *
   });
 ```
 
-`SessionStorage.ClearOptions` is an inert schema from `sewed`. Every operation requires a nonempty storage selection. Origin clearing accepts a canonical non-opaque origin and supports local storage, IndexedDB, service workers and cache storage. Session-wide clearing additionally supports cookies, filesystem storage and shader cache. These are browser storage categories, not arbitrary filesystem paths or the network HTTP cache.
+`SessionStorage.ClearOptions` is an inert schema from `@sewed/core`. Every operation requires a nonempty storage selection. Origin clearing accepts a canonical non-opaque origin and supports local storage, IndexedDB, service workers and cache storage. Session-wide clearing additionally supports cookies, filesystem storage and shader cache. These are browser storage categories, not arbitrary filesystem paths or the network HTTP cache.
 
 Cookie scope differs from browser origin scope, so the API only offers session-wide cookie clearing. It does not imply that a hostname cookie belongs to one port or one document. Native storage names, including Electron's `indexdb` spelling, are retained.
 

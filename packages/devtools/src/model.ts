@@ -1,4 +1,4 @@
-import type { Diagnostics } from "sewed";
+import type { Diagnostics } from "@sewed/core";
 
 export interface Span extends Diagnostics.TraceSpan {
   readonly events: readonly Pick<Diagnostics.TraceEvent, "name" | "time">[];

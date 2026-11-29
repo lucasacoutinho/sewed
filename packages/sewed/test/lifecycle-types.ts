@@ -1,7 +1,14 @@
 import { Context, Effect, Scope, Stream } from "effect";
-import { Decidables, Decision, Launch, MainContext, RendererContext, WorkerContext } from "sewed";
-import { App, BrowserWindow } from "sewed/main";
-import type { SewedError } from "sewed";
+import {
+  Decidables,
+  Decision,
+  Launch,
+  MainContext,
+  RendererContext,
+  WorkerContext,
+} from "@sewed/core";
+import { App, BrowserWindow } from "@sewed/core/main";
+import type { SewedError } from "@sewed/core";
 
 class Documents extends Context.Service<Documents, { readonly saved: boolean }>()(
   "lifecycle/Documents",

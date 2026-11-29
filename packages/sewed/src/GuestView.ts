@@ -74,7 +74,7 @@ export const protocol = Binary.protocol(
 
 /**
  * A guest's hosted tab as one capability. Like a window's controls, it belongs to an owner:
- * `GuestView.native(guest, policy)` in `sewed/main` carries the host policy for one acquired view,
+ * `GuestView.native(guest, policy)` in `@sewed/core/main` carries the host policy for one acquired view,
  * and `Capability.client` reaches it from a document. The policy still decides `navigate` and
  * `capture`; everything else on the protocol is always served.
  */

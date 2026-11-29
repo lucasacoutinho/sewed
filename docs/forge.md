@@ -27,7 +27,7 @@ follows Forge's configuration shape; if `@electron-forge/shared-types` is instal
 not cover can be spread over it.
 
 Install `@electron-forge/cli` and the makers you keep as development
-dependencies. Forge has two pnpm requirements of its own, and the `create-sewed`
+dependencies. Forge has two pnpm requirements of its own, and the `@sewed/create`
 template ships both in `pnpm-workspace.yaml`: `nodeLinker: hoisted`, because Forge
 packages a hoisted `node_modules` and refuses pnpm's isolated layout, and
 `blockExoticSubdeps: false`, because Forge's dependency tree carries a

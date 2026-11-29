@@ -26,8 +26,8 @@ try {
     JSON.stringify({ name: "sewed-performance-consumer", private: true, type: "module" }),
   );
   const modules = join(consumer, "node_modules");
-  mkdirSync(modules);
-  symlinkSync(join(root, "packages", "sewed"), join(modules, "sewed"), "dir");
+  mkdirSync(join(modules, "@sewed"), { recursive: true });
+  symlinkSync(join(root, "packages", "sewed"), join(modules, "@sewed", "core"), "dir");
   symlinkSync(
     join(root, "packages", "sewed", "node_modules", "effect"),
     join(modules, "effect"),

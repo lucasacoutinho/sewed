@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Deferred, Effect, Exit, Scope } from "effect";
-import { SewedError } from "sewed";
+import { SewedError } from "@sewed/core";
 import * as Action from "../src/internal/Action.ts";
 import * as Connection from "../src/internal/Connection.ts";
 import { emptyRuntime, sourceOf } from "./runtime.ts";

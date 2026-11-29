@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
 import type { Session as NativeSession } from "electron";
 import { Cause, Effect, Schema, Stream } from "effect";
-import { Certificate, Cookies as Cookie, Proxy, SewedError, WebRequest } from "sewed";
-import * as Testing from "sewed/testing";
+import { Certificate, Cookies as Cookie, Proxy, SewedError, WebRequest } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 // This one test's decidable and registry must come from the same module instance as each other —
-// a registry keys its entries and hooks by decidable *identity*, and "sewed"'s compiled Decidables
+// a registry keys its entries and hooks by decidable *identity*, and "@sewed/core"'s compiled Decidables
 // is a different module instance (and so a different object) than the source Decision.ts's
 // internal/Session.ts consults — so it imports Decidables, Decision, and internal/Session.ts from
 // ../src/ together, unlike this file's other tests, which stay on the public surface throughout.

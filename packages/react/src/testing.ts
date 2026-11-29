@@ -1,7 +1,7 @@
 import { Cause, Context, Effect, Exit, Scope } from "effect";
-import { Binding, ClientContext, SewedError } from "sewed";
-import type { RendererContext } from "sewed";
-import { renderer } from "sewed/testing";
+import { Binding, ClientContext, SewedError } from "@sewed/core";
+import type { RendererContext } from "@sewed/core";
+import { renderer } from "@sewed/core/testing";
 import * as Connection from "./internal/Connection.ts";
 import * as Store from "./internal/Store.ts";
 
@@ -9,7 +9,7 @@ type Services = ClientContext | RendererContext;
 
 /**
  * A `RuntimeStore` over in-process hosts, for a renderer module's own tests: `bindings` is what
- * `Binding.to(slot, host)` builds from an owner `Testing.host` (from `sewed/testing`) returns —
+ * `Binding.to(slot, host)` builds from an owner `Testing.host` (from `@sewed/core/testing`) returns —
  * the same shape a real `Binding.layer` list takes, over hosts that dispatch in process instead
  * of across Electron's IPC bridge. There is no handshake to wait for, so the store answers
  * `ready` at once; `run` and every hook this package exports run over that context exactly as

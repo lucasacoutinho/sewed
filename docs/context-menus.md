@@ -6,7 +6,7 @@ The popup belongs to that request. Interrupting the Effect closes its native men
 
 ```ts
 import { Effect, Match } from "effect";
-import { App, BrowserWindow } from "sewed/main";
+import { App, BrowserWindow } from "@sewed/core/main";
 
 App.run(
   [],
@@ -34,7 +34,7 @@ App.run(
 
 ## Data and placement
 
-The root `sewed` export contains inert `Menu.Item`, `Menu.PopupOptions`, and `Menu.PopupResult` schemas. Items form a tree of commands, checkboxes, radio items, separators, and submenus. Commands, checkboxes, and radio items have unique, nonempty IDs across the whole tree. Submenus have nonempty `items`; a menu cannot consist entirely of separators. Selectable items and submenus accept `enabled: false`. Checkbox and radio items require an initial `checked` value. Electron groups adjacent radio items; selecting one returns its ID. The caller owns any state retained for the next invocation.
+The root `@sewed/core` export contains inert `Menu.Item`, `Menu.PopupOptions`, and `Menu.PopupResult` schemas. Items form a tree of commands, checkboxes, radio items, separators, and submenus. Commands, checkboxes, and radio items have unique, nonempty IDs across the whole tree. Submenus have nonempty `items`; a menu cannot consist entirely of separators. Selectable items and submenus accept `enabled: false`. Checkbox and radio items require an initial `checked` value. Electron groups adjacent radio items; selecting one returns its ID. The caller owns any state retained for the next invocation.
 
 `position` supplies both coordinates in integer device-independent pixels, relative to the parent window's content area. Omit it to use the current cursor position. Negative coordinates are rejected because Electron treats `-1` as a cursor-position sentinel. Native placement can adjust the popup to fit the screen.
 

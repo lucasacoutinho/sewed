@@ -7,9 +7,9 @@ import {
   SewedError,
   UtilityContext,
   WorkerContext,
-} from "sewed";
-import * as Utility from "sewed/utility";
-import { Utility as UtilityHost } from "sewed/main";
+} from "@sewed/core";
+import * as Utility from "@sewed/core/utility";
+import { Utility as UtilityHost } from "@sewed/core/main";
 
 const Protocol = RpcGroup.make(
   Rpc.make("value", { success: Schema.Finite }),

@@ -1,6 +1,6 @@
 # Networking, power, logging, and tracing
 
-Use Effect programs for networking, power management, logging, and tracing through `sewed/main`. The layers and resources below connect those programs to Electron's native services.
+Use Effect programs for networking, power management, logging, and tracing through `@sewed/core/main`. The layers and resources below connect those programs to Electron's native services.
 
 ## Networking
 

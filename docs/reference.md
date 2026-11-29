@@ -2,7 +2,7 @@
 
 Generated from the built declaration files by `scripts/api-reference.mjs`. Run `pnpm docs:reference` to refresh it. Inline import types use their module name when it is a valid identifier. Declarations keep their original names, followed by any public export aliases; constructor result aliases keep their declared form.
 
-## `sewed`
+## `@sewed/core`
 
 ### `Application`
 
@@ -418,7 +418,7 @@ type LoginResponse = typeof LoginResponse.Type;
 
 #### `Application.PathName`
 
-Inert schemas for the application surface that `App` in `sewed/main` operates.
+Inert schemas for the application surface that `App` in `@sewed/core/main` operates.
 
 ```ts
 const PathName: Schema.Literals<readonly ["home", "appData", "assets", "userData", "sessionData", "temp", "exe", "module", "desktop", "documents", "downloads", "music", "pictures", "videos", "recent", "logs", "crashDumps"]>;
@@ -1251,7 +1251,7 @@ class ClientContext extends ClientContext_base {}
 
 #### `Clipboard.capability`
 
-The whole clipboard surface as one capability: `Clipboard.native` in `sewed/main` carries the
+The whole clipboard surface as one capability: `Clipboard.native` in `@sewed/core/main` carries the
 format policy, `Capability.client` reaches it from a document, and `Testing.Clipboard.memory`
 stands in for tests.
 
@@ -1451,7 +1451,7 @@ type Options = typeof Options.Type;
 
 #### `Cookies.capability`
 
-A session's cookies as one capability: `Cookies.native(session, policy)` in `sewed/main` carries
+A session's cookies as one capability: `Cookies.native(session, policy)` in `@sewed/core/main` carries
 the origin policy for one acquired session, `Capability.client` reaches it from a document, and
 `Testing.Cookies.memory` stands in for tests.
 
@@ -2331,7 +2331,7 @@ reach installation:
 The returned decidable is frozen, and `order` and `chain` are copied, so a caller cannot change
 resolution for every registry by mutating the object it declared.
 
-Declaring one of your own works, and is for a test against a `sewed/testing` stand-in rather than
+Declaring one of your own works, and is for a test against a `@sewed/core/testing` stand-in rather than
 for production: nothing outside `Decidables` has a native event behind it. A decidable you
 declare naming an existing owner kind installs on a real owner cleanly and is never consulted,
 because every native listener in the library resolves a catalog decidable by name — a session's
@@ -2675,7 +2675,7 @@ interface Policy<Rules, Event, Answer> {
 
 The other install door: {@link Owner}'s scoped install, plus the filter that says which requests
 the decider is ever asked about. A session exposes it as `session.intercept`, and
-`sewed/testing`'s request stand-in exposes it too, so a feature that intercepts names this
+`@sewed/core/testing`'s request stand-in exposes it too, so a feature that intercepts names this
 interface and takes either.
 
 The filter is a separate, required parameter rather than part of the decidable because it is a
@@ -3880,7 +3880,7 @@ type Accelerator = typeof Accelerator.Type;
 #### `GuestView.capability`
 
 A guest's hosted tab as one capability. Like a window's controls, it belongs to an owner:
-`GuestView.native(guest, policy)` in `sewed/main` carries the host policy for one acquired view,
+`GuestView.native(guest, policy)` in `@sewed/core/main` carries the host policy for one acquired view,
 and `Capability.client` reaches it from a document. The policy still decides `navigate` and
 `capture`; everything else on the protocol is always served.
 
@@ -4804,7 +4804,7 @@ type SharingItem = typeof SharingItem.Type;
 
 #### `NativeTheme.capability`
 
-The whole theme surface as one capability: `NativeTheme.native` in `sewed/main` carries the
+The whole theme surface as one capability: `NativeTheme.native` in `@sewed/core/main` carries the
 options, `Capability.client` reaches it from a document, and `Testing.NativeTheme.memory`
 stands in for tests.
 
@@ -5081,7 +5081,7 @@ type Activation = typeof Activation.Type;
 
 #### `Notification.capability`
 
-The whole notification surface as one capability: `Notification.native` in `sewed/main` provides
+The whole notification surface as one capability: `Notification.native` in `@sewed/core/main` provides
 it, `Capability.client` reaches it from a document, and `Testing.Notification.memory` stands in
 for tests. The surface carries no policy; the options are checked on every call.
 
@@ -5351,7 +5351,7 @@ type Rules = typeof Rules.Type;
 
 #### `PowerMonitor.capability`
 
-The whole power surface as one capability: `PowerMonitor.native` in `sewed/main` provides it,
+The whole power surface as one capability: `PowerMonitor.native` in `@sewed/core/main` provides it,
 `Capability.client` reaches it from a document, and `Testing.PowerMonitor.memory` stands in for
 tests. The surface carries no policy; the idle threshold is checked on every call.
 
@@ -6143,7 +6143,7 @@ type SewedErrorReason = typeof SewedErrorReason.Type;
 
 #### `Shell.capability`
 
-The whole shell surface as one capability: `Shell.native` in `sewed/main` carries the policy,
+The whole shell surface as one capability: `Shell.native` in `@sewed/core/main` carries the policy,
 `Capability.client` reaches it from a document, and `Testing.Shell.memory` stands in for tests.
 
 ```ts
@@ -6171,7 +6171,7 @@ open; closing the scope withdraws it, unless another open scope granted the same
 This is a plain, inert service declaration: it carries no Electron and no `node:` import, so it
 is fine to declare here alongside {@link capability}, in a module every runtime can import. What
 is privileged is a Layer that can ever produce a live instance of it — only `Shell.native` (in
-`sewed/main`) and `Testing.Shell.memory` build one, each from the very `operations` call that
+`@sewed/core/main`) and `Testing.Shell.memory` build one, each from the very `operations` call that
 checks every shell operation, so a grant is never a second, drifting copy of the containment
 rule. `Grants` is a separate service from {@link capability}: `Capability.serve` only ever serves
 a capability's own protocol, so a document bound to the shell has no route to widen its own
@@ -7993,7 +7993,7 @@ type BoundsUpdate = typeof BoundsUpdate.Type;
 #### `WindowControls.capability`
 
 One window's controls as one capability. Unlike the ambient surfaces, this one belongs to an
-owner: `WindowControls.native(window)` in `sewed/main` carries the window it was built for, so
+owner: `WindowControls.native(window)` in `@sewed/core/main` carries the window it was built for, so
 every operation reaches that window and no other. `Capability.client` reaches it from a
 document, and serving it twice for two windows gives two owners over this one protocol.
 
@@ -8541,7 +8541,7 @@ type WindowMessage = typeof WindowMessage.Type;
 class WorkerContext extends WorkerContext_base {}
 ```
 
-## `sewed/main`
+## `@sewed/core/main`
 
 ### `App`
 
@@ -9539,7 +9539,7 @@ const withKey: <const Name extends string, Rpcs extends Rpc.Any, Key extends str
 
 #### `Clipboard.capability`
 
-The whole clipboard surface as one capability: `Clipboard.native` in `sewed/main` carries the
+The whole clipboard surface as one capability: `Clipboard.native` in `@sewed/core/main` carries the
 format policy, `Capability.client` reaches it from a document, and `Testing.Clipboard.memory`
 stands in for tests.
 
@@ -9852,7 +9852,7 @@ const record: (file: string, options?: ContentTracing.Options) => Effect.Effect<
 
 #### `Cookies.capability`
 
-A session's cookies as one capability: `Cookies.native(session, policy)` in `sewed/main` carries
+A session's cookies as one capability: `Cookies.native(session, policy)` in `@sewed/core/main` carries
 the origin policy for one acquired session, `Capability.client` reaches it from a document, and
 `Testing.Cookies.memory` stands in for tests.
 
@@ -10330,7 +10330,7 @@ type Options = Application.Gpu;
 #### `GuestView.capability`
 
 A guest's hosted tab as one capability. Like a window's controls, it belongs to an owner:
-`GuestView.native(guest, policy)` in `sewed/main` carries the host policy for one acquired view,
+`GuestView.native(guest, policy)` in `@sewed/core/main` carries the host policy for one acquired view,
 and `Capability.client` reaches it from a document. The policy still decides `navigate` and
 `capture`; everything else on the protocol is always served.
 
@@ -10939,7 +10939,7 @@ type TransactionState = typeof TransactionState.Type;
 
 #### `NativeTheme.capability`
 
-The whole theme surface as one capability: `NativeTheme.native` in `sewed/main` carries the
+The whole theme surface as one capability: `NativeTheme.native` in `@sewed/core/main` carries the
 options, `Capability.client` reaches it from a document, and `Testing.NativeTheme.memory`
 stands in for tests.
 
@@ -11204,7 +11204,7 @@ const activations: Stream.Stream<Notification.Activation, SewedError, MainContex
 
 #### `Notification.capability`
 
-The whole notification surface as one capability: `Notification.native` in `sewed/main` provides
+The whole notification surface as one capability: `Notification.native` in `@sewed/core/main` provides
 it, `Capability.client` reaches it from a document, and `Testing.Notification.memory` stands in
 for tests. The surface carries no policy; the options are checked on every call.
 
@@ -11475,7 +11475,7 @@ type Table = Declarations.PathTable;
 
 #### `PowerMonitor.capability`
 
-The whole power surface as one capability: `PowerMonitor.native` in `sewed/main` provides it,
+The whole power surface as one capability: `PowerMonitor.native` in `@sewed/core/main` provides it,
 `Capability.client` reaches it from a document, and `Testing.PowerMonitor.memory` stands in for
 tests. The surface carries no policy; the idle threshold is checked on every call.
 
@@ -12420,7 +12420,7 @@ interface SpellChecker {
 
 #### `Shell.capability`
 
-The whole shell surface as one capability: `Shell.native` in `sewed/main` carries the policy,
+The whole shell surface as one capability: `Shell.native` in `@sewed/core/main` carries the policy,
 `Capability.client` reaches it from a document, and `Testing.Shell.memory` stands in for tests.
 
 ```ts
@@ -12448,7 +12448,7 @@ open; closing the scope withdraws it, unless another open scope granted the same
 This is a plain, inert service declaration: it carries no Electron and no `node:` import, so it
 is fine to declare here alongside {@link capability}, in a module every runtime can import. What
 is privileged is a Layer that can ever produce a live instance of it — only `Shell.native` (in
-`sewed/main`) and `Testing.Shell.memory` build one, each from the very `operations` call that
+`@sewed/core/main`) and `Testing.Shell.memory` build one, each from the very `operations` call that
 checks every shell operation, so a grant is never a second, drifting copy of the containment
 rule. `Grants` is a separate service from {@link capability}: `Capability.serve` only ever serves
 a capability's own protocol, so a document bound to the shell has no route to widen its own
@@ -13237,7 +13237,7 @@ type BoundsUpdate = typeof BoundsUpdate.Type;
 #### `WindowControls.capability`
 
 One window's controls as one capability. Unlike the ambient surfaces, this one belongs to an
-owner: `WindowControls.native(window)` in `sewed/main` carries the window it was built for, so
+owner: `WindowControls.native(window)` in `@sewed/core/main` carries the window it was built for, so
 every operation reaches that window and no other. `Capability.client` reaches it from a
 document, and serving it twice for two windows gives two owners over this one protocol.
 
@@ -13733,7 +13733,7 @@ const spawn: <Rpcs extends Rpc.Any, Keys extends string, const B extends readonl
 }) => Effect.Effect<Handle<Rpcs>, SewedError, MainContext | Scope.Scope>;
 ```
 
-## `sewed/worker`
+## `@sewed/core/worker`
 
 ### `define`
 
@@ -13808,7 +13808,7 @@ interface Entry<Rpcs extends Rpc.Any, Keys extends string = never> {
 const threadId: Effect.Effect<number, never, WorkerContext>;
 ```
 
-## `sewed/utility`
+## `@sewed/core/utility`
 
 ### `define`
 
@@ -13883,7 +13883,7 @@ interface Entry<Rpcs extends Rpc.Any, Keys extends string = never> {
 const processId: Effect.Effect<number, never, UtilityContext>;
 ```
 
-## `sewed/testing`
+## `@sewed/core/testing`
 
 ### `Call`
 
@@ -14198,7 +14198,7 @@ open; closing the scope withdraws it, unless another open scope granted the same
 This is a plain, inert service declaration: it carries no Electron and no `node:` import, so it
 is fine to declare here alongside {@link capability}, in a module every runtime can import. What
 is privileged is a Layer that can ever produce a live instance of it — only `Shell.native` (in
-`sewed/main`) and `Testing.Shell.memory` build one, each from the very `operations` call that
+`@sewed/core/main`) and `Testing.Shell.memory` build one, each from the very `operations` call that
 checks every shell operation, so a grant is never a second, drifting copy of the containment
 rule. `Grants` is a separate service from {@link capability}: `Capability.serve` only ever serves
 a capability's own protocol, so a document bound to the shell has no route to widen its own
@@ -14554,7 +14554,7 @@ const useStream: <A, E>(factory: () => Stream.Stream<A, E, Action.ActionServices
 ### `store`
 
 A `RuntimeStore` over in-process hosts, for a renderer module's own tests: `bindings` is what
-`Binding.to(slot, host)` builds from an owner `Testing.host` (from `sewed/testing`) returns —
+`Binding.to(slot, host)` builds from an owner `Testing.host` (from `@sewed/core/testing`) returns —
 the same shape a real `Binding.layer` list takes, over hosts that dispatch in process instead
 of across Electron's IPC bridge. There is no handshake to wait for, so the store answers
 `ready` at once; `run` and every hook this package exports run over that context exactly as

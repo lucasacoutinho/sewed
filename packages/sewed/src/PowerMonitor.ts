@@ -39,7 +39,7 @@ export const protocol = RpcGroup.make(
 );
 
 /**
- * The whole power surface as one capability: `PowerMonitor.native` in `sewed/main` provides it,
+ * The whole power surface as one capability: `PowerMonitor.native` in `@sewed/core/main` provides it,
  * `Capability.client` reaches it from a document, and `Testing.PowerMonitor.memory` stands in for
  * tests. The surface carries no policy; the idle threshold is checked on every call.
  */

@@ -11,8 +11,8 @@ For a worker that exposes a bound clock stream, the definition declares its depe
 ```ts
 import { Schema, Effect, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, SewedError } from "sewed";
-import * as Worker from "sewed/worker";
+import { Binding, SewedError } from "@sewed/core";
+import * as Worker from "@sewed/core/worker";
 
 const ClockProtocol = RpcGroup.make(
   Rpc.make("ticks", { success: Schema.Finite, error: SewedError, stream: true }),

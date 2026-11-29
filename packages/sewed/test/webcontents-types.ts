@@ -1,6 +1,6 @@
 import type { Effect, Scope, Stream } from "effect";
-import type { Download, MainContext, SewedError, WebContents } from "sewed";
-import type { BrowserWindow } from "sewed/main";
+import type { Download, MainContext, SewedError, WebContents } from "@sewed/core";
+import type { BrowserWindow } from "@sewed/core/main";
 
 declare const window: BrowserWindow.Handle;
 const responsiveness: Stream.Stream<WebContents.Responsiveness, never, MainContext> =

@@ -9,7 +9,7 @@ import {
   SystemPreferences,
   Tray,
   WindowControls,
-} from "sewed";
+} from "@sewed/core";
 import { SewedError } from "../src/SewedError.ts";
 import { only } from "../src/internal/Platform.ts";
 import * as SeenCertificates from "../src/internal/SeenCertificates.ts";

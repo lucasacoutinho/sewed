@@ -192,7 +192,7 @@ export const fromHandlers = <Rpcs extends Rpc.Any, Key extends string, E, R>(
   Layer.effect(capability, CapabilityDispatch.dispatch(capability.slot, handlers));
 
 // `serve` is the document-facing counterpart to `fromHandlers`, and it lives in
-// `internal/CapabilityServe.ts`, which `sewed/main` exports. It builds an RPC server and requires
+// `internal/CapabilityServe.ts`, which `@sewed/core/main` exports. It builds an RPC server and requires
 // `MainContext`, exactly as `host` does, so it belongs behind the main entry point: every
 // capability's root module imports this file to define its contract, and a renderer imports those
 // root modules, so a server reachable from here would enter every renderer bundle.

@@ -8,7 +8,7 @@ DevTools is headless. You can read snapshots, log changes, or connect Effect tra
 
 ```ts
 import { Effect } from "effect";
-import { App, BrowserWindow } from "sewed/main";
+import { App, BrowserWindow } from "@sewed/core/main";
 import * as DevTools from "@sewed/devtools";
 
 App.run(
@@ -28,7 +28,7 @@ App.run(
 `make({ capacity? })` requires `MainContext` and `Scope`. It returns `layer` and
 `snapshot`. Create it in the application scope, outside the resources it observes,
 so their finalizers can still emit diagnostics. A headless collector can also run
-under `sewed/testing` for checks without Electron.
+under `@sewed/core/testing` for checks without Electron.
 
 `snapshot` is a typed Effect returning captured time, capacity, diagnostics, spans,
 and health. Diagnostic records include current owners, bindings, active requests,
@@ -78,7 +78,7 @@ including unfinished streams. Health contains scoped timer lateness and the late
 Sewed RPC queue sizes; these are not CPU utilization or Electron native queue sizes.
 
 The lower-level `Diagnostics.instrument` and `Diagnostics.runtimeHealth` APIs
-remain available through the core `sewed` package.
+remain available through the core `@sewed/core` package.
 
 ## Development
 

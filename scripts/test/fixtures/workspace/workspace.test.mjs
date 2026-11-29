@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { threadId } from "node:worker_threads";
 import { Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
-import { Binding, SewedError } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binding, SewedError } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import { Workspace, WorkspaceProtocol } from "../src/shared/workspace.ts";
 
 const entry = Testing.Worker.entry(

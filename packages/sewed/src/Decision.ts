@@ -257,7 +257,7 @@ export interface Owner<O extends OwnerKind> {
 /**
  * The other install door: {@link Owner}'s scoped install, plus the filter that says which requests
  * the decider is ever asked about. A session exposes it as `session.intercept`, and
- * `sewed/testing`'s request stand-in exposes it too, so a feature that intercepts names this
+ * `@sewed/core/testing`'s request stand-in exposes it too, so a feature that intercepts names this
  * interface and takes either.
  *
  * The filter is a separate, required parameter rather than part of the decidable because it is a
@@ -332,7 +332,7 @@ export interface Requests<O extends OwnerKind = "requests"> {
  * The returned decidable is frozen, and `order` and `chain` are copied, so a caller cannot change
  * resolution for every registry by mutating the object it declared.
  *
- * Declaring one of your own works, and is for a test against a `sewed/testing` stand-in rather than
+ * Declaring one of your own works, and is for a test against a `@sewed/core/testing` stand-in rather than
  * for production: nothing outside `Decidables` has a native event behind it. A decidable you
  * declare naming an existing owner kind installs on a real owner cleanly and is never consulted,
  * because every native listener in the library resolves a catalog decidable by name — a session's

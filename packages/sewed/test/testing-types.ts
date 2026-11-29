@@ -10,8 +10,8 @@ import {
   SewedError,
   WebRequest,
   WorkerContext,
-} from "sewed";
-import * as Testing from "sewed/testing";
+} from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import { Context, Effect, Layer, Schema, Scope, Stream } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 

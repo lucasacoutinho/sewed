@@ -35,7 +35,7 @@ export interface Options {
 }
 
 /**
- * The whole theme surface as one capability: `NativeTheme.native` in `sewed/main` carries the
+ * The whole theme surface as one capability: `NativeTheme.native` in `@sewed/core/main` carries the
  * options, `Capability.client` reaches it from a document, and `Testing.NativeTheme.memory`
  * stands in for tests.
  */

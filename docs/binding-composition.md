@@ -59,7 +59,7 @@ The following complete files extend the [generated scaffold](getting-started.md)
 ```ts title="src/shared/workspace.ts"
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, SewedError, WindowControls } from "sewed";
+import { Binding, SewedError, WindowControls } from "@sewed/core";
 
 export const WorkspaceProtocol = RpcGroup.make(
   Rpc.make("thread", { success: Schema.Finite, error: SewedError }),
@@ -76,7 +76,7 @@ The counter is constructed when the worker's handler layer builds, not when the 
 
 ```ts title="src/worker/workspace.ts"
 import { Effect, Layer, SubscriptionRef } from "effect";
-import * as Worker from "sewed/worker";
+import * as Worker from "@sewed/core/worker";
 import { WorkspaceProtocol } from "../shared/workspace.js";
 
 export default Worker.define(WorkspaceProtocol, (implement) =>
@@ -99,8 +99,8 @@ A window feature takes the least owner interface it needs, `Binding.Owner`. It d
 ```ts title="src/main/workspace-window.ts"
 import { Effect } from "effect";
 import type { RpcGroup } from "effect/rpc";
-import { Binding, Renderer } from "sewed";
-import { BrowserWindow, Capability, WindowControls } from "sewed/main";
+import { Binding, Renderer } from "@sewed/core";
+import { BrowserWindow, Capability, WindowControls } from "@sewed/core/main";
 import { Controls, Workspace, workspaceBindings } from "../shared/workspace.js";
 import type { WorkspaceProtocol } from "../shared/workspace.js";
 
@@ -125,7 +125,7 @@ The application chooses one worker instance and passes it to both windows. `Effe
 
 ```ts title="src/main/workspace.ts"
 import { Effect } from "effect";
-import { Worker } from "sewed/main";
+import { Worker } from "@sewed/core/main";
 import { WorkspaceProtocol } from "../shared/workspace.js";
 import { runWorkspaceWindow } from "./workspace-window.js";
 
@@ -152,7 +152,7 @@ export const workspaceApplication = Effect.gen(function* () {
 The application entry starts that inert program in main:
 
 ```ts title="src/main/app.ts"
-import { App } from "sewed/main";
+import { App } from "@sewed/core/main";
 import { workspaceApplication } from "./workspace.js";
 
 App.run([], workspaceApplication);
@@ -162,7 +162,7 @@ The renderer entry declares the workspace's two slots and mounts `<App />` as an
 
 ```tsx title="src/renderer/main.tsx"
 import { Cause } from "effect";
-import { Renderer } from "sewed";
+import { Renderer } from "@sewed/core";
 import { mount } from "@sewed/react";
 import { workspaceBindings } from "../shared/workspace.js";
 import { App } from "./App.js";

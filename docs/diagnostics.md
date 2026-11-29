@@ -6,7 +6,7 @@ Provide the collector's `layer` around the owners and binding environments you w
 
 ```ts
 import { Effect, Stream } from "effect";
-import { Diagnostics } from "sewed";
+import { Diagnostics } from "@sewed/core";
 
 const observed = Effect.gen(function* () {
   const diagnostics = yield* Diagnostics.make({ capacity: 256 });

@@ -4,7 +4,7 @@ Keep account data and previews separate by choosing a session for each window. W
 
 ```ts
 import { Effect } from "effect";
-import { App, BrowserWindow, Session } from "sewed/main";
+import { App, BrowserWindow, Session } from "@sewed/core/main";
 
 App.run(
   [],

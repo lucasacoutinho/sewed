@@ -1,7 +1,14 @@
 import type { Effect, Scope } from "effect";
 import type { RpcGroup } from "effect/rpc";
-import { Binding, MainContext, Renderer, RendererContext, SewedError, WindowControls } from "sewed";
-import { BrowserWindow } from "sewed/main";
+import {
+  Binding,
+  MainContext,
+  Renderer,
+  RendererContext,
+  SewedError,
+  WindowControls,
+} from "@sewed/core";
+import { BrowserWindow } from "@sewed/core/main";
 import { runWorkspaceWindow } from "../src/main/workspace-window.ts";
 import { workspaceApplication } from "../src/main/workspace.ts";
 import { Workspace, workspaceBindings } from "../src/shared/workspace.ts";

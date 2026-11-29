@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Context, Effect, Layer, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Capability, Decision, Diagnostics, Navigation } from "sewed";
+import { Capability, Decision, Diagnostics, Navigation } from "@sewed/core";
 
 const measure = async (name: string, run: () => void | Promise<void>) => {
   const samples: number[] = [];

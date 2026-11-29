@@ -1,8 +1,8 @@
 import { app, crashReporter } from "electron";
 import { mkdirSync } from "node:fs";
 import { Effect, Schema } from "effect";
-import { Declaration as SewedDeclaration } from "sewed/main";
-import { MainContext, SewedError } from "sewed";
+import { Declaration as SewedDeclaration } from "@sewed/core/main";
+import { MainContext, SewedError } from "@sewed/core";
 import { Declaration, Key, type Parameters, type Report, Value } from "./CrashReporterSchema.ts";
 
 export { Declaration, Key, Options, Parameters, Report, Value } from "./CrashReporterSchema.ts";

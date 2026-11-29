@@ -8,7 +8,7 @@ Main selects the parent and the operations a renderer may call. Closing the pare
 
 ```ts
 import { Effect } from "effect";
-import { App, BrowserWindow } from "sewed/main";
+import { App, BrowserWindow } from "@sewed/core/main";
 
 App.run(
   [],
@@ -30,8 +30,8 @@ To let a renderer request a fixed message, expose it through a host protocol:
 
 ```ts
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Dialog, SewedError } from "sewed";
-import { BrowserWindow, host } from "sewed/main";
+import { Dialog, SewedError } from "@sewed/core";
+import { BrowserWindow, host } from "@sewed/core/main";
 
 const Prompt = RpcGroup.make(Rpc.make("ask", { success: Dialog.MessageResult, error: SewedError }));
 const makePrompt = (window: BrowserWindow.Handle) =>

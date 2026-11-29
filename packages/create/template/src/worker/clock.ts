@@ -1,5 +1,5 @@
 import { Stream } from "effect";
-import * as Worker from "sewed/worker";
+import * as Worker from "@sewed/core/worker";
 import { ClockProtocol } from "../shared/contracts.js";
 
 export default Worker.define(ClockProtocol, (implement) =>

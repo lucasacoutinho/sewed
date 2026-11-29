@@ -12,7 +12,7 @@ Inside your Electron main process, call `serve` from `@sewed/mcp/main` inside `A
 import { Effect, Layer } from "effect";
 import * as Mcp from "@sewed/mcp";
 import * as McpMain from "@sewed/mcp/main";
-import { App, BrowserWindow, Worker } from "sewed/main";
+import { App, BrowserWindow, Worker } from "@sewed/core/main";
 import { CanvasProtocol } from "../shared/contracts.js";
 
 App.run(

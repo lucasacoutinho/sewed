@@ -410,7 +410,7 @@ document, main explicitly loads its `Renderer.entry` with the selected owners.
 
 ## Testing a decider
 
-`sewed/testing` stands in for an owner, with no Electron and no native object. There are three
+`@sewed/core/testing` stands in for an owner, with no Electron and no native object. There are three
 constructors, and each publishes **exactly the doors its production owner has**:
 
 | Stand-in                                                | Doors                                  | Why                                                                                                        |
@@ -435,7 +435,7 @@ production cannot produce; a test that wants every request writes
 decidables in the catalog are request stages.
 
 ```ts
-import * as Testing from "sewed/testing";
+import * as Testing from "@sewed/core/testing";
 
 const contents = Testing.contents({ of: "window" });
 yield * allowDocs(contents);

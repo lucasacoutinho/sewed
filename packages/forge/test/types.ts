@@ -1,7 +1,7 @@
 import { Effect, Stream } from "effect";
 import type { Scope } from "effect";
-import { MainContext, RendererContext, SewedError } from "sewed";
-import { App, BrowserWindow, CommandLine, Gpu, Paths, Protocol, Session } from "sewed/main";
+import { MainContext, RendererContext, SewedError } from "@sewed/core";
+import { App, BrowserWindow, CommandLine, Gpu, Paths, Protocol, Session } from "@sewed/core/main";
 import { CrashReporter, Updater } from "../lib/index.js";
 import { makeConfig } from "../lib/config.js";
 

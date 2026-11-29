@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect } from "effect";
 import * as DevTools from "@sewed/devtools";
-import * as Testing from "sewed/testing";
+import * as Testing from "@sewed/core/testing";
 import { absent } from "./absent.mjs";
 
 test("headless DevTools traces without its optional Vite integration", async () => {
   absent({
     packages: ["electron", "vite", "@sewed/vite", "react"],
-    entries: ["sewed", "@sewed/devtools"],
+    entries: ["@sewed/core", "@sewed/devtools"],
   });
   await Effect.runPromise(
     Effect.scoped(

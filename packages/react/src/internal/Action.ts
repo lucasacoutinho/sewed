@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import type { Cause, Scope } from "effect";
-import type { SewedError } from "sewed";
-import type { ClientContext, RendererContext } from "sewed";
+import type { SewedError } from "@sewed/core";
+import type { ClientContext, RendererContext } from "@sewed/core";
 import type * as Connection from "./Connection.ts";
 import * as Resource from "./Resource.ts";
 import * as Store from "./Store.ts";

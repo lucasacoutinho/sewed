@@ -2,11 +2,11 @@
 
 Compose several documents in one native window with `BaseWindow` and `WebContentsView`. Each view owns its document, preload bridge, and bindings, so a sidebar and a main panel can receive different clients.
 
-Acquire both through `sewed/main` in a scope with `MainContext`. The composition works with your choice of UI framework.
+Acquire both through `@sewed/core/main` in a scope with `MainContext`. The composition works with your choice of UI framework.
 
 ```ts
 import { Effect } from "effect";
-import { BaseWindow, WebContentsView } from "sewed/main";
+import { BaseWindow, WebContentsView } from "@sewed/core/main";
 
 const compose = Effect.gen(function* () {
   const window = yield* BaseWindow.make({ width: 1000, height: 700 });

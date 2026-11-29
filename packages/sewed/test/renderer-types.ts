@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, Renderer } from "sewed";
-import type { BrowserWindow } from "sewed/main";
+import { Binding, Renderer } from "@sewed/core";
+import type { BrowserWindow } from "@sewed/core/main";
 
 declare const window: BrowserWindow.Handle;
 const Protocol = RpcGroup.make(Rpc.make("ping"));

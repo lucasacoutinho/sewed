@@ -1,6 +1,6 @@
 # Tray and global shortcuts
 
-Add a tray icon or an application-wide keyboard shortcut through `sewed/main`. Both are scoped resources: acquire them while the application needs them, handle their events, and let the scope release them.
+Add a tray icon or an application-wide keyboard shortcut through `@sewed/core/main`. Both are scoped resources: acquire them while the application needs them, handle their events, and let the scope release them.
 
 ```ts
 const tray = Tray.make({
@@ -21,7 +21,7 @@ accelerator, typed operations, and Effect streams; Electron objects remain in
 `src/internal`.
 
 `Tray.Options` and `Tray.Event` are host-neutral schemas in
-the `sewed` root entry point. `Tray.Options.icon` and `setImage(icon, { template? })` take
+the `@sewed/core` root entry point. `Tray.Options.icon` and `setImage(icon, { template? })` take
 `Image.Source` (a path or already-encoded bytes), over the same main-side image helper `Window.setIcon`
 and `App.dock.setIcon` use; an invalid source or an image no decoder reads back non-empty fails
 `Protocol`, naming the icon. `template: true` calls the native image's own `setTemplateImage(true)`
@@ -38,7 +38,7 @@ boundary. `setMenu` accepts the same item tree as `Tray.Options.menu`.
 shortcut without unregistering any, for example while the user records a new
 key combination, and `GlobalShortcut.suspended` reads it.
 
-`GlobalShortcut.Accelerator` is also exported from `sewed`. Empty
+`GlobalShortcut.Accelerator` is also exported from `@sewed/core`. Empty
 accelerators, duplicate registrations, and malformed/native-unavailable
 accelerators produce `SewedError` with code `Native`; native tray or shortcut
 failures do too. A closed owner produces code `Closed`; observer queues have capacity

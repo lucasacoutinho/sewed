@@ -9,7 +9,7 @@ import {
   SafeStorage as SafeStorageData,
   SewedError,
   Shell as ShellData,
-} from "sewed";
+} from "@sewed/core";
 import {
   Capability,
   Clipboard,
@@ -18,8 +18,8 @@ import {
   PowerMonitor,
   SafeStorage,
   Shell,
-} from "sewed/main";
-import * as Testing from "sewed/testing";
+} from "@sewed/core/main";
+import * as Testing from "@sewed/core/testing";
 import * as NativeThemePolicy from "../src/internal/NativeThemePolicy.ts";
 
 // The theme is the one surface whose options are a plain interface rather than a schema-derived
@@ -128,8 +128,8 @@ const shellMemory: Layer.Layer<
 > = Testing.Shell.memory({ policy: rules, paths: ["/tmp"] });
 void shellMemory;
 
-// `Shell.Grants` is declared in the root `Shell.ts`, which `sewed`'s own entry (`index.ts`)
-// re-exports in full as its own `Shell` namespace — a different module object from `sewed/main`'s
+// `Shell.Grants` is declared in the root `Shell.ts`, which `@sewed/core`'s own entry (`index.ts`)
+// re-exports in full as its own `Shell` namespace — a different module object from `@sewed/core/main`'s
 // `Shell` (`internal/Shell.ts`), but the SAME class, since that module re-exports it too. A
 // `Context.Service` tag is an inert declaration (nothing constructs a live instance without a
 // Layer, per the root package's own rule for definitions), so this is not a route a renderer

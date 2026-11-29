@@ -10,7 +10,7 @@ import {
   SewedError,
   SystemPreferences as PreferencesData,
   TouchBar as TouchBarData,
-} from "sewed";
+} from "@sewed/core";
 import {
   BrowserWindow,
   DesktopCapturer,
@@ -18,7 +18,7 @@ import {
   PushNotifications,
   Session,
   SystemPreferences,
-} from "sewed/main";
+} from "@sewed/core/main";
 
 declare const window: BrowserWindow.Handle;
 declare const session: Session.Handle;

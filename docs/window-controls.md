@@ -27,7 +27,7 @@ An activation handler can call an existing owner's `show` or `focus` Effect. If 
 
 ## The capability
 
-`WindowControls.capability` is the contract, and `sewed/main` exports `WindowControls` beside the window modules. Unlike an ambient surface, this one belongs to an owner, so its Layer threads that owner rather than an options bag: `WindowControls.native(window)` closes over an acquired window handle and resolves that window's page while the Layer builds. `Capability.serve` still takes one argument.
+`WindowControls.capability` is the contract, and `@sewed/core/main` exports `WindowControls` beside the window modules. Unlike an ambient surface, this one belongs to an owner, so its Layer threads that owner rather than an options bag: `WindowControls.native(window)` closes over an acquired window handle and resolves that window's page while the Layer builds. `Capability.serve` still takes one argument.
 
 Acquire the window, serve its controls and load its renderer inside one `Effect.scoped` program, then wait for `window.awaitClosed` before that program returns. Returning just after `load` would close the window too soon. The [multi-window composition example](binding-composition.md#share-a-worker-without-sharing-window-lifetimes) shows the complete resource program.
 

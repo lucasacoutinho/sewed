@@ -195,21 +195,22 @@ const areas = [
 
 const packages = [
   {
-    name: "sewed",
-    purpose: "Core: contracts, bindings, and the sewed/main, sewed/worker, sewed/utility, and sewed/testing entry points",
+    name: "@sewed/core",
+    purpose: "Core: contracts, bindings, and the @sewed/core/main, @sewed/core/worker, @sewed/core/utility, and @sewed/core/testing entry points",
   },
   { name: "@sewed/react", purpose: "mount, useClient, useAction, useStream, and useResource" },
   {
     name: "@sewed/vite",
     purpose: "Vite development integration with Electron restarts and React Fast Refresh",
   },
+  { name: "@sewed/mcp", purpose: "Model Context Protocol servers over HTTP and stdio" },
   { name: "@sewed/devtools", purpose: "Scoped diagnostic snapshots and Effect tracing, no UI" },
   {
     name: "@sewed/forge",
     purpose: "Electron Forge configuration, the updater, and crash reporting",
   },
   {
-    name: "create-sewed",
+    name: "@sewed/create",
     purpose: "Scaffold with one worker, one window, a hosted theme owner, and the Vite integration",
   },
 ];

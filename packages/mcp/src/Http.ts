@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { type Array as Arr, type Cause, type Context, Effect, Layer, type Scope } from "effect";
 import { McpProtocol, type McpSchema, McpServer } from "effect/ai";
 import { HttpEffect, HttpRouter, type HttpServerRequest } from "effect/http";
-import { SewedError } from "sewed";
+import { SewedError } from "@sewed/core";
 import {
   type ClientConfig,
   clientConfigOf,

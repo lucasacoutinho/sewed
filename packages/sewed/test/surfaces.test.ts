@@ -9,8 +9,8 @@ import {
   SafeStorage,
   SewedError,
   Shell,
-} from "sewed";
-import * as Testing from "sewed/testing";
+} from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 
 const tags = (group: { readonly requests: ReadonlyMap<string, unknown> }) =>
   [...group.requests.keys()].sort();

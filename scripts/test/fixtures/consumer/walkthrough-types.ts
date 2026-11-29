@@ -1,7 +1,7 @@
 import { Context, Effect } from "effect";
 import type { Scope } from "effect";
-import { MainContext, RendererContext, SewedError } from "sewed";
-import { BrowserWindow } from "sewed/main";
+import { MainContext, RendererContext, SewedError } from "@sewed/core";
+import { BrowserWindow } from "@sewed/core/main";
 import { attempt } from "../src/shared/attempt.ts";
 import type { Attempt } from "../src/shared/attempt.ts";
 import { Rejected } from "./recovery-protocol.ts";

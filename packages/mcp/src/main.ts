@@ -2,7 +2,7 @@ import path from "node:path";
 import { type Cause, Effect, Layer, Schema, type Scope } from "effect";
 import { McpServer, Tool, Toolkit } from "effect/ai";
 import type { Rpc } from "effect/rpc";
-import { Binding, ClientContext, MainContext, SewedError, WebContents } from "sewed";
+import { Binding, ClientContext, MainContext, SewedError, WebContents } from "@sewed/core";
 import { serveHttp, type ServeHttpOptions, type ServerHandle } from "./Http.ts";
 import { type ProjectOptions, registerProtocolTools } from "./Project.ts";
 

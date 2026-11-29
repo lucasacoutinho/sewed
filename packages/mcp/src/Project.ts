@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Schema, Stream } from "effect";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import type { Rpc, RpcGroup, RpcSchema } from "effect/rpc";
 import { RpcSchema as RpcSchemaRuntime } from "effect/rpc";
-import { Binary, type Capability, SewedError } from "sewed";
+import { Binary, type Capability, SewedError } from "@sewed/core";
 import type { ToolAccess } from "./Policy.ts";
 
 /** Extracts the tags of all unary (non-streaming) RPCs in a protocol. */

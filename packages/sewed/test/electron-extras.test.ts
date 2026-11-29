@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { Application, Decidables, Download, Image, Net, WebContents, WindowControls } from "sewed";
+import {
+  Application,
+  Decidables,
+  Download,
+  Image,
+  Net,
+  WebContents,
+  WindowControls,
+} from "@sewed/core";
 
 test("network emulation and TLS settings refuse values Chromium would misread", () => {
   const emulation = Schema.decodeUnknownExit(Net.Emulation);

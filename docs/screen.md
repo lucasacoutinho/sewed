@@ -7,7 +7,7 @@ Run these operations in main after `App.run` reaches application readiness. You 
 ## Read displays and observe changes
 
 ```ts
-import { Screen } from "sewed/main";
+import { Screen } from "@sewed/core/main";
 
 const displays = yield * Screen.displays;
 const primary = yield * Screen.primary;
@@ -18,11 +18,11 @@ const matching = yield * Screen.matching(primary.workArea);
 yield * Screen.changes.pipe(Stream.runForEach(onDisplayChange), Effect.forkScoped);
 ```
 
-The root `sewed` entry point exports inert `Screen.Display`, `Screen.Point`, `Screen.Bounds`, and `Screen.Change` schemas for application protocols. Main can expose only the operations its clients need:
+The root `@sewed/core` entry point exports inert `Screen.Display`, `Screen.Point`, `Screen.Bounds`, and `Screen.Change` schemas for application protocols. Main can expose only the operations its clients need:
 
 ```ts
-import { Screen as ScreenData, SewedError } from "sewed";
-import { Screen, host } from "sewed/main";
+import { Screen as ScreenData, SewedError } from "@sewed/core";
+import { Screen, host } from "@sewed/core/main";
 
 const DisplayInfo = RpcGroup.make(
   Rpc.make("primary", { success: ScreenData.Display, error: SewedError }),

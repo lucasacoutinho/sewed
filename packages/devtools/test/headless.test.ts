@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Effect, Layer, Tracer } from "effect";
 import { DevToolsClient } from "effect/devtools";
 import type { DevToolsSchema } from "effect/devtools";
-import * as Testing from "sewed/testing";
+import * as Testing from "@sewed/core/testing";
 import * as DevTools from "../lib/index.js";
 
 test("headless diagnostics preserves the existing Effect DevTools tracer in a Node runtime", async () => {

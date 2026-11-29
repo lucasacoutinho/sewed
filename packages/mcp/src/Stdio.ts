@@ -14,7 +14,7 @@ import {
   Stream,
 } from "effect";
 import { type McpProtocol, type McpSchema, McpServer } from "effect/ai";
-import { SewedError } from "sewed";
+import { SewedError } from "@sewed/core";
 import { readDiscovery } from "./Discovery.ts";
 import { defaultProtocols } from "./Http.ts";
 

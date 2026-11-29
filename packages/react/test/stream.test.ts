@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Effect, Stream } from "effect";
-import { Renderer, SewedError } from "sewed";
+import { Renderer, SewedError } from "@sewed/core";
 import * as Connection from "../src/internal/Connection.ts";
 import * as StreamOwner from "../src/internal/Stream.ts";
 import { emptyRuntime } from "./runtime.ts";

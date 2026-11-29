@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { WindowControls } from "sewed";
+import { WindowControls } from "@sewed/core";
 
 test("window controls expose the appearance commands", () => {
   const tags = [...WindowControls.protocol.requests.keys()];

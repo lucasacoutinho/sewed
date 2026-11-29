@@ -1,4 +1,4 @@
-import { Binding, NativeTheme, WindowControls } from "sewed";
+import { Binding, NativeTheme, WindowControls } from "@sewed/core";
 import { ClockProtocol } from "./contracts.js";
 
 export const Clock = Binding.slot("clock", ClockProtocol);

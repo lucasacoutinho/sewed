@@ -1,7 +1,7 @@
 import { Cause, Deferred, Effect, Exit, type Fiber } from "effect";
 import type { Context, Scope } from "effect";
-import { Renderer, SewedError } from "sewed";
-import type { ClientContext, RendererContext } from "sewed";
+import { Renderer, SewedError } from "@sewed/core";
+import type { ClientContext, RendererContext } from "@sewed/core";
 import * as Store from "./Store.ts";
 
 /** Where a renderer runtime is: still binding, ready for hooks, or unavailable with its cause. */

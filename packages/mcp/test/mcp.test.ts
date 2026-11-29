@@ -7,8 +7,8 @@ import test from "node:test";
 import { Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { McpServer } from "effect/ai";
 import { Rpc, RpcGroup, RpcSchema } from "effect/rpc";
-import { Binary, Capability, NativeTheme } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binary, Capability, NativeTheme } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import * as Mcp from "../src/index.ts";
 import * as McpMain from "../src/main.ts";
 

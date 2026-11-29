@@ -1,6 +1,6 @@
 import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import type { Context } from "effect";
-import type { SewedError } from "sewed";
+import type { SewedError } from "@sewed/core";
 
 /** One factory run in a scope of its own. The scope outlives the fiber until {@link close}. */
 export interface Run<A, E> {

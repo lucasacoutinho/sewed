@@ -1,12 +1,12 @@
 # Testing through public APIs
 
-Exercise your contracts and handlers in Node with `sewed/testing`. Tests run the real Sewed schemas and JSON RPC path, so you can check payloads, answers, and cleanup without launching Electron.
+Exercise your contracts and handlers in Node with `@sewed/core/testing`. Tests run the real Sewed schemas and JSON RPC path, so you can check payloads, answers, and cleanup without launching Electron.
 
 ```ts
 import { Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binding } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 
 const Protocol = RpcGroup.make(
   Rpc.make("double", { payload: { value: Schema.Finite }, success: Schema.Finite }),
@@ -35,8 +35,8 @@ A capability defined with `Capability.define` serves the same way, in one call: 
 ```ts
 import { Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Capability } from "sewed";
-import * as Testing from "sewed/testing";
+import { Capability } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 
 const Protocol = RpcGroup.make(
   Rpc.make("double", { payload: { value: Schema.Finite }, success: Schema.Finite }),
@@ -56,7 +56,7 @@ const result = await Effect.runPromise(
 
 `handlers` is a `Capability.Handlers<Rpcs>`: a Layer of the protocol's handlers, or a function of `implement` (the protocol's `toLayer`) returning one. It names the value `Capability.fromHandlers`, `Testing.client`, and `Testing.layer` all take, so a function can take a host as a parameter. `Testing.layer(slot, handlers)`, above, is the same composition for a `Binding.slot` with no capability around it; `Testing.client(capability, handlers)` is `Capability.client(capability).pipe(Layer.provide(Testing.layer(capability.slot, handlers)))` in one call.
 
-Use the third argument to `Testing.client` or `Testing.layer`, `{ onConnect, tamper }`, to observe connections or test malformed messages. `onConnect` runs when each connection opens. The `tamper` option is available only through `sewed/testing`.
+Use the third argument to `Testing.client` or `Testing.layer`, `{ onConnect, tamper }`, to observe connections or test malformed messages. `onConnect` runs when each connection opens. The `tamper` option is available only through `@sewed/core/testing`.
 
 `tamper: { answer, request }` accepts predicates over an operation's tag:
 
@@ -104,7 +104,7 @@ Two of the eight capabilities have no `memory` Layer, by design rather than by o
 
 ## Deciding a native event
 
-`sewed/testing` stands in for one owner, with no Electron and no native object. Three constructors —
+`@sewed/core/testing` stands in for one owner, with no Electron and no native object. Three constructors —
 `Testing.owner("app" | "window" | "session")`, `Testing.contents({ of: "window" })` or
 `({ of: "guest", input })`, and `Testing.requests()` — and each publishes **exactly the doors its
 production owner has**, plus the resolution a native callback performs there.
@@ -206,11 +206,11 @@ see. See [the decision model](native-policy.md).
 
 ## Several owners
 
-For several owners, use `Testing.host(protocol, handlers)` with ordinary `Binding.to` and `Binding.layer`. Provide `Testing.main` around that test program. It supplies an explicit test main capability without starting Electron. The host accepts the same protocol-bound handler builder as `host` in `sewed/main`.
+For several owners, use `Testing.host(protocol, handlers)` with ordinary `Binding.to` and `Binding.layer`. Provide `Testing.main` around that test program. It supplies an explicit test main capability without starting Electron. The host accepts the same protocol-bound handler builder as `host` in `@sewed/core/main`.
 
 A test helper that takes a host, or that lets a test override some of a capability's handlers per case, names its record `Capability.Implementation<typeof capability, R>`, not Effect's own `RpcGroup.HandlersFrom`: `HandlersFrom` types every handler's requirement as `any`, so a `toLayer` built from it — and the host built over that — carries a requirement of `any` rather than `MainContext | Scope`. No caller can discharge `any` on purpose, so `Effect.runPromise` accepts the effect even though nothing was actually provided.
 
-`Testing.Worker.spawn(Testing.Worker.entry(url, protocol))`, also under `Testing.main`, runs a real Node worker thread using Sewed's production worker bootstrap. Use it to test placement, worker dependencies, termination, and owner isolation without importing core internals. The worker module still default-exports `Worker.define(...)` from `sewed/worker`.
+`Testing.Worker.spawn(Testing.Worker.entry(url, protocol))`, also under `Testing.main`, runs a real Node worker thread using Sewed's production worker bootstrap. Use it to test placement, worker dependencies, termination, and owner isolation without importing core internals. The worker module still default-exports `Worker.define(...)` from `@sewed/core/worker`.
 
 An in-process test does not prove that a handler runs in a worker or that a native Electron operation works. Keep worker placement tests separate, and use a real Electron consumer for preload security, renderer lifetimes, windows, and platform behavior. `Testing.main` does not make Electron's native APIs available in Node. Keep this entry point in test code.
 

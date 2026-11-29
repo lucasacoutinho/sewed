@@ -1,6 +1,6 @@
 import type { Effect } from "effect";
-import { Image, MainContext, SewedError } from "sewed";
-import { Image as ImageMain } from "sewed/main";
+import { Image, MainContext, SewedError } from "@sewed/core";
+import { Image as ImageMain } from "@sewed/core/main";
 
 const pixel = new Uint8Array([137, 80, 78, 71]);
 const base: Image.Bitmap = { width: 1, height: 1, bytes: pixel };
@@ -27,7 +27,7 @@ void bytesSource;
 const numberSource: Image.Source = 42;
 void numberSource;
 
-// `decode`, `resize`, and `encode` are `sewed/main` Effects, each requiring `MainContext`.
+// `decode`, `resize`, and `encode` are `@sewed/core/main` Effects, each requiring `MainContext`.
 // `decode` takes an `Image.Source`, resolved the same way every icon door resolves one: a path
 // or already-encoded bytes, not bytes alone.
 const decoded: Effect.Effect<Image.Bitmap, SewedError, MainContext> = ImageMain.decode(pixel);

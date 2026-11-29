@@ -1,8 +1,8 @@
 import { after } from "node:test";
 import { Context, Effect, Exit, Scope } from "effect";
-import type { SewedError } from "sewed";
-import { Binding, ClientContext, type RendererContext } from "sewed";
-import * as Testing from "sewed/testing";
+import type { SewedError } from "@sewed/core";
+import { Binding, ClientContext, type RendererContext } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import type { RuntimeStore, Source } from "../src/internal/Connection.ts";
 
 const scope = Scope.makeUnsafe();

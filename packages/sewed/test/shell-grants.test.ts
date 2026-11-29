@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { Cause, Effect, Exit, Scope } from "effect";
 import { SewedError } from "../src/SewedError.ts";
 import * as ShellPolicy from "../src/internal/ShellPolicy.ts";
-import { Shell as ShellMain, SewedError as SewedErrorMain } from "sewed";
-import * as Testing from "sewed/testing";
+import { Shell as ShellMain, SewedError as SewedErrorMain } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 
 // A recording core: the same shape `internal/Shell.ts` gives Electron's `shell`, but every call is
 // just pushed to an array, so a test can assert an operation reached the core without opening

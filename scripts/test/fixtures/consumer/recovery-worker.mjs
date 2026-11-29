@@ -1,7 +1,7 @@
 import { Deferred, Effect, Layer } from "effect";
-import * as Worker from "sewed/worker";
+import * as Worker from "@sewed/core/worker";
 import { Rejected, RecoveryProtocol } from "./recovery-protocol.ts";
-import { SewedError } from "sewed";
+import { SewedError } from "@sewed/core";
 
 export default Worker.define(RecoveryProtocol, (implement) =>
   Layer.unwrap(

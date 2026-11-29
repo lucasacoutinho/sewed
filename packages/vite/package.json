@@ -1,6 +1,6 @@
 {
   "name": "@sewed/vite",
-  "version": "0.0.0-prototype.54",
+  "version": "0.0.0-prototype.55",
   "description": "Vite development integration for Sewed Electron applications",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {

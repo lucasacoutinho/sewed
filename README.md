@@ -12,8 +12,15 @@ Main owns every native resource and decides which running owners each window, wo
 
 ```ts
 import { Effect } from "effect";
-import { Binding, Renderer } from "sewed";
-import { App, BrowserWindow, Capability, NativeTheme, WindowControls, Worker } from "sewed/main";
+import { Binding, Renderer } from "@sewed/core";
+import {
+  App,
+  BrowserWindow,
+  Capability,
+  NativeTheme,
+  WindowControls,
+  Worker,
+} from "@sewed/core/main";
 import { Clock, Controls, Theme, bindings } from "../shared/bindings.js";
 import { ClockProtocol } from "../shared/contracts.js";
 
@@ -53,7 +60,7 @@ const setTheme = useAction((source: "light" | "dark") => theme.setSource({ sourc
 
 Operations carry their runtime requirement in the type system (`MainContext`, `WorkerContext`, `RendererContext`), so calling main APIs from a renderer or omitting a declared binding in `window.webContents.load` fails at compile time. Closing a scope tears down its windows, workers, sessions, capabilities, and ports. Renderers run sandboxed with context isolation enabled and Node integration disabled, talking to owners over private `MessagePort` channels instead of raw IPC.
 
-Transport and native failures use `SewedError` codes `Startup`, `Protocol`, `Native`, `Closed`, `Limit`, and `Unknown`, with the original cause preserved. `Unknown` means the request left the client without a usable reply, so do not automatically retry side-effecting calls on `Unknown`. Native rules for permissions, navigation, cookies, certificates, and clipboard access are plain data and Effect deciders that run in Node tests via `sewed/testing` and `memory` capability layers.
+Transport and native failures use `SewedError` codes `Startup`, `Protocol`, `Native`, `Closed`, `Limit`, and `Unknown`, with the original cause preserved. `Unknown` means the request left the client without a usable reply, so do not automatically retry side-effecting calls on `Unknown`. Native rules for permissions, navigation, cookies, certificates, and clipboard access are plain data and Effect deciders that run in Node tests via `@sewed/core/testing` and `memory` capability layers.
 
 ## Quick start
 
@@ -67,19 +74,21 @@ pnpm --dir ../my-app install
 pnpm --dir ../my-app dev
 ```
 
+Once the packages are published on npm, use `npm create @sewed my-app` or `npx @sewed/create my-app` to scaffold an app with registry dependencies.
+
 `--local-packages` wires the scaffold to the `.tgz` files in `.artifacts` using absolute `file:` paths, so keep `.artifacts` in place for later installs. See [the application walkthrough](docs/getting-started.md) for a file-by-file tour of the generated app.
 
 ## Packages
 
-| Package           | Role                                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------------------- |
-| `sewed`           | Core contracts, bindings, transport, and `sewed/main`, `sewed/worker`, `sewed/utility`, `sewed/testing` |
-| `@sewed/react`    | `mount`, `useClient`, `useCapability`, `useAction`, `useStream`, and `useResource`                      |
-| `@sewed/vite`     | Vite dev server integration with Electron restarts and React Fast Refresh                               |
-| `@sewed/devtools` | Headless scoped diagnostic snapshots and Effect tracing                                                 |
-| `@sewed/forge`    | Electron Forge config helper (`makeConfig`), auto-updater, and crash reporting                          |
-| `@sewed/mcp`      | Baked-in Model Context Protocol servers over Streamable HTTP and stdio, built on `effect/ai`            |
-| `create-sewed`    | Project scaffold with a worker, window, theme capability, and Vite setup                                |
+| Package           | Role                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `@sewed/core`     | Core contracts, bindings, transport, and `@sewed/core/main`, `@sewed/core/worker`, `@sewed/core/utility`, `@sewed/core/testing` |
+| `@sewed/react`    | `mount`, `useClient`, `useCapability`, `useAction`, `useStream`, and `useResource`                                              |
+| `@sewed/vite`     | Vite dev server integration with Electron restarts and React Fast Refresh                                                       |
+| `@sewed/devtools` | Headless scoped diagnostic snapshots and Effect tracing                                                                         |
+| `@sewed/forge`    | Electron Forge config helper (`makeConfig`), auto-updater, and crash reporting                                                  |
+| `@sewed/mcp`      | Baked-in Model Context Protocol servers over Streamable HTTP and stdio, built on `effect/ai`                                    |
+| `@sewed/create`   | Project scaffold with a worker, window, theme capability, and Vite setup                                                        |
 
 ## Documentation
 

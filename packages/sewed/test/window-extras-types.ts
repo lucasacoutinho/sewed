@@ -1,13 +1,20 @@
 import { Effect, Layer, Schema, Scope } from "effect";
 import type { Stream } from "effect";
-import { Binding, Decidables, Decision, MainContext, SewedError, WindowControls } from "sewed";
+import {
+  Binding,
+  Decidables,
+  Decision,
+  MainContext,
+  SewedError,
+  WindowControls,
+} from "@sewed/core";
 import {
   BaseWindow,
   BrowserWindow,
   Capability,
   WebContentsView,
   WindowControls as WindowControlsMain,
-} from "sewed/main";
+} from "@sewed/core/main";
 
 declare const window: BrowserWindow.Handle;
 declare const base: BaseWindow.Handle;

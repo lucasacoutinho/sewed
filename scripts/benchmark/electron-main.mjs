@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { app, BrowserWindow as NativeWindow, MessageChannelMain, session } from "electron";
 import { Cause, Deferred, Effect, Schema, Stream } from "effect";
-import { Binding, Decidables, Decision, Renderer, SewedError } from "sewed";
-import { App, BrowserWindow, host } from "sewed/main";
+import { Binding, Decidables, Decision, Renderer, SewedError } from "@sewed/core";
+import { App, BrowserWindow, host } from "@sewed/core/main";
 import {
   binaryProtocol,
   binarySlot,

@@ -319,7 +319,7 @@ function fixture(runTest) {
     write("packages/alpha/lib/index.js", "export {};\n");
     write("packages/alpha/lib/index.d.ts", "export {};\n");
     write("packages/create/package.json", {
-      name: "create-sewed",
+      name: "@sewed/create",
       version: "0.0.0-prototype.50",
       files: ["bin", "template", "THIRD_PARTY_LICENSES.md"],
       bin: { "create-sewed": "./bin/create.mjs" },

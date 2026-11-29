@@ -1,7 +1,7 @@
 import { app, autoUpdater } from "electron";
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import type { Scope } from "effect";
-import { MainContext, SewedError } from "sewed";
+import { MainContext, SewedError } from "@sewed/core";
 import { Feed, GithubRepository, type State, feedUrl } from "./UpdaterSchema.ts";
 
 export { Feed, GithubRepository, State, feedUrl } from "./UpdaterSchema.ts";

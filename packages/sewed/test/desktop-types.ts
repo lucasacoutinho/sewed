@@ -5,8 +5,8 @@ import {
   Renderer,
   SewedError,
   Tray as TrayData,
-} from "sewed";
-import { GlobalShortcut, Tray } from "sewed/main";
+} from "@sewed/core";
+import { GlobalShortcut, Tray } from "@sewed/core/main";
 
 const trayOptions: TrayData.Options = {
   icon: "./tray.png",

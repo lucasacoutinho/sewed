@@ -1,7 +1,12 @@
 import { Effect, Layer, Scope } from "effect";
 import { HttpClient } from "effect/http";
-import { ContentTracing as TracingData, MainContext, Net as NetData, SewedError } from "sewed";
-import { ContentTracing, Net, NetLog, PowerSaveBlocker, Session } from "sewed/main";
+import {
+  ContentTracing as TracingData,
+  MainContext,
+  Net as NetData,
+  SewedError,
+} from "@sewed/core";
+import { ContentTracing, Net, NetLog, PowerSaveBlocker, Session } from "@sewed/core/main";
 
 declare const session: Session.Handle;
 

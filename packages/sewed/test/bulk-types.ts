@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binary, Capability, SewedError } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binary, Capability, SewedError } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 
 const Ingest = Rpc.make("ingest", {
   payload: { command: Schema.String, content: Binary.Bytes },

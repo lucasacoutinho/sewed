@@ -55,7 +55,7 @@ export const protocol = Binary.protocol(
 );
 
 /**
- * The whole clipboard surface as one capability: `Clipboard.native` in `sewed/main` carries the
+ * The whole clipboard surface as one capability: `Clipboard.native` in `@sewed/core/main` carries the
  * format policy, `Capability.client` reaches it from a document, and `Testing.Clipboard.memory`
  * stands in for tests.
  */

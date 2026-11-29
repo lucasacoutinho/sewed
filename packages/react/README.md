@@ -43,7 +43,7 @@ A desktop capability exposes its slot as `capability.slot`. For example, `useCli
 Mount the application directly from its renderer entry. `mount` is an Effect; `Renderer.run` connects the declared bindings and owns its scope:
 
 ```tsx
-import { Renderer } from "sewed";
+import { Renderer } from "@sewed/core";
 import { mount } from "@sewed/react";
 import { bindings } from "../shared/bindings.js";
 import { App } from "./App.js";
@@ -172,8 +172,8 @@ The store is ready immediately. Calls use the real schemas and transport, so the
 ```tsx
 import { Effect, Schema, Scope } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding } from "sewed";
-import * as Testing from "sewed/testing";
+import { Binding } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
 import { store } from "@sewed/react/testing";
 import { RuntimeProvider, useClient } from "@sewed/react";
 

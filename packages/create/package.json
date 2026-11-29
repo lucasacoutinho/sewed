@@ -1,6 +1,6 @@
 {
-  "name": "create-sewed",
-  "version": "0.0.0-prototype.54",
+  "name": "@sewed/create",
+  "version": "0.0.0-prototype.55",
   "description": "Scaffold a Sewed Electron application",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {
@@ -31,6 +31,7 @@
     "check": "tsc -p template/tsconfig.electron.json --noEmit && tsc -p template/tsconfig.json --noEmit"
   },
   "devDependencies": {
+    "@sewed/core": "workspace:*",
     "@sewed/react": "workspace:*",
     "@sewed/vite": "workspace:*",
     "@types/node": "^24.19.2",
@@ -40,7 +41,6 @@
     "effect": "4.1.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "sewed": "workspace:*",
     "vite": "8.3.8"
   }
 }

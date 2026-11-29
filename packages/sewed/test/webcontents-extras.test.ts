@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { WebContents, WindowControls } from "sewed";
+import { WebContents, WindowControls } from "@sewed/core";
 
 test("window controls expose the web contents extras", () => {
   const tags = [...WindowControls.protocol.requests.keys()];

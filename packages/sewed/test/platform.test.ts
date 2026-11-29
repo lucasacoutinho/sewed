@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { DesktopCapturer, Menu, SystemPreferences, TouchBar } from "sewed";
+import { DesktopCapturer, Menu, SystemPreferences, TouchBar } from "@sewed/core";
 
 test("touch bars require unique item ids across nested items", () => {
   const decode = Schema.decodeUnknownExit(TouchBar.Options);

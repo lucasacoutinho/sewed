@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { Menu } from "sewed";
+import { Menu } from "@sewed/core";
 import * as Declarations from "../src/internal/Declarations.ts";
 
 test("a launch step is registered before readiness, and a menu item update keeps its closed set", () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { Automation, GuestView, WebContents } from "sewed";
+import { Automation, GuestView, WebContents } from "@sewed/core";
 import * as Download from "../src/Download.ts";
 
 const tags = (group: { readonly requests: ReadonlyMap<string, unknown> }) =>

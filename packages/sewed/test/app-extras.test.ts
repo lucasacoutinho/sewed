@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { Application } from "sewed";
+import { Application } from "@sewed/core";
 
 test("application schemas keep Electron's closed sets and switch syntax", () => {
   const flag = Schema.decodeUnknownExit(Application.CommandLineSwitch);

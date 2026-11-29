@@ -13,11 +13,11 @@
     "prepare": "effect-tsgo patch --typescript --no-oxlint"
   },
   "dependencies": {
+    "@sewed/core": "{{version}}",
     "@sewed/react": "{{version}}",
     "effect": "4.1.6",
     "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "sewed": "{{version}}"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@effect/tsgo": "0.51.1",
