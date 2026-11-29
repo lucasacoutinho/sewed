@@ -86,7 +86,7 @@ jobs:
             "@sewed/vite:sewed-vite-${version}.tgz" \
             "create-sewed:create-sewed-${version}.tgz"; do
             name="${spec%%:*}"
-            tarball="release/${spec#*:}"
+            tarball="./release/${spec#*:}"
             test -s "$tarball"
             if npm view "${name}@${version}" version >/dev/null 2>&1; then
               echo "Skipping ${name}@${version} (already published on npm)"
