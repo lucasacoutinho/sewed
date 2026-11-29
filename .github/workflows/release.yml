@@ -6,12 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: An existing tag to release again, such as v0.0.0-prototype.50
+        description: An existing tag to release again, such as v0.0.0-prototype.54
         required: true
         type: string
 
 permissions:
   contents: write
+  id-token: write
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -55,3 +56,49 @@ jobs:
             case "$TAG" in *-*) prerelease="--prerelease" ;; esac
             gh release create "$TAG" release/*.tgz --title "$TAG" --generate-notes $prerelease
           fi
+      - name: Publish packages to npm with provenance
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            npmrc="$(mktemp)"
+            trap 'rm -f "$npmrc"' EXIT
+            printf '//registry.npmjs.org/:_authToken=%s\nregistry=https://registry.npmjs.org/\n' "$NPM_TOKEN" > "$npmrc"
+            chmod 600 "$npmrc"
+            export NPM_CONFIG_USERCONFIG="$npmrc"
+          else
+            npm_version="$(npm --version)"
+            if ! node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$npm_version"; then
+              npm install -g npm@latest
+            fi
+          fi
+
+          # Publish base package first, then scoped dependents and scaffolder.
+          for spec in \
+            "sewed:sewed-${version}.tgz" \
+            "@sewed/devtools:sewed-devtools-${version}.tgz" \
+            "@sewed/forge:sewed-forge-${version}.tgz" \
+            "@sewed/mcp:sewed-mcp-${version}.tgz" \
+            "@sewed/react:sewed-react-${version}.tgz" \
+            "@sewed/vite:sewed-vite-${version}.tgz" \
+            "create-sewed:create-sewed-${version}.tgz"; do
+            name="${spec%%:*}"
+            tarball="release/${spec#*:}"
+            test -s "$tarball"
+            if npm view "${name}@${version}" version >/dev/null 2>&1; then
+              echo "Skipping ${name}@${version} (already published on npm)"
+              continue
+            fi
+            dist_tag="latest"
+            if [[ "$version" == *-* ]]; then
+              current_latest="$(npm view "$name" dist-tags.latest 2>/dev/null || true)"
+              if [[ -n "$current_latest" && "$current_latest" != *-* ]]; then
+                dist_tag="next"
+              fi
+            fi
+            echo "Publishing ${name}@${version} (--tag ${dist_tag}) from ${tarball}"
+            npm publish "$tarball" --tag "$dist_tag" --provenance --access public
+          done

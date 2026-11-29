@@ -1,8 +1,17 @@
 {
   "name": "@sewed/devtools",
-  "version": "0.0.0-prototype.53",
+  "version": "0.0.0-prototype.54",
   "description": "Scoped diagnostics and Effect tracing for Sewed",
+  "homepage": "https://github.com/lucasacoutinho/sewed",
+  "bugs": {
+    "url": "https://github.com/lucasacoutinho/sewed/issues"
+  },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasacoutinho/sewed.git",
+    "directory": "packages/devtools"
+  },
   "files": [
     "lib",
     "src",
@@ -22,6 +31,9 @@
       "import": "./lib/vite.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
     "@sewed/vite": "workspace:*",
     "effect": "4.1.6",
@@ -29,9 +41,9 @@
     "vite": "8.3.8"
   },
   "peerDependencies": {
-    "@sewed/vite": "0.0.0-prototype.53",
+    "@sewed/vite": "0.0.0-prototype.54",
     "effect": "4.1.6",
-    "sewed": "0.0.0-prototype.53"
+    "sewed": "0.0.0-prototype.54"
   },
   "peerDependenciesMeta": {
     "@sewed/vite": {

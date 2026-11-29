@@ -1,8 +1,17 @@
 {
   "name": "sewed",
-  "version": "0.0.0-prototype.53",
+  "version": "0.0.0-prototype.54",
   "description": "Electron applications as Effects",
+  "homepage": "https://github.com/lucasacoutinho/sewed",
+  "bugs": {
+    "url": "https://github.com/lucasacoutinho/sewed/issues"
+  },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasacoutinho/sewed.git",
+    "directory": "packages/sewed"
+  },
   "files": [
     "lib",
     "src",
@@ -36,6 +45,9 @@
       "import": "./lib/Testing.js"
     },
     "./preload": "./lib/preload.cjs"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
     "msgpackr": "^2.1.4"

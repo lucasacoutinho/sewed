@@ -1,8 +1,17 @@
 {
   "name": "@sewed/vite",
-  "version": "0.0.0-prototype.53",
+  "version": "0.0.0-prototype.54",
   "description": "Vite development integration for Sewed Electron applications",
+  "homepage": "https://github.com/lucasacoutinho/sewed",
+  "bugs": {
+    "url": "https://github.com/lucasacoutinho/sewed/issues"
+  },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasacoutinho/sewed.git",
+    "directory": "packages/vite"
+  },
   "files": [
     "lib",
     "src",
@@ -17,6 +26,9 @@
       "types": "./lib/index.d.ts",
       "import": "./lib/index.js"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "devDependencies": {
     "electron": "45.5.0",

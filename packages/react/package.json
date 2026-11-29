@@ -1,8 +1,17 @@
 {
   "name": "@sewed/react",
-  "version": "0.0.0-prototype.53",
+  "version": "0.0.0-prototype.54",
   "description": "React bindings for Sewed",
+  "homepage": "https://github.com/lucasacoutinho/sewed",
+  "bugs": {
+    "url": "https://github.com/lucasacoutinho/sewed/issues"
+  },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasacoutinho/sewed.git",
+    "directory": "packages/react"
+  },
   "files": [
     "lib",
     "src",
@@ -22,6 +31,9 @@
       "import": "./lib/testing.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
     "effect": "4.1.6",
     "react": "19.3.1",
@@ -32,6 +44,6 @@
     "effect": "4.1.6",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "sewed": "0.0.0-prototype.53"
+    "sewed": "0.0.0-prototype.54"
   }
 }
