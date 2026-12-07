@@ -37,13 +37,13 @@
   "devDependencies": {
     "@sewed/core": "workspace:*",
     "@sewed/vite": "workspace:*",
-    "effect": "4.1.6",
+    "effect": "4.1.7",
     "vite": "8.3.8"
   },
   "peerDependencies": {
     "@sewed/core": "0.0.0-prototype.55",
     "@sewed/vite": "0.0.0-prototype.55",
-    "effect": "4.1.6"
+    "effect": "4.1.7"
   },
   "peerDependenciesMeta": {
     "@sewed/vite": {

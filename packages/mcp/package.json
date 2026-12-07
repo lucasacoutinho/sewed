@@ -37,12 +37,12 @@
   },
   "devDependencies": {
     "@sewed/core": "workspace:*",
-    "effect": "4.1.6",
+    "effect": "4.1.7",
     "electron": "45.5.0"
   },
   "peerDependencies": {
     "@sewed/core": "0.0.0-prototype.55",
-    "effect": "4.1.6",
+    "effect": "4.1.7",
     "electron": ">=41 <46"
   },
   "peerDependenciesMeta": {
