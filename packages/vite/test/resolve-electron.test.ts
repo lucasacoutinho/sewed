@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { resolveElectron } from "../src/index.js";
+import { resolveElectron, resolveElectrobun } from "../src/index.js";
 
 const vitePackageDir = fileURLToPath(new URL("..", import.meta.url));
 
@@ -36,6 +36,20 @@ test("an explicit relative electronPath resolves against cwd", async () => {
     await writeFile(join(projectDir, "vendor", "electron-stub"), "", "utf8");
     const electron = resolveElectron({ cwd: projectDir, electronPath: "vendor/electron-stub" });
     assert.equal(electron, join(projectDir, "vendor", "electron-stub"));
+  } finally {
+    await rm(projectDir, { recursive: true, force: true });
+  }
+});
+
+test("resolveElectrobun resolves an explicit electrobunPath against cwd", async () => {
+  const projectDir = await realpath(
+    await mkdtemp(join(tmpdir(), "sewed-vite-resolve-electrobun-")),
+  );
+  try {
+    await mkdir(join(projectDir, "vendor"), { recursive: true });
+    await writeFile(join(projectDir, "vendor", "electrobun-stub"), "", "utf8");
+    const binary = resolveElectrobun({ cwd: projectDir, electrobunPath: "vendor/electrobun-stub" });
+    assert.equal(binary, join(projectDir, "vendor", "electrobun-stub"));
   } finally {
     await rm(projectDir, { recursive: true, force: true });
   }

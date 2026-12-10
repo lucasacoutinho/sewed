@@ -70,6 +70,7 @@ export const docsGroups: readonly DocGroup[] = [
     label: "Processes and distribution",
     items: [
       { label: "Utility processes", slug: "utility-processes" },
+      { label: "Desktop hosts (Electron and Electrobun)", slug: "desktop-hosts" },
       { label: "Remote resources", slug: "remote-resources" },
       { label: "Electron Forge", slug: "forge" },
     ],

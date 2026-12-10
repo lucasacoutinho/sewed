@@ -22,7 +22,16 @@ for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md", "README.md"]
   await copyFile(join(root, file), join(root, "packages/sewed", file));
 }
 for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"]) {
-  for (const name of ["react", "vite", "devtools", "create", "forge", "mcp"])
+  for (const name of [
+    "electron",
+    "electrobun",
+    "react",
+    "vite",
+    "devtools",
+    "create",
+    "forge",
+    "mcp",
+  ])
     await copyFile(join(root, file), join(root, "packages", name, file));
 }
 await copyFile(join(root, "docs/devtools.md"), join(root, "packages/devtools/README.md"));

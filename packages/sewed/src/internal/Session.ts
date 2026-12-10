@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import type { Session } from "electron";
 import { Effect, Schema } from "effect";
 import type { Scope, Stream } from "effect";
+import { Partition, decodePartition, partitionKey } from "../SessionPartition.ts";
 import * as Decidables from "../Decidables.ts";
 import type * as Decision from "../Decision.ts";
 import type * as Device from "../Device.ts";
@@ -31,41 +31,7 @@ import { register, resolve, sessionHandle, type SessionIdentity } from "./Sessio
 import * as SessionSettings from "./SessionSettings.ts";
 import * as WebRequest from "./WebRequest.ts";
 
-export { resolve };
-
-/** A browser partition selected by a Sewed caller. */
-export const Partition = Schema.Struct({
-  kind: Schema.Literals(["memory", "persistent"]),
-  name: Schema.String.check(Schema.isMinLength(1)),
-  /**
-   * `raw` hands Electron `name` unchanged (`persist:`-prefixed for a persistent partition), for
-   * an application that already has users under a native partition name. Omitted or `"hashed"`
-   * keeps the default `sewed-v1-<sha256>` mapping. See [sessions](../../docs/sessions.md) for
-   * what the default costs an application switching to `raw` after it has shipped.
-   */
-  mapping: Schema.optionalKey(Schema.Literals(["hashed", "raw"])),
-}).check(
-  Schema.makeFilter(
-    (partition) =>
-      partition.kind !== "memory" ||
-      partition.mapping !== "raw" ||
-      !partition.name.startsWith("persist:") ||
-      'A memory partition with raw mapping cannot use a name beginning with "persist:"',
-  ),
-);
-export type Partition = typeof Partition.Type;
-export const decodePartition = Schema.decodeUnknownSync(Partition);
-
-/**
- * The literal string a partition selector resolves to, before Electron ever sees it.
- */
-export const partitionKey = (partition: Partition): string => {
-  const body =
-    partition.mapping === "raw"
-      ? partition.name
-      : `sewed-v1-${createHash("sha256").update(partition.name, "utf16le").digest("hex")}`;
-  return partition.kind === "persistent" ? `persist:${body}` : body;
-};
+export { Partition, decodePartition, partitionKey, resolve };
 
 /**
  * A selected browser session. The identity brand prevents structural fabrication; every session

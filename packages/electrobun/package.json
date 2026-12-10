@@ -1,0 +1,46 @@
+{
+  "name": "@sewed/electrobun",
+  "version": "2.0.0-rc.0",
+  "description": "Electrobun 2.x host runtime and native APIs for Sewed",
+  "homepage": "https://github.com/lucasacoutinho/sewed",
+  "bugs": {
+    "url": "https://github.com/lucasacoutinho/sewed/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasacoutinho/sewed.git",
+    "directory": "packages/electrobun"
+  },
+  "files": [
+    "lib",
+    "src",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./vite": {
+      "types": "./lib/vite.d.ts",
+      "import": "./lib/vite.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@sewed/core": "workspace:*",
+    "effect": "4.1.6"
+  },
+  "peerDependencies": {
+    "@sewed/core": "2.0.0-rc.0",
+    "effect": "4.1.6"
+  }
+}

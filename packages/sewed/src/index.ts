@@ -46,6 +46,8 @@ export * as SafeStorage from "./SafeStorage.ts";
 export * as Image from "./Image.ts";
 export {
   MainContext,
+  ElectronContext,
+  ElectrobunContext,
   RendererContext,
   WorkerContext,
   UtilityContext,

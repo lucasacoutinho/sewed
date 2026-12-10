@@ -2,6 +2,16 @@
 
 What each wave of work added, newest first. The guides under `docs/` describe how the library behaves now; this file is the dated record.
 
+## Wave 78 (2026-12-10, v2.0.0-rc.0)
+
+Added a unified multi-host desktop API (`@sewed/core/desktop`) with separate `@sewed/electron` and `@sewed/electrobun` host packages, keeping Electron's `MessagePort` hot path at zero overhead.
+
+- Split `window.sewed` into `PortBridge` (Electron's zero-overhead `MessagePort` path) and `ConnectionBridge` (`kind: "connection"` for non-`MessagePort` webviews), and added `Renderer.view("mainview/index.html", { bindings })` for `views://` bundles with path-traversal validation.
+- Added nominal `ElectronContext` and `ElectrobunContext` services to `@sewed/core` for compile-time host isolation.
+- Added `@sewed/core/desktop` (`DesktopHost`, `DesktopBridge`, portable `App`, `BrowserWindow`, `WindowControls`, `Dialog`, `Tray`, `Screen`, `GlobalShortcut`, `Clipboard`, `Shell`, `Notification`, `Session`, `Cookies`, `Worker`, `Utility`, `Capability`, `host`), portable `node:child_process.fork` subprocess `Utility.spawn`, and `Testing.desktop()` in-memory host in `@sewed/core/testing`.
+- Added `@sewed/electron` (Electron startup wrapper and `ElectronContext`-gated Chromium APIs) and `@sewed/electrobun` (Electrobun 2.x `DesktopHost` driver, authenticated `127.0.0.1:0` binary+text loopback WebSocket bridge over `Bun.serve` / RFC 6455 Node fallback with zero base64 for `Binary.protocol`, `ElectrobunContext`-gated `Updater`/`BuildConfig`/`Screen` extras, and `@sewed/electrobun/vite` `.hutch/devkit` alias helper).
+- Updated `@sewed/vite` (`runtime: "electron" | "electrobun"`, `resolveElectrobun`), `@sewed/create` (`--runtime electron|electrobun`), `@sewed/mcp/main` (`DesktopHost` `userData` resolution), `.github/workflows/release.yml`, and `docs/desktop-hosts.md`.
+
 ## Wave 77 (2026-11-27)
 
 Added `@sewed/mcp`, a zero-runtime-dependency package built on Effect 4.1.6's `effect/ai` `McpServer` for baking Model Context Protocol servers into Sewed desktop applications.

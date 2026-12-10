@@ -13,7 +13,18 @@ export const PortTransfer = Schema.Struct({
   connection: Schema.String,
 });
 
-export interface Bridge {
+/** Structural connection returned by non-MessagePort renderer bridges (e.g. Electrobun WebSocket). */
+export interface BridgeConnection {
+  readonly send: (message: string | Uint8Array) => void;
+  readonly subscribe: (
+    receive: (message: unknown) => void,
+    close: (reason: unknown) => void,
+  ) => () => void;
+  readonly close: () => void;
+}
+
+export interface PortBridge {
+  readonly kind?: "port";
   readonly hello: () => Promise<unknown>;
   readonly open: (session: string, slot: string, connection: string) => Promise<unknown>;
   readonly observe: (session: string, batch: string) => Promise<void>;
@@ -23,6 +34,18 @@ export interface Bridge {
   /** The native path of a `File` the user dropped or chose; empty when it has none. */
   readonly pathOf: (file: File) => string;
 }
+
+export interface ConnectionBridge {
+  readonly kind: "connection";
+  readonly hello: () => Promise<unknown>;
+  readonly open: (session: string, slot: string, connection: string) => Promise<BridgeConnection>;
+  readonly observe: (session: string, batch: string) => Promise<void>;
+  readonly disconnect: (session: string) => void;
+  /** Optional native path lookup; absent on system webview hosts that do not disclose file paths. */
+  readonly pathOf?: (file: File) => string;
+}
+
+export type Bridge = PortBridge | ConnectionBridge;
 
 declare global {
   interface Window {

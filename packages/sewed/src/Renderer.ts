@@ -91,6 +91,34 @@ export const inline = (html: string): Entry<never> => {
 };
 
 /**
+ * A packaged view entry addressed by the `views:` scheme (used by Electrobun bundles, e.g.
+ * `Renderer.view("mainview/index.html", { bindings })`). Stays inert and validates that the path
+ * resolves cleanly under `views://` without parent-directory traversal.
+ */
+export const view = <Keys extends string = never>(
+  path: string,
+  options: { readonly bindings: readonly Declaration<Keys>[] } = { bindings: [] },
+): Entry<Keys> => {
+  if (path === "" || path.startsWith("/") || path.includes("\\"))
+    throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}` });
+  const segments = path.split("/");
+  if (
+    segments.length < 2 ||
+    segments.some((segment) => segment === "" || segment === "." || segment === "..")
+  )
+    throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}` });
+  let resolved: URL;
+  try {
+    resolved = new URL(`views://${path}`);
+  } catch (cause) {
+    throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}`, cause });
+  }
+  if (resolved.protocol !== "views:" || resolved.hostname === "")
+    throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}` });
+  return entry(resolved, options);
+};
+
+/**
  * The native path of a file the user dropped or chose in this document. Files that did not
  * come from the desktop have no path and fail with `Protocol`; the preload bridge answers
  * synchronously, so no main policy is involved: the user disclosed the file.
@@ -105,6 +133,11 @@ export const pathOf = (file: File): Effect.Effect<string, SewedError, RendererCo
           throw new SewedError({
             code: "Startup",
             message: "Sewed preload is missing. Load this renderer with window.webContents.load.",
+          });
+        if (bridge.pathOf === undefined)
+          throw new SewedError({
+            code: "Native",
+            message: "This desktop runtime does not expose native paths for dropped files",
           });
         const path = bridge.pathOf(file);
         if (path === "")
@@ -153,6 +186,48 @@ const connect = (entry: Entry) =>
       hello.bindings.map(({ key }) => key),
       "Renderer bindings do not match the entry contract",
     );
+    if (bridge.kind === "connection") {
+      const toClosedError = (reason: unknown): SewedError =>
+        reason instanceof SewedError
+          ? reason
+          : new SewedError({
+              code: "Closed",
+              message: reason instanceof Error ? reason.message : "Binding connection closed",
+              ...(reason === undefined ? {} : { cause: reason }),
+            });
+      const bindings: Bound[] = hello.bindings.map(({ key, ownerId }) =>
+        makeBound(
+          Context.Service<Context.Service.Identifier<Bound["slot"]>, ConnectionFactory>(key),
+          ownerId,
+          {
+            connect: Effect.acquireRelease(
+              Effect.tryPromise({
+                try: async (): Promise<Connection> => {
+                  const raw = await bridge.open(hello.session, key, crypto.randomUUID());
+                  return {
+                    send: (message) => raw.send(message),
+                    close: () => raw.close(),
+                    subscribe: (receive, onClose) =>
+                      raw.subscribe(receive, (reason) => onClose(toClosedError(reason))),
+                  };
+                },
+                catch: (cause) =>
+                  cause instanceof SewedError
+                    ? cause
+                    : new SewedError({
+                        code: "Closed",
+                        message: "Binding owner is unavailable",
+                        cause,
+                      }),
+              }),
+              (connection) => Effect.sync(() => connection.close()),
+            ),
+          },
+        ),
+      );
+      const runtime = yield* clientContext(bindings);
+      return { runtime, hello, bridge };
+    }
     const openings = new Map<string, OpeningPort>();
     const receivePort = (event: MessageEvent<unknown>) => {
       const value = event.data;

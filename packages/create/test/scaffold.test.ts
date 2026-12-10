@@ -262,3 +262,30 @@ test("create-sewed runs when it is launched through a symlink", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("create-sewed --runtime electrobun scaffolds an Electrobun app and rejects unknown runtimes", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-electrobun-")));
+  try {
+    const bad = spawnSync(process.execPath, [bin, join(root, "bad-app"), "--runtime", "tauri"], {
+      encoding: "utf8",
+    });
+    assert.equal(bad.status, 1);
+    assert.equal(existsSync(join(root, "bad-app")), false);
+
+    const target = join(root, "eb-app");
+    run(target, "--runtime", "electrobun");
+    assert.ok(existsSync(join(target, "electrobun.config.ts")));
+    const manifest = JSON.parse(readFileSync(join(target, "package.json"), "utf8")) as {
+      readonly dependencies: Record<string, string>;
+      readonly devDependencies: Record<string, string>;
+    };
+    assert.equal(manifest.dependencies["@sewed/electrobun"], own.version);
+    assert.equal(manifest.devDependencies.electron, undefined);
+    assert.ok(typeof manifest.devDependencies.electrobun === "string");
+    const mainApp = readFileSync(join(target, "src/main/app.ts"), "utf8");
+    assert.ok(mainApp.includes("@sewed/core/desktop"));
+    assert.ok(mainApp.includes("@sewed/electrobun"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

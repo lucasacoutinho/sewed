@@ -109,6 +109,7 @@ try {
   assert.ok(effectVersion !== undefined, "Scaffold must declare Effect");
   for (const profile of [
     { name: "core", packages: ["@sewed/core"] },
+    { name: "electrobun", packages: ["@sewed/core", "@sewed/electrobun"] },
     { name: "vite", packages: ["@sewed/vite"] },
     { name: "devtools", packages: ["@sewed/core", "@sewed/devtools"] },
     { name: "mcp", packages: ["@sewed/core", "@sewed/mcp"] },
@@ -158,7 +159,7 @@ import { fileURLToPath } from "node:url";
 const entries = ${JSON.stringify(entries)};
 for (const entry of entries) {
   assert.ok(statSync(fileURLToPath(import.meta.resolve(entry))).isFile(), entry);
-  if (!["@sewed/core/main", "@sewed/core/preload", "@sewed/forge"].includes(entry)) await import(entry);
+  if (!["@sewed/core/main", "@sewed/core/preload", "@sewed/electron", "@sewed/forge"].includes(entry)) await import(entry);
 }
 console.log("Resolved all " + entries.length + " public exports; imported every Node-compatible entry.");
 `,

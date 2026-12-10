@@ -1,6 +1,6 @@
 {
   "name": "@sewed/mcp",
-  "version": "0.0.0-prototype.55",
+  "version": "2.0.0-rc.0",
   "description": "Baked-in Model Context Protocol servers for Sewed Electron applications",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {
@@ -41,7 +41,7 @@
     "electron": "45.5.0"
   },
   "peerDependencies": {
-    "@sewed/core": "0.0.0-prototype.55",
+    "@sewed/core": "2.0.0-rc.0",
     "effect": "4.1.6",
     "electron": ">=41 <46"
   },

@@ -94,6 +94,27 @@ importers:
         specifier: 8.3.8
         version: 8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/electrobun:
+    devDependencies:
+      '@sewed/core':
+        specifier: workspace:*
+        version: link:../sewed
+      effect:
+        specifier: 4.1.6
+        version: 4.1.6
+
+  packages/electron:
+    devDependencies:
+      '@sewed/core':
+        specifier: workspace:*
+        version: link:../sewed
+      effect:
+        specifier: 4.1.6
+        version: 4.1.6
+      electron:
+        specifier: 45.5.0
+        version: 45.5.0
+
   packages/forge:
     devDependencies:
       '@sewed/core':

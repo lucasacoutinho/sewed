@@ -1,8 +1,9 @@
 import path from "node:path";
-import { type Cause, Effect, Layer, Schema, type Scope } from "effect";
+import { type Cause, Effect, Layer, Option, Schema, type Scope } from "effect";
 import { McpServer, Tool, Toolkit } from "effect/ai";
 import type { Rpc } from "effect/rpc";
 import { Binding, ClientContext, MainContext, SewedError, WebContents } from "@sewed/core";
+import { DesktopHost } from "@sewed/core/desktop";
 import { serveHttp, type ServeHttpOptions, type ServerHandle } from "./Http.ts";
 import { type ProjectOptions, registerProtocolTools } from "./Project.ts";
 
@@ -22,19 +23,28 @@ export interface MainServeOptions<RA = never, RE = never, RR = never> extends Se
   readonly discovery?: boolean;
 }
 
-const defaultElectronDiscoveryPath: Effect.Effect<string, SewedError> = Effect.tryPromise({
-  try: async () => {
-    const { app } = await import("electron");
-    return path.join(app.getPath("userData"), "mcp.json");
+const defaultDiscoveryPath: Effect.Effect<string, SewedError, MainContext> = Effect.gen(
+  function* () {
+    const desktop = yield* Effect.serviceOption(DesktopHost);
+    if (Option.isSome(desktop)) {
+      const userData = yield* desktop.value.app.path("userData");
+      return path.join(userData, "mcp.json");
+    }
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const { app } = await import("electron");
+        return path.join(app.getPath("userData"), "mcp.json");
+      },
+      catch: (cause) =>
+        new SewedError({
+          code: "Startup",
+          message:
+            "Could not resolve userData path for MCP discovery manifest; pass discoveryPath or discovery: false outside a desktop host",
+          cause,
+        }),
+    });
   },
-  catch: (cause) =>
-    new SewedError({
-      code: "Startup",
-      message:
-        "Could not resolve Electron userData path for MCP discovery manifest; pass discoveryPath or discovery: false outside Electron",
-      cause,
-    }),
-});
+);
 
 /**
  * Starts a scoped Streamable HTTP MCP server inside the Electron main process.
@@ -57,7 +67,7 @@ export const serve = <RA = never, RE = never, RR = never>(
       discoveryPath !== undefined
         ? discoveryPath
         : discovery
-          ? yield* defaultElectronDiscoveryPath
+          ? yield* defaultDiscoveryPath
           : undefined;
     return yield* serveHttp({
       ...rest,

@@ -7,6 +7,12 @@ const runtimeIdentity: unique symbol = Symbol("sewed/RuntimeIdentity");
 type Identity = { readonly [runtimeIdentity]: true };
 
 export class MainContext extends Context.Service<MainContext, Identity>()("sewed/Main") {}
+export class ElectronContext extends Context.Service<ElectronContext, Identity>()(
+  "sewed/Electron",
+) {}
+export class ElectrobunContext extends Context.Service<ElectrobunContext, Identity>()(
+  "sewed/Electrobun",
+) {}
 export class RendererContext extends Context.Service<RendererContext, Identity>()(
   "sewed/Renderer",
 ) {}
@@ -36,6 +42,8 @@ export interface ConnectionFactory {
 }
 
 export const mainIdentity: MainContext["Service"] = { [runtimeIdentity]: true };
+export const electronIdentity: ElectronContext["Service"] = { [runtimeIdentity]: true };
+export const electrobunIdentity: ElectrobunContext["Service"] = { [runtimeIdentity]: true };
 export const rendererIdentity: RendererContext["Service"] = { [runtimeIdentity]: true };
 export const workerIdentity = (threadId: number): WorkerContext["Service"] => ({
   [runtimeIdentity]: true,

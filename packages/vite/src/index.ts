@@ -18,12 +18,17 @@ import type { SewedViteEvent } from "./events.js";
 
 export type { SewedViteEvent };
 
+export type SewedViteRuntime = "electron" | "electrobun";
+
 export interface SewedViteOptions {
   readonly main: string;
+  readonly runtime?: SewedViteRuntime;
   readonly tsconfig?: string;
   readonly cwd?: string;
   readonly electronPath?: string;
   readonly electronArgs?: readonly string[];
+  readonly electrobunPath?: string;
+  readonly electrobunArgs?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly debounceMs?: number;
   readonly onEvent?: (event: SewedViteEvent) => void;
@@ -31,8 +36,10 @@ export interface SewedViteOptions {
 
 export function sewed(options: SewedViteOptions): Plugin {
   validateOptions(options);
+  const runtime = options.runtime ?? "electron";
   const tsconfig = options.tsconfig ?? "tsconfig.json";
   const electronArgs = [...(options.electronArgs ?? [])];
+  const electrobunArgs = [...(options.electrobunArgs ?? ["dev"])];
   const environment = { ...options.env };
   let projectDir: string | undefined;
   let server: ViteDevServer | undefined;
@@ -140,6 +147,26 @@ export function sewed(options: SewedViteOptions): Plugin {
           return emitProject(project, stageDir, signal);
         },
         start: async (artifact, generation) => {
+          const env = {
+            ...process.env,
+            ...environment,
+            SEWED_RENDERER_URL: rendererUrl(activeServer),
+            SEWED_GENERATION: String(generation),
+          };
+          if (runtime === "electrobun") {
+            const electrobun = resolveElectrobun({
+              cwd: activeProjectDir,
+              ...(options.electrobunPath === undefined
+                ? {}
+                : { electrobunPath: options.electrobunPath }),
+            });
+            return launchManagedProcess({
+              command: electrobun,
+              args: electrobunArgs,
+              cwd: activeProjectDir,
+              env,
+            });
+          }
           const electron = resolveElectron({
             cwd: activeProjectDir,
             ...(options.electronPath === undefined ? {} : { electronPath: options.electronPath }),
@@ -148,12 +175,7 @@ export function sewed(options: SewedViteOptions): Plugin {
             command: electron,
             args: [...electronArgs, artifact.stageDir],
             cwd: activeProjectDir,
-            env: {
-              ...process.env,
-              ...environment,
-              SEWED_RENDERER_URL: rendererUrl(activeServer),
-              SEWED_GENERATION: String(generation),
-            },
+            env,
           });
         },
         stop: (processHandle) => stopManagedProcess(processHandle),
@@ -302,6 +324,28 @@ export function resolveElectron(options?: {
     throw new Error(`@sewed/vite resolved Electron from ${projectDir} to a non-path value`);
   }
   return value;
+}
+
+/**
+ * Resolves the Electrobun CLI binary a launcher spawns for `runtime: "electrobun"`. Checks an
+ * explicit `electrobunPath`, then `node_modules/.bin/electrobun` under `cwd`, and finally `"electrobun"`
+ * on `PATH`.
+ */
+export function resolveElectrobun(options?: {
+  readonly cwd?: string;
+  readonly electrobunPath?: string;
+}): string {
+  const projectDir = resolve(options?.cwd ?? process.cwd());
+  const electrobunPath = options?.electrobunPath;
+  if (electrobunPath !== undefined)
+    return isAbsolute(electrobunPath) ? electrobunPath : resolve(projectDir, electrobunPath);
+  const require = createRequire(join(projectDir, "package.json"));
+  try {
+    const manifestPath = require.resolve("electrobun/package.json");
+    return join(dirname(manifestPath), "bin", "electrobun.cjs");
+  } catch {
+    return "electrobun";
+  }
 }
 
 function rendererUrl(server: ViteDevServer): string {

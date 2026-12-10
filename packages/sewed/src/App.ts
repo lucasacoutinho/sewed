@@ -7,7 +7,9 @@ import * as Decidables from "./Decidables.ts";
 import type * as Decision from "./Decision.ts";
 import * as Declaration from "./Declaration.ts";
 import * as Declarations from "./internal/Declarations.ts";
-import { MainContext, mainIdentity } from "./RuntimeContext.ts";
+import { ElectronContext, MainContext, electronIdentity, mainIdentity } from "./RuntimeContext.ts";
+import { DesktopHost } from "./DesktopHost.ts";
+import * as ElectronDesktopHost from "./internal/ElectronDesktopHost.ts";
 import { SewedError } from "./SewedError.ts";
 import * as MenuSchema from "./Menu.ts";
 import type { Source as ImageSource } from "./Image.ts";
@@ -784,7 +786,7 @@ export const declareWillFinishLaunching = (run: () => void): Declaration.Declara
  */
 export const run = <E>(
   declarations: readonly Declaration.Entry[],
-  program: Effect.Effect<unknown, E, MainContext | Scope.Scope>,
+  program: Effect.Effect<unknown, E, MainContext | DesktopHost | ElectronContext | Scope.Scope>,
 ) => {
   const quitRequested = Deferred.makeUnsafe<number | undefined>();
   const requestShutdown = (code?: number) =>
@@ -941,6 +943,8 @@ export const run = <E>(
     ).pipe(
       Effect.provideService(AppRuntime.Owner, owner),
       Effect.provideService(MainContext, mainIdentity),
+      Effect.provideService(ElectronContext, electronIdentity),
+      Effect.provideService(DesktopHost, ElectronDesktopHost.getDriver()),
       Effect.onExit((exit) =>
         Effect.gen(function* () {
           finished = true;

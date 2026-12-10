@@ -18,18 +18,20 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const usage =
-  "Usage: create-sewed <directory> [--name <package-name>] [--local-packages <directory>]";
+  "Usage: create-sewed <directory> [--name <package-name>] [--runtime electron|electrobun] [--local-packages <directory>]";
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const template = join(packageRoot, "template");
 
 /**
- * @typedef {{ directory: string; name?: string; localPackages?: string }} ScaffoldOptions
+ * @typedef {{ directory: string; name?: string; runtime?: "electron" | "electrobun"; localPackages?: string }} ScaffoldOptions
  * @param {readonly string[]} argv
  * @returns {{ kind: "help" } | { kind: "error"; error: string } | { kind: "create"; options: ScaffoldOptions }}
  */
 const parse = (argv) => {
   let directory;
   let name;
+  /** @type {"electron" | "electrobun" | undefined} */
+  let runtime;
   let localPackages;
   const arguments_ = argv.values();
   for (const argument of arguments_) {
@@ -38,6 +40,11 @@ const parse = (argv) => {
       if (next.done || next.value.startsWith("-"))
         return { kind: "error", error: "--name requires a package name" };
       name = next.value;
+    } else if (argument === "--runtime") {
+      const next = arguments_.next();
+      if (next.done || (next.value !== "electron" && next.value !== "electrobun"))
+        return { kind: "error", error: "--runtime must be electron or electrobun" };
+      runtime = next.value;
     } else if (argument === "--local-packages") {
       const next = arguments_.next();
       if (next.done || next.value.startsWith("-"))
@@ -55,6 +62,7 @@ const parse = (argv) => {
     options: {
       directory: resolve(directory),
       ...(name === undefined ? {} : { name }),
+      ...(runtime === undefined ? {} : { runtime }),
       ...(localPackages === undefined ? {} : { localPackages }),
     },
   };
@@ -90,8 +98,89 @@ const localDependencies = (source, directory, version) => {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 };
 
+/** @param {string} staging @param {string} packageName @param {string} version @param {string | undefined} localPackages */
+const applyElectrobunRuntime = (staging, packageName, version, localPackages) => {
+  const manifestPath = join(staging, "package.json");
+  const raw = JSON.parse(readFileSync(manifestPath, "utf8"));
+  if (!isRecord(raw)) throw new Error("Scaffold package.json must contain an object");
+  const deps = isRecord(raw.dependencies) ? raw.dependencies : {};
+  const devDeps = isRecord(raw.devDependencies) ? raw.devDependencies : {};
+  deps["@sewed/electrobun"] = version;
+  delete devDeps.electron;
+  devDeps.electrobun = "^2.0.8";
+  raw.dependencies = deps;
+  raw.devDependencies = devDeps;
+  const formatted = `${JSON.stringify(raw, null, 2)}\n`;
+  writeFileSync(
+    manifestPath,
+    localPackages === undefined ? formatted : localDependencies(formatted, localPackages, version),
+  );
+  writeFileSync(
+    join(staging, "electrobun.config.ts"),
+    `export default {
+  app: {
+    name: ${JSON.stringify(packageName)},
+    identifier: ${JSON.stringify(`dev.sewed.${packageName.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "app"}`)},
+    version: "0.0.1",
+  },
+  build: {
+    mainProcess: "bun",
+    bun: { entrypoint: "dist/main/app.js" },
+  },
+};
+`,
+  );
+  writeFileSync(
+    join(staging, "src/main/app.ts"),
+    `import { Effect } from "effect";
+import { Binding, Renderer } from "@sewed/core";
+import { BrowserWindow, Capability, WindowControls, Worker } from "@sewed/core/desktop";
+import { run } from "@sewed/electrobun";
+import { Clock, Controls, bindings } from "../shared/bindings.js";
+import { ClockProtocol } from "../shared/contracts.js";
+
+const entryUrl = process.env.SEWED_RENDERER_URL
+  ? new URL(process.env.SEWED_RENDERER_URL)
+  : new URL("views://mainview/index.html");
+
+const program = Effect.gen(function* () {
+  const clock = yield* Worker.spawn(
+    Worker.entry(new URL("../worker/clock.js", import.meta.url), ClockProtocol),
+  );
+  const win = yield* BrowserWindow.make({ title: ${JSON.stringify(packageName)}, width: 960, height: 640 });
+  const controls = yield* Capability.serve(WindowControls.capability).pipe(
+    Effect.provide(WindowControls.native(win)),
+  );
+  yield* win.webContents.load(Renderer.entry(entryUrl, { bindings }), {
+    bindings: [Binding.to(Clock, clock), Binding.to(Controls, controls)],
+  });
+});
+
+run(program);
+`,
+  );
+  writeFileSync(
+    join(staging, "vite.config.ts"),
+    `import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+import { sewed } from "@sewed/vite";
+
+export default defineConfig({
+  plugins: [
+    react(),
+    sewed({
+      main: "src/main/app.ts",
+      runtime: "electrobun",
+      tsconfig: "tsconfig.electron.json",
+    }),
+  ],
+});
+`,
+  );
+};
+
 /** @param {ScaffoldOptions} options */
-export const scaffold = ({ directory, name, localPackages }) => {
+export const scaffold = ({ directory, name, runtime = "electron", localPackages }) => {
   const packageName = name ?? basename(directory);
   if (!validName(packageName)) throw new Error(`Invalid package name ${packageName}`);
   if (existsSync(directory) && readdirSync(directory).length > 0)
@@ -132,6 +221,9 @@ export const scaffold = ({ directory, name, localPackages }) => {
               .replaceAll("{{name}}", packageName)
               .replaceAll("{{version}}", own.version);
       writeFileSync(path, source);
+    }
+    if (runtime === "electrobun") {
+      applyElectrobunRuntime(staging, packageName, own.version, localPackages);
     }
     chmodSync(staging, mode);
     if (existsSync(directory)) {

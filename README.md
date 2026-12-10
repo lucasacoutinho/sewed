@@ -80,21 +80,23 @@ Once the packages are published on npm, use `npm create @sewed my-app` or `npx @
 
 ## Packages
 
-| Package           | Role                                                                                                                            |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `@sewed/core`     | Core contracts, bindings, transport, and `@sewed/core/main`, `@sewed/core/worker`, `@sewed/core/utility`, `@sewed/core/testing` |
-| `@sewed/react`    | `mount`, `useClient`, `useCapability`, `useAction`, `useStream`, and `useResource`                                              |
-| `@sewed/vite`     | Vite dev server integration with Electron restarts and React Fast Refresh                                                       |
-| `@sewed/devtools` | Headless scoped diagnostic snapshots and Effect tracing                                                                         |
-| `@sewed/forge`    | Electron Forge config helper (`makeConfig`), auto-updater, and crash reporting                                                  |
-| `@sewed/mcp`      | Baked-in Model Context Protocol servers over Streamable HTTP and stdio, built on `effect/ai`                                    |
-| `@sewed/create`   | Project scaffold with a worker, window, theme capability, and Vite setup                                                        |
+| Package             | Role                                                                                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@sewed/core`       | Core contracts, bindings, transport, portable `@sewed/core/desktop`, and `@sewed/core/main`, `@sewed/core/worker`, `@sewed/core/utility`, `@sewed/core/testing` |
+| `@sewed/electron`   | Electron host runner (`run`) and Chromium-only APIs typed with `ElectronContext`                                                                                |
+| `@sewed/electrobun` | Electrobun 2.x host runner (`run`), authenticated binary loopback bridge, Vite aliases, and Electrobun-only APIs typed with `ElectrobunContext`                 |
+| `@sewed/react`      | `mount`, `useClient`, `useCapability`, `useAction`, `useStream`, and `useResource`                                                                              |
+| `@sewed/vite`       | Vite dev server integration with Electron restarts and React Fast Refresh                                                                                       |
+| `@sewed/devtools`   | Headless scoped diagnostic snapshots and Effect tracing                                                                                                         |
+| `@sewed/forge`      | Electron Forge config helper (`makeConfig`), auto-updater, and crash reporting                                                                                  |
+| `@sewed/mcp`        | Baked-in Model Context Protocol servers over Streamable HTTP and stdio, built on `effect/ai`                                                                    |
+| `@sewed/create`     | Project scaffold with a worker, window, theme capability, and Vite setup                                                                                        |
 
 ## Documentation
 
 - Getting started: [application walkthrough](docs/getting-started.md), [API guide](docs/api.md)
 - Runtime model: [native decisions and policies](docs/native-policy.md), [binding composition](docs/binding-composition.md), [worker dependencies](docs/worker-bindings.md), [stream transport](docs/transport.md), [binary streams](docs/binary-streams.md)
-- Surfaces and tooling: [Electron coverage plan](docs/electron-coverage.md), [testing](docs/testing.md), [Vite integration](docs/development.md), [Electron Forge](docs/forge.md), [headless DevTools](docs/devtools.md), [MCP servers](docs/mcp.md)
+- Surfaces and tooling: [desktop hosts (Electron and Electrobun)](docs/desktop-hosts.md), [Electron coverage plan](docs/electron-coverage.md), [testing](docs/testing.md), [Vite integration](docs/development.md), [Electron Forge](docs/forge.md), [headless DevTools](docs/devtools.md), [MCP servers](docs/mcp.md)
 - Reference: [generated API reference](docs/reference.md), [changelog](CHANGELOG.md)
 
 ## Developing

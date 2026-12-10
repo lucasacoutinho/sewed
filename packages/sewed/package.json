@@ -1,6 +1,6 @@
 {
   "name": "@sewed/core",
-  "version": "0.0.0-prototype.55",
+  "version": "2.0.0-rc.0",
   "description": "Electron applications as Effects",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {
@@ -27,6 +27,10 @@
     ".": {
       "types": "./lib/index.d.ts",
       "import": "./lib/index.js"
+    },
+    "./desktop": {
+      "types": "./lib/desktop.d.ts",
+      "import": "./lib/desktop.js"
     },
     "./main": {
       "types": "./lib/main.d.ts",

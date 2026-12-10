@@ -1,6 +1,6 @@
 {
   "name": "@sewed/create",
-  "version": "0.0.0-prototype.55",
+  "version": "2.0.0-rc.0",
   "description": "Scaffold a Sewed Electron application",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {

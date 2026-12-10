@@ -26,6 +26,7 @@ export const renderer = Layer.succeed(RendererContext, rendererIdentity);
 export { host } from "./Host.ts";
 export type { Tamper } from "./internal/Tamper.ts";
 export * as Worker from "./WorkerHost.ts";
+export { makeDesktop as desktop, type MemoryDesktopOptions } from "./internal/DesktopMemory.ts";
 export { memory, Recorder, type Call, type MemoryOptions } from "./internal/CapabilityMemory.ts";
 export * as Clipboard from "./internal/ClipboardMemory.ts";
 export * as Cookies from "./internal/CookiesMemory.ts";

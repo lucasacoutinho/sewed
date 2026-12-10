@@ -5,6 +5,12 @@
       "path": "packages/sewed"
     },
     {
+      "path": "packages/electron"
+    },
+    {
+      "path": "packages/electrobun"
+    },
+    {
       "path": "packages/react"
     },
     {

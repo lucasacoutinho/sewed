@@ -1,6 +1,6 @@
 {
   "name": "@sewed/react",
-  "version": "0.0.0-prototype.55",
+  "version": "2.0.0-rc.0",
   "description": "React bindings for Sewed",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {
@@ -41,7 +41,7 @@
     "react-dom": "19.3.1"
   },
   "peerDependencies": {
-    "@sewed/core": "0.0.0-prototype.55",
+    "@sewed/core": "2.0.0-rc.0",
     "effect": "4.1.6",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"

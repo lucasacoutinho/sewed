@@ -76,9 +76,11 @@ jobs:
             fi
           fi
 
-          # Publish base package first, then scoped dependents and scaffolder.
+          # Publish base package first, then host packages, scoped dependents, and scaffolder.
           for spec in \
             "@sewed/core:sewed-core-${version}.tgz" \
+            "@sewed/electron:sewed-electron-${version}.tgz" \
+            "@sewed/electrobun:sewed-electrobun-${version}.tgz" \
             "@sewed/devtools:sewed-devtools-${version}.tgz" \
             "@sewed/forge:sewed-forge-${version}.tgz" \
             "@sewed/mcp:sewed-mcp-${version}.tgz" \
