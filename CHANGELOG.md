@@ -2,6 +2,13 @@
 
 What each wave of work added, newest first. The guides under `docs/` describe how the library behaves now; this file is the dated record.
 
+## Wave 79 (2026-12-11, v2.0.0-rc.1)
+
+- Bundled workers and utilities start with the runtime their entry already loaded. New Electron projects use `bundleElectron` from `@sewed/vite` to build main and each worker or utility separately and copy the sandbox preload. Existing projects can [opt in to production bundling](docs/desktop-hosts.md#electron-production-bundles).
+- Added a direct path for unary RPCs with synchronous schemas. Large JSON streams skip an unbounded whole-chunk serialization, and binary RPCs use Sewed's built-in MessagePack codec.
+- Added `@sewed/electrobun/aot` for ahead-of-time builds. Electrobun apps can choose `utilitySerialization: "advanced"` for large binary utility calls. The default remains `"json"` for compatibility and small messages.
+- Added renderer diagnostics for long blocking turns, event loop lag and memory growth to the core, DevTools and MCP packages.
+
 ## Wave 78 (2026-12-10, v2.0.0-rc.0)
 
 Added a unified multi-host desktop API (`@sewed/core/desktop`) with separate `@sewed/electron` and `@sewed/electrobun` host packages, keeping Electron's `MessagePort` hot path at zero overhead.
