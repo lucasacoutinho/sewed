@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { Effect, Layer, Schema, Tracer } from "effect";
 import { DevToolsClient } from "effect/devtools";
 import { Diagnostics } from "@sewed/core";
+import * as Testing from "@sewed/core/testing";
+import * as DevTools from "../lib/index.js";
 import { observeAttributes, traceStore } from "../lib/tracing.js";
 
 test("an unfinished upstream RPC span exposes its binding attributes", async () => {
@@ -372,5 +374,150 @@ test("observation schema rejects unbounded labels and non-finite samples", () =>
       runtimeId: "main",
       threadId: 0,
     }),
+  );
+});
+
+test("runtimeStats retain lag percentiles, blocking events, memory growth, and leak warnings", () => {
+  const store = traceStore(16);
+  const renderer = { runtime: "renderer" as const, runtimeId: "renderer:1/a", threadId: 0 };
+  const main = { runtime: "main" as const, runtimeId: "main", threadId: 0 };
+
+  // Spikes stay recorded in runtimeStats even after subsequent 0ms samples overwrite latest.
+  for (const delayMs of [1, 2, 4, 85, 0, 1]) {
+    store.sendObservation({ _tag: "RuntimeSample", delayMs, intervalMs: 500, ...renderer });
+  }
+  store.sendObservation({
+    _tag: "BlockingEvent",
+    kind: "effect-turn",
+    durationMs: 72.5,
+    blockingMs: 56.5,
+    spanName: "parseHugeDocument",
+    binding: "docs",
+    ...renderer,
+  });
+  for (let i = 0; i < 6; i++) {
+    store.sendObservation({
+      _tag: "MemorySample",
+      heapUsedBytes: (40 + i * 10) * 1024 * 1024,
+      rssBytes: (120 + i * 10) * 1024 * 1024,
+      ...main,
+    });
+  }
+  store.sendObservation({
+    _tag: "QueueSample",
+    queueId: "rpc-1",
+    kind: "rpc-server",
+    size: 120,
+    capacity: 128,
+    ...main,
+  });
+  store.consume([
+    {
+      sequence: 1,
+      timestamp: 1_000,
+      event: {
+        _tag: "RequestStarted",
+        ownerId: "worker-1",
+        clientId: 1,
+        requestId: "req-1",
+        procedure: "slowIndex",
+      },
+    },
+  ]);
+
+  const health = store.health({
+    complete: true,
+    dropped: 0,
+    resourceDropped: 2,
+    now: 25_000,
+    stuckRequestMs: 10_000,
+  });
+  const rendererStats = health.runtimeStats.find((s) => s.runtimeId === renderer.runtimeId);
+  assert.ok(rendererStats);
+  assert.equal(rendererStats.sampleCount, 6);
+  assert.equal(rendererStats.latestDelayMs, 1);
+  assert.equal(rendererStats.maxDelayMs, 85);
+  assert.equal(rendererStats.p99DelayMs, 85);
+  assert.equal(rendererStats.blockingCount, 1);
+  assert.equal(rendererStats.maxBlockingMs, 72.5);
+
+  assert.equal(health.blocking.length, 1);
+  assert.equal(health.blocking[0]?.spanName, "parseHugeDocument");
+  assert.equal(health.memory.length, 1);
+  assert.equal(health.memory[0]?.heapGrowthBytes, 50 * 1024 * 1024);
+
+  const leakKinds = new Set(health.leaks.map((l) => l.kind));
+  assert.ok(leakKinds.has("renderer-blocking"));
+  assert.ok(leakKinds.has("queue-backlog"));
+  assert.ok(leakKinds.has("stuck-request"));
+  assert.ok(leakKinds.has("memory-growth"));
+  assert.ok(leakKinds.has("resource-pressure"));
+
+  const fakeSnapshot: DevTools.Snapshot = {
+    capturedAt: 25_000,
+    capacity: 16,
+    diagnostics: {
+      events: [],
+      owners: [],
+      bindings: [],
+      requests: [],
+      resources: [],
+      transfers: [],
+      dropped: 0,
+      resourceDropped: 2,
+      transferDropped: 0,
+      complete: true,
+      closed: false,
+    },
+    spans: [],
+    evictedSpans: 0,
+    droppedTraceEvents: 0,
+    health,
+  };
+  const report = DevTools.checkHealth(fakeSnapshot, {
+    maxRendererBlockingMs: 16,
+    maxEventLoopP99Ms: 50,
+    maxLeaks: 0,
+  });
+  assert.equal(report.ok, false);
+  assert.ok(report.violations.some((v) => v.includes("parseHugeDocument")));
+});
+
+test("Diagnostics.instrument attributes synchronous blocking Effect turns to the active span", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tools = yield* DevTools.make({ capacity: 64, intervalMs: 500 });
+        yield* Diagnostics.instrument(
+          Effect.gen(function* () {
+            // Yield once so the heavy turn runs inside the instrumented scheduler's dispatcher.
+            yield* Effect.yieldNow;
+            yield* Effect.sync(() => {
+              const until = performance.now() + 25;
+              while (performance.now() < until) {
+                // Deliberate synchronous CPU block to trigger effect-turn attribution.
+              }
+            }).pipe(Effect.withSpan("heavySyncCompute"));
+          }),
+          { blockingThresholdMs: 10, intervalMs: 500 },
+        ).pipe(Effect.provide(tools.layer));
+
+        const snapshot = yield* tools.snapshot;
+        const turn = snapshot.health.blocking.find(
+          (event) => event.kind === "effect-turn" && event.spanName === "heavySyncCompute",
+        );
+        assert.ok(
+          turn,
+          `Expected effect-turn BlockingEvent, got: ${JSON.stringify(snapshot.health.blocking)}`,
+        );
+        assert.ok(turn.durationMs >= 10);
+
+        const failed = yield* DevTools.assertHealthy(snapshot, { maxMainBlockingMs: 5 }).pipe(
+          Effect.flip,
+        );
+        assert.equal(failed.code, "Limit");
+        assert.match(failed.message, /heavySyncCompute/);
+      }).pipe(Effect.provide(Testing.main)),
+    ),
   );
 });

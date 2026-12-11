@@ -1,7 +1,7 @@
-import { Effect, Layer, Match, PubSub, Schema, Stream } from "effect";
+import { Effect, Layer, PubSub, Schema, Stream } from "effect";
 import { Sink } from "./internal/Diagnostics.ts";
 export { health as runtimeHealth, instrument } from "./internal/Tracing.ts";
-export type { HealthOptions } from "./internal/Tracing.ts";
+export type { HealthOptions, InstrumentOptions } from "./internal/Tracing.ts";
 
 const runtime = Schema.Literals(["main", "worker", "utility", "renderer", "unknown"]);
 const placement = {
@@ -68,12 +68,46 @@ export type QueueSample = typeof QueueSample.Type;
 export const QueueClosed = Schema.TaggedStruct("QueueClosed", { queueId: label, ...placement });
 export type QueueClosed = typeof QueueClosed.Type;
 
+export const BlockingKind = Schema.Literals([
+  "long-animation-frame",
+  "long-task",
+  "animation-frame-drop",
+  "effect-turn",
+  "event-loop",
+]);
+export type BlockingKind = typeof BlockingKind.Type;
+
+export const BlockingEvent = Schema.TaggedStruct("BlockingEvent", {
+  kind: BlockingKind,
+  durationMs: nonNegative,
+  blockingMs: Schema.optionalKey(nonNegative),
+  spanName: Schema.optionalKey(label),
+  ownerId: Schema.optionalKey(label),
+  binding: Schema.optionalKey(label),
+  scriptUrl: Schema.optionalKey(label),
+  invoker: Schema.optionalKey(label),
+  ...placement,
+});
+export type BlockingEvent = typeof BlockingEvent.Type;
+
+export const MemorySample = Schema.TaggedStruct("MemorySample", {
+  heapUsedBytes: nonNegative,
+  heapTotalBytes: Schema.optionalKey(nonNegative),
+  rssBytes: Schema.optionalKey(nonNegative),
+  externalBytes: Schema.optionalKey(nonNegative),
+  arrayBuffersBytes: Schema.optionalKey(nonNegative),
+  ...placement,
+});
+export type MemorySample = typeof MemorySample.Type;
+
 export const Observation = Schema.Union([
   TraceSpan,
   TraceEvent,
   RuntimeSample,
   QueueSample,
   QueueClosed,
+  BlockingEvent,
+  MemorySample,
 ]);
 export type Observation = typeof Observation.Type;
 
@@ -149,6 +183,8 @@ export const Event = Schema.Union([
   RuntimeSample,
   QueueSample,
   QueueClosed,
+  BlockingEvent,
+  MemorySample,
 ]);
 export type Event = typeof Event.Type;
 export interface Record {
@@ -177,6 +213,7 @@ export const make = (options: { readonly capacity?: number; readonly tracing?: b
   Effect.gen(function* () {
     // Native callbacks run their Effects with the services this program was given.
     const surrounding = yield* Effect.context<never>();
+    const runSync = Effect.runSyncWith(surrounding);
     const capacity = options.capacity ?? 256;
     if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 65536)
       return yield* Effect.die(new RangeError("Diagnostics capacity must be between 1 and 65536"));
@@ -205,47 +242,65 @@ export const make = (options: { readonly capacity?: number; readonly tracing?: b
       }
       map.set(key, value);
     };
-    const updateState = Match.typeTags<Event, void>()({
-      OwnerStarted: (event) => owners.set(event.ownerId, event),
-      OwnerClosed: (event) => {
-        owners.delete(event.ownerId);
-        for (const [key, binding] of bindings)
-          if (binding.runtimeId === event.ownerId) bindings.delete(key);
-        for (const [key, request] of requests)
-          if (request.ownerId === event.ownerId) requests.delete(key);
-        for (const [key, resource] of resources)
-          if (resource.ownerId === event.ownerId) resources.delete(key);
-        for (const [key, transfer] of transfers)
-          if (transfer.ownerId === event.ownerId) transfers.delete(key);
-      },
-      RuntimeClosed: () => undefined,
-      BindingOpened: (event) => bindings.set(event.bindingId, event),
-      BindingClosed: (event) => bindings.delete(event.bindingId),
-      RequestStarted: (event) => requests.set(requestKey(event), event),
-      RequestEnded: (event) => requests.delete(requestKey(event)),
-      EventsDropped: (event) => {
-        dropped += event.count;
-      },
-      ResourceChanged: (event) => {
-        retain(resources, event.resourceId, event, () => {
-          resourceDropped += 1;
-        });
-      },
-      ResourceClosed: (event) => resources.delete(event.resourceId),
-      TransferProgress: (event) => {
-        const key = requestKey(event);
-        if (event.terminal) transfers.delete(key);
-        else
-          retain(transfers, key, event, () => {
-            transferDropped += 1;
+    const updateState = (event: Event): void => {
+      switch (event._tag) {
+        case "TraceEvent":
+        case "TraceSpan":
+        case "RuntimeSample":
+        case "QueueSample":
+        case "QueueClosed":
+        case "BlockingEvent":
+        case "MemorySample":
+        case "RuntimeClosed":
+          return;
+        case "OwnerStarted":
+          owners.set(event.ownerId, event);
+          return;
+        case "OwnerClosed":
+          owners.delete(event.ownerId);
+          for (const [key, binding] of bindings)
+            if (binding.runtimeId === event.ownerId) bindings.delete(key);
+          for (const [key, request] of requests)
+            if (request.ownerId === event.ownerId) requests.delete(key);
+          for (const [key, resource] of resources)
+            if (resource.ownerId === event.ownerId) resources.delete(key);
+          for (const [key, transfer] of transfers)
+            if (transfer.ownerId === event.ownerId) transfers.delete(key);
+          return;
+        case "BindingOpened":
+          bindings.set(event.bindingId, event);
+          return;
+        case "BindingClosed":
+          bindings.delete(event.bindingId);
+          return;
+        case "RequestStarted":
+          requests.set(requestKey(event), event);
+          return;
+        case "RequestEnded":
+          requests.delete(requestKey(event));
+          return;
+        case "EventsDropped":
+          dropped += event.count;
+          return;
+        case "ResourceChanged":
+          retain(resources, event.resourceId, event, () => {
+            resourceDropped += 1;
           });
-      },
-      TraceSpan: () => undefined,
-      TraceEvent: () => undefined,
-      RuntimeSample: () => undefined,
-      QueueSample: () => undefined,
-      QueueClosed: () => undefined,
-    });
+          return;
+        case "ResourceClosed":
+          resources.delete(event.resourceId);
+          return;
+        case "TransferProgress": {
+          const key = requestKey(event);
+          if (event.terminal) transfers.delete(key);
+          else
+            retain(transfers, key, event, () => {
+              transferDropped += 1;
+            });
+          return;
+        }
+      }
+    };
     const emit = (event: Event) => {
       if (closed) return;
       updateState(event);
@@ -257,8 +312,7 @@ export const make = (options: { readonly capacity?: number; readonly tracing?: b
       events[nextEvent] = record;
       nextEvent = (nextEvent + 1) % capacity;
       // A full subscription needs the sliding strategy to evict its oldest record.
-      if (!PubSub.publishUnsafe(updates, record))
-        Effect.runSyncWith(surrounding)(PubSub.publish(updates, record));
+      if (!PubSub.publishUnsafe(updates, record)) runSync(PubSub.publish(updates, record));
     };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {

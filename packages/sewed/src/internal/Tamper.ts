@@ -43,7 +43,7 @@ const idOf = (value: unknown): string | undefined =>
 
 /**
  * The same MessagePack value under a header that is not its one encoding. An envelope is a plain
- * object, which msgpackr always packs as a map16; the fixmap spelling of the same map parses to
+ * object, which the canonical wire codec packs as a map16; the fixmap spelling of the same map parses to
  * the same value, two bytes shorter, and fails the canonical check.
  */
 const noncanonical = (bytes: Uint8Array): Uint8Array => {

@@ -4,17 +4,20 @@ import { Effect } from "effect";
 import { App, BrowserWindow, Clipboard, DesktopHost, Dialog } from "@sewed/core/desktop";
 import * as Testing from "@sewed/core/testing";
 import * as Electrobun from "@sewed/electrobun";
+import * as ElectrobunAot from "@sewed/electrobun/aot";
 import "@sewed/electrobun/vite";
 import { absent } from "./absent.mjs";
 
 test("electrobun and @sewed/core/desktop import and run without Electron", async () => {
   absent({
     packages: ["electron", "react", "react-dom"],
-    entries: ["@sewed/core", "@sewed/core/desktop", "@sewed/electrobun"],
+    entries: ["@sewed/core", "@sewed/core/desktop", "@sewed/electrobun", "@sewed/electrobun/aot"],
   });
   assert.equal(typeof Electrobun.run, "function");
   assert.equal(typeof Electrobun.makeDriver, "function");
   assert.equal(typeof Electrobun.createWebSocketBridge, "function");
+  assert.equal(typeof Electrobun.bundleAssetUrl, "function");
+  assert.equal(typeof ElectrobunAot.buildAot, "function");
 
   const desktop = Testing.desktop({
     appName: "portable-consumer",

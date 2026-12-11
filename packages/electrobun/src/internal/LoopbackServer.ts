@@ -13,6 +13,7 @@ const BINARY_DATA_TAG = 1;
 interface SocketLike {
   sendText(data: string): void;
   sendBinary(data: Uint8Array): void;
+  sendBinaryChannel(chan: number, payload: Uint8Array): void;
   close(code?: number, reason?: string): void;
 }
 
@@ -33,6 +34,8 @@ interface RegisteredSurface {
   readonly channels: Map<number, ChannelPeer>;
   readonly channelById: Map<string, number>;
   nextChan: number;
+  lastChan: number;
+  lastPeer?: ChannelPeer | undefined;
 }
 
 type ControlMessage =
@@ -121,7 +124,26 @@ const encodeWsFrame = (opcode: number, payload: Buffer): Buffer => {
   return frame;
 };
 
+const frameBinaryWithHeadroom = (chan: number, payload: Uint8Array): Uint8Array | undefined => {
+  if (
+    payload.byteOffset === 3 &&
+    payload.buffer instanceof ArrayBuffer &&
+    payload.buffer.byteLength === payload.byteLength + 3
+  ) {
+    const framed = new Uint8Array(payload.buffer, 0, payload.byteLength + 3);
+    if (framed[0] === 0 && framed[1] === 0 && framed[2] === 0) {
+      framed[0] = BINARY_DATA_TAG;
+      framed[1] = chan & 0xff;
+      framed[2] = (chan >> 8) & 0xff;
+      return framed;
+    }
+  }
+  return undefined;
+};
+
 const packBinaryDataFrame = (chan: number, payload: Uint8Array): Uint8Array => {
+  const inPlace = frameBinaryWithHeadroom(chan, payload);
+  if (inPlace !== undefined) return inPlace;
   const frame = new Uint8Array(3 + payload.byteLength);
   frame[0] = BINARY_DATA_TAG;
   frame[1] = chan & 0xff;
@@ -131,9 +153,9 @@ const packBinaryDataFrame = (chan: number, payload: Uint8Array): Uint8Array => {
 };
 
 interface BunServeWs {
-  readonly data: { readonly surface: RegisteredSurface };
-  sendText(data: string): number;
-  sendBinary(data: Uint8Array): number;
+  readonly data: { readonly surface: RegisteredSurface; socket?: SocketLike | undefined };
+  sendText(data: string, compress?: boolean): number;
+  sendBinary(data: Uint8Array, compress?: boolean): number;
   close(code?: number, reason?: string): void;
 }
 
@@ -192,7 +214,7 @@ export interface LoopbackServer {
   readonly close: () => Promise<void>;
 }
 
-export const startLoopbackServer = async (): Promise<LoopbackServer> => {
+const createLoopbackCore = () => {
   const surfaces = new Map<string, RegisteredSurface>();
 
   const findSurface = (
@@ -232,6 +254,20 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
     }
     surface.channels.clear();
     surface.channelById.clear();
+    surface.lastChan = -1;
+    surface.lastPeer = undefined;
+  };
+
+  const lookupPeer = (surface: RegisteredSurface, chan: number): ChannelPeer | undefined => {
+    if (chan === surface.lastChan && surface.lastPeer !== undefined && !surface.lastPeer.closed)
+      return surface.lastPeer;
+    const peer = surface.channels.get(chan);
+    if (peer !== undefined && !peer.closed) {
+      surface.lastChan = chan;
+      surface.lastPeer = peer;
+      return peer;
+    }
+    return undefined;
   };
 
   const detachSocket = (surface: RegisteredSurface, socket: SocketLike) => {
@@ -242,12 +278,20 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
   };
 
   const handleText = (surface: RegisteredSurface, socket: SocketLike, text: string) => {
-    if (text.startsWith("D:")) {
-      const sep = text.indexOf(":", 2);
-      if (sep < 3) return;
-      const chan = Number(text.slice(2, sep));
-      const peer = surface.channels.get(chan);
-      if (peer === undefined || peer.closed) return;
+    if (text.length > 3 && text.charCodeAt(0) === 68 && text.charCodeAt(1) === 58) {
+      let sep = 2;
+      let chan = 0;
+      const len = text.length;
+      while (sep < len) {
+        const code = text.charCodeAt(sep);
+        if (code === 58) break;
+        if (code < 48 || code > 57) return;
+        chan = chan * 10 + (code - 48);
+        sep++;
+      }
+      if (sep < 3 || sep >= len) return;
+      const peer = lookupPeer(surface, chan);
+      if (peer === undefined) return;
       const payload = text.slice(sep + 1);
       if (peer.receive !== undefined) peer.receive(payload);
       else peer.pending.push(payload);
@@ -289,14 +333,16 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
           pending: [],
           closed: false,
         };
+        const textPrefix = `D:${chan}:`;
         const connection: Connection = {
+          binaryHeadroom: 3,
           send(wire) {
             if (peerState.closed || surface.socket !== socket)
               throw new SewedError({ code: "Closed", message: "Renderer connection closed" });
             if (typeof wire === "string") {
-              socket.sendText(`D:${chan}:${wire}`);
+              socket.sendText(`${textPrefix}${wire}`);
             } else {
-              socket.sendBinary(packBinaryDataFrame(chan, wire));
+              socket.sendBinaryChannel(chan, wire);
             }
           },
           subscribe(receive, onClose) {
@@ -392,8 +438,8 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
   const handleBinary = (surface: RegisteredSurface, bytes: Uint8Array) => {
     if (bytes.byteLength < 3 || bytes[0] !== BINARY_DATA_TAG) return;
     const chan = (bytes[1] ?? 0) | ((bytes[2] ?? 0) << 8);
-    const peer = surface.channels.get(chan);
-    if (peer === undefined || peer.closed) return;
+    const peer = lookupPeer(surface, chan);
+    if (peer === undefined) return;
     const payload = bytes.subarray(3);
     if (peer.receive !== undefined) peer.receive(payload);
     else peer.pending.push(new Uint8Array(payload));
@@ -408,6 +454,7 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
       channels: new Map(),
       channelById: new Map(),
       nextChan: 1,
+      lastChan: -1,
     };
     surfaces.set(token, surface);
     return {
@@ -444,75 +491,143 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
     };
   };
 
-  const bun = bunRuntime();
-  if (bun !== undefined) {
-    const wrappedSockets = new WeakMap<BunServeWs, SocketLike>();
-    const server = bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(request, srv) {
-        const url = new URL(request.url);
-        if (url.pathname !== "/sewed") return new Response("Not Found", { status: 404 });
-        const matched = findSurface(request.headers.get("sec-websocket-protocol"));
-        if (matched === undefined) return new Response("Forbidden", { status: 403 });
-        const upgraded = srv.upgrade(request, {
-          data: { surface: matched.surface },
-          headers: { "Sec-WebSocket-Protocol": matched.protocol },
-        });
-        return upgraded ? undefined : new Response("Upgrade failed", { status: 400 });
-      },
-      websocket: {
-        maxPayloadLength: MAX_FRAME_BYTES,
-        perMessageDeflate: false,
-        open(ws) {
-          const socket: SocketLike = {
-            sendText: (data) => {
-              ws.sendText(data);
-            },
-            sendBinary: (data) => {
-              ws.sendBinary(data);
-            },
-            close: (code, reason) => {
-              ws.close(code, reason);
-            },
-          };
-          wrappedSockets.set(ws, socket);
-          const surface = ws.data.surface;
-          if (surface.socket !== undefined) {
-            surface.socket.close(1000, "Replaced");
-            closeAllChannels(surface, "Renderer reconnected");
-          }
-          surface.socket = socket;
-        },
-        message(ws, message) {
-          const socket = wrappedSockets.get(ws);
-          if (socket === undefined) return;
-          if (typeof message === "string") handleText(ws.data.surface, socket, message);
-          else
-            handleBinary(
-              ws.data.surface,
-              new Uint8Array(message.buffer, message.byteOffset, message.byteLength),
-            );
-        },
-        close(ws) {
-          const socket = wrappedSockets.get(ws);
-          if (socket !== undefined) detachSocket(ws.data.surface, socket);
-        },
-      },
-    });
-    return {
-      port: server.port,
-      register,
-      close: async () => {
-        for (const surface of surfaces.values()) {
-          closeAllChannels(surface, "Host closed");
-          surface.socket?.close(1000, "Host closed");
+  return {
+    surfaces,
+    findSurface,
+    closeAllChannels,
+    detachSocket,
+    handleText,
+    handleBinary,
+    register,
+  };
+};
+
+const startBunLoopbackServer = (bun: BunGlobal): LoopbackServer => {
+  const {
+    surfaces,
+    findSurface,
+    closeAllChannels,
+    detachSocket,
+    handleText,
+    handleBinary,
+    register,
+  } = createLoopbackCore();
+  // Bun's uWebSockets copies sendBinary() synchronously into its native write buffer,
+  // so a shared scratch buffer avoids allocating a fresh 64 KiB+ frame on messages without headroom.
+  let bunScratch = new Uint8Array(64 * 1024 + 3);
+  const server = bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request, srv) {
+      const url = new URL(request.url);
+      if (url.pathname !== "/sewed") return new Response("Not Found", { status: 404 });
+      const matched = findSurface(request.headers.get("sec-websocket-protocol"));
+      if (matched === undefined) return new Response("Forbidden", { status: 403 });
+      const upgraded = srv.upgrade(request, {
+        data: { surface: matched.surface },
+        headers: { "Sec-WebSocket-Protocol": matched.protocol },
+      });
+      return upgraded ? undefined : new Response("Upgrade failed", { status: 400 });
+    },
+    websocket: {
+      maxPayloadLength: MAX_FRAME_BYTES,
+      perMessageDeflate: false,
+      open(ws) {
+        const socket: SocketLike = {
+          sendText: (data) => {
+            ws.sendText(data, false);
+          },
+          sendBinary: (data) => {
+            ws.sendBinary(data, false);
+          },
+          sendBinaryChannel: (chan, payload) => {
+            const inPlace = frameBinaryWithHeadroom(chan, payload);
+            if (inPlace !== undefined) {
+              ws.sendBinary(inPlace, false);
+              return;
+            }
+            const total = 3 + payload.byteLength;
+            if (total <= MAX_FRAME_BYTES) {
+              if (bunScratch.byteLength < total) bunScratch = new Uint8Array(total);
+              bunScratch[0] = BINARY_DATA_TAG;
+              bunScratch[1] = chan & 0xff;
+              bunScratch[2] = (chan >> 8) & 0xff;
+              bunScratch.set(payload, 3);
+              ws.sendBinary(bunScratch.subarray(0, total), false);
+            } else {
+              ws.sendBinary(packBinaryDataFrame(chan, payload), false);
+            }
+          },
+          close: (code, reason) => {
+            ws.close(code, reason);
+          },
+        };
+        ws.data.socket = socket;
+        const surface = ws.data.surface;
+        if (surface.socket !== undefined) {
+          surface.socket.close(1000, "Replaced");
+          closeAllChannels(surface, "Renderer reconnected");
         }
-        surfaces.clear();
-        server.stop(true);
+        surface.socket = socket;
       },
-    };
-  }
+      message(ws, message) {
+        const socket = ws.data.socket;
+        if (socket === undefined) return;
+        if (typeof message === "string") handleText(ws.data.surface, socket, message);
+        else
+          handleBinary(
+            ws.data.surface,
+            message instanceof Uint8Array
+              ? message
+              : new Uint8Array(
+                  (message as ArrayBufferView).buffer,
+                  (message as ArrayBufferView).byteOffset,
+                  (message as ArrayBufferView).byteLength,
+                ),
+          );
+      },
+      close(ws) {
+        const socket = ws.data.socket;
+        if (socket !== undefined) detachSocket(ws.data.surface, socket);
+      },
+    },
+  });
+  return {
+    port: server.port,
+    register,
+    close: async () => {
+      for (const surface of surfaces.values()) {
+        closeAllChannels(surface, "Host closed");
+        surface.socket?.close(1000, "Host closed");
+      }
+      surfaces.clear();
+      server.stop(true);
+    },
+  };
+};
+
+/**
+ * Starts the loopback server synchronously when running under Bun (`Bun.serve`), returning
+ * `undefined` on Node where binding the HTTP server is asynchronous.
+ */
+export const startLoopbackServerSync = (): LoopbackServer | undefined => {
+  const bun = bunRuntime();
+  return bun === undefined ? undefined : startBunLoopbackServer(bun);
+};
+
+export const startLoopbackServer = async (): Promise<LoopbackServer> => {
+  const bun = bunRuntime();
+  if (bun !== undefined) return startBunLoopbackServer(bun);
+
+  const {
+    surfaces,
+    findSurface,
+    closeAllChannels,
+    detachSocket,
+    handleText,
+    handleBinary,
+    register,
+  } = createLoopbackCore();
 
   // Pure Node RFC 6455 loopback server for Node tests and non-Bun verification.
   const openNodeSockets = new Set<Duplex>();
@@ -557,6 +672,13 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
         if (closed) return;
         rawSocket.write(
           encodeWsFrame(0x2, Buffer.from(data.buffer, data.byteOffset, data.byteLength)),
+        );
+      },
+      sendBinaryChannel(chan, payload) {
+        if (closed) return;
+        const frame = packBinaryDataFrame(chan, payload);
+        rawSocket.write(
+          encodeWsFrame(0x2, Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength)),
         );
       },
       close(code = 1000, reason = "") {

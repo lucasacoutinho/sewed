@@ -8,7 +8,7 @@ Use `@sewed/core/desktop` for portable desktop logic (`BrowserWindow`, `App`, `D
 import { run } from "@sewed/electron";
 import { program } from "./program.js";
 
-run([], program);
+run(program);
 ```
 
-Electron-only capabilities exposed here require `ElectronContext` so accidental use inside an Electrobun entrypoint fails at compile time.
+Pass `run(program, { declarations, renderers, assetsDir })` for pre-readiness Electron declarations or explicit surface overrides. Electron-only capabilities exposed here require `ElectronContext` so accidental use inside an Electrobun entrypoint fails at compile time.

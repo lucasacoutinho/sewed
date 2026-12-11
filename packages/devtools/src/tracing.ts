@@ -1,15 +1,22 @@
 import { Match, Option, Tracer } from "effect";
 import type { DevToolsSchema } from "effect/devtools";
 import { Diagnostics } from "@sewed/core";
-import type { Health, Span } from "./model.ts";
+import type { Health, LeakWarning, MemorySummary, RuntimeStats, Span } from "./model.ts";
 
 type Observation = Diagnostics.Observation;
 type TraceSpanObservation = Diagnostics.TraceSpan;
 type TraceEventObservation = Diagnostics.TraceEvent;
 type RuntimeSample = Diagnostics.RuntimeSample;
 type QueueSample = Diagnostics.QueueSample;
+type BlockingEvent = Diagnostics.BlockingEvent;
+type MemorySample = Diagnostics.MemorySample;
 
 const maxEventsPerSpan = 32;
+const delayWindowSize = 128;
+const defaultStuckRequestMs = 10_000;
+const memoryGrowthThresholdBytes = 32 * 1024 * 1024;
+const minMemorySamplesForLeak = 6;
+const queueBacklogRatio = 0.75;
 
 /** The same message shape Effect's DevTools client sends; span fields are not all own properties. */
 const snapshotOf = (span: Tracer.Span): DevToolsSchema.Span => ({
@@ -40,6 +47,7 @@ export const observeAttributes = (
       return span;
     },
   });
+
 const label = (value: string): string => value.slice(0, 512);
 const identifier = (value: string): string => value.slice(0, 256) || "unknown";
 const timestamp = (value: string): string => (/^(?:0|[1-9][0-9]{0,38})$/.test(value) ? value : "0");
@@ -141,25 +149,82 @@ const appendEvent = (
   return { events: next.slice(-maxEventsPerSpan), dropped };
 };
 
+const percentile = (sorted: readonly number[], p: number): number => {
+  if (sorted.length === 0) return 0;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1));
+  return sorted[index] ?? 0;
+};
+
+interface RuntimeHistory {
+  placement: Diagnostics.Placement;
+  delays: number[];
+  sampleCount: number;
+  latestDelayMs: number;
+  maxDelayMs: number;
+  blockingCount: number;
+  maxBlockingMs: number;
+}
+
+interface MemoryHistory {
+  placement: Diagnostics.Placement;
+  sampleCount: number;
+  initialHeapUsedBytes: number;
+  latestHeapUsedBytes: number;
+  peakHeapUsedBytes: number;
+  latestRssBytes?: number | undefined;
+  peakRssBytes?: number | undefined;
+  latestArrayBuffersBytes?: number | undefined;
+  peakArrayBuffersBytes?: number | undefined;
+}
+
+interface ActiveRequestTiming {
+  readonly ownerId: string;
+  readonly procedure: string;
+  readonly startedAt: number;
+}
+
+export interface HealthOptions {
+  readonly complete: boolean;
+  readonly dropped: number;
+  readonly resourceDropped?: number;
+  readonly now?: number;
+  readonly stuckRequestMs?: number;
+}
+
 export interface TraceStore {
   readonly sendUnsafe: (message: DevToolsSchema.Span | DevToolsSchema.SpanEvent) => void;
   readonly sendObservation: (observation: Observation) => void;
   readonly consume: (
-    records: readonly { readonly sequence: number; readonly event: Diagnostics.Event }[],
+    records: readonly {
+      readonly sequence: number;
+      readonly timestamp?: number;
+      readonly event: Diagnostics.Event;
+    }[],
   ) => void;
   readonly snapshot: () => {
     readonly spans: readonly Span[];
     readonly evictedSpans: number;
     readonly droppedTraceEvents: number;
   };
-  readonly health: (options: { readonly complete: boolean; readonly dropped: number }) => Health;
+  readonly health: (options: HealthOptions) => Health;
 }
+
+const placementOnly = (p: Diagnostics.Placement): Diagnostics.Placement => ({
+  runtime: p.runtime,
+  runtimeId: p.runtimeId,
+  threadId: p.threadId,
+  ...(p.processId === undefined ? {} : { processId: p.processId }),
+});
 
 export const traceStore = (capacity: number): TraceStore => {
   const spans = new Map<string, Span>();
   const pendingEvents = new Map<string, Span["events"]>();
   const runtimes = new Map<string, RuntimeSample>();
+  const runtimeHistories = new Map<string, RuntimeHistory>();
+  const memoryHistories = new Map<string, MemoryHistory>();
+  const blockingEvents: BlockingEvent[] = [];
   const queues = new Map<string, QueueSample>();
+  const activeRequests = new Map<string, ActiveRequestTiming>();
   let evictedSpans = 0;
   let droppedEvents = 0;
   let evictedSamples = 0;
@@ -169,6 +234,35 @@ export const traceStore = (capacity: number): TraceStore => {
 
   const queueKey = (sample: Pick<QueueSample, "runtimeId" | "queueId">): string =>
     JSON.stringify([sample.runtimeId, sample.queueId]);
+
+  const requestKey = (event: {
+    readonly ownerId: string;
+    readonly clientId: number;
+    readonly requestId: string;
+  }): string => JSON.stringify([event.ownerId, event.clientId, event.requestId]);
+
+  const ensureHistory = (placement: Diagnostics.Placement): RuntimeHistory => {
+    const existing = runtimeHistories.get(placement.runtimeId);
+    if (existing !== undefined) {
+      existing.placement = placementOnly(placement);
+      return existing;
+    }
+    if (runtimeHistories.size >= capacity) {
+      const oldest = runtimeHistories.keys().next();
+      if (!oldest.done) runtimeHistories.delete(oldest.value);
+    }
+    const created: RuntimeHistory = {
+      placement: placementOnly(placement),
+      delays: [],
+      sampleCount: 0,
+      latestDelayMs: 0,
+      maxDelayMs: 0,
+      blockingCount: 0,
+      maxBlockingMs: 0,
+    };
+    runtimeHistories.set(placement.runtimeId, created);
+    return created;
+  };
 
   const retainPending = (key: string, event: Span["events"][number]) => {
     const appended = appendEvent(pendingEvents.get(key) ?? [], event);
@@ -232,6 +326,67 @@ export const traceStore = (capacity: number): TraceStore => {
       }
     }
     runtimes.set(sample.runtimeId, sample);
+    const history = ensureHistory(sample);
+    history.sampleCount++;
+    history.latestDelayMs = sample.delayMs;
+    if (sample.delayMs > history.maxDelayMs) history.maxDelayMs = sample.delayMs;
+    history.delays.push(sample.delayMs);
+    if (history.delays.length > delayWindowSize) history.delays.shift();
+  };
+
+  const retainBlocking = (event: BlockingEvent) => {
+    blockingEvents.push(event);
+    if (blockingEvents.length > capacity) {
+      blockingEvents.shift();
+      evictedSamples++;
+    }
+    const history = ensureHistory(event);
+    history.blockingCount++;
+    if (event.durationMs > history.maxBlockingMs) history.maxBlockingMs = event.durationMs;
+  };
+
+  const retainMemory = (sample: MemorySample) => {
+    const existing = memoryHistories.get(sample.runtimeId);
+    if (existing !== undefined) {
+      existing.placement = placementOnly(sample);
+      existing.sampleCount++;
+      existing.latestHeapUsedBytes = sample.heapUsedBytes;
+      if (sample.heapUsedBytes > existing.peakHeapUsedBytes)
+        existing.peakHeapUsedBytes = sample.heapUsedBytes;
+      if (sample.rssBytes !== undefined) {
+        existing.latestRssBytes = sample.rssBytes;
+        existing.peakRssBytes =
+          existing.peakRssBytes === undefined
+            ? sample.rssBytes
+            : Math.max(existing.peakRssBytes, sample.rssBytes);
+      }
+      if (sample.arrayBuffersBytes !== undefined) {
+        existing.latestArrayBuffersBytes = sample.arrayBuffersBytes;
+        existing.peakArrayBuffersBytes =
+          existing.peakArrayBuffersBytes === undefined
+            ? sample.arrayBuffersBytes
+            : Math.max(existing.peakArrayBuffersBytes, sample.arrayBuffersBytes);
+      }
+      return;
+    }
+    if (memoryHistories.size >= capacity) {
+      const oldest = memoryHistories.keys().next();
+      if (!oldest.done) {
+        memoryHistories.delete(oldest.value);
+        evictedSamples++;
+      }
+    }
+    memoryHistories.set(sample.runtimeId, {
+      placement: placementOnly(sample),
+      sampleCount: 1,
+      initialHeapUsedBytes: sample.heapUsedBytes,
+      latestHeapUsedBytes: sample.heapUsedBytes,
+      peakHeapUsedBytes: sample.heapUsedBytes,
+      latestRssBytes: sample.rssBytes,
+      peakRssBytes: sample.rssBytes,
+      latestArrayBuffersBytes: sample.arrayBuffersBytes,
+      peakArrayBuffersBytes: sample.arrayBuffersBytes,
+    });
   };
 
   const retainQueue = (sample: QueueSample) => {
@@ -248,12 +403,18 @@ export const traceStore = (capacity: number): TraceStore => {
 
   const clearOwner = (ownerId: string) => {
     runtimes.delete(ownerId);
+    runtimeHistories.delete(ownerId);
+    memoryHistories.delete(ownerId);
     for (const [key, sample] of queues)
       if (sample.ownerId === ownerId || sample.runtimeId === ownerId) queues.delete(key);
+    for (const [key, req] of activeRequests)
+      if (req.ownerId === ownerId) activeRequests.delete(key);
   };
 
   const clearRuntime = (runtimeId: string) => {
     runtimes.delete(runtimeId);
+    runtimeHistories.delete(runtimeId);
+    memoryHistories.delete(runtimeId);
     for (const [key, sample] of queues) if (sample.runtimeId === runtimeId) queues.delete(key);
   };
 
@@ -274,11 +435,21 @@ export const traceStore = (capacity: number): TraceStore => {
       case "QueueClosed":
         queues.delete(queueKey(observation));
         break;
+      case "BlockingEvent":
+        retainBlocking(observation);
+        break;
+      case "MemorySample":
+        retainMemory(observation);
+        break;
     }
   };
 
   const consume = (
-    records: readonly { readonly sequence: number; readonly event: Diagnostics.Event }[],
+    records: readonly {
+      readonly sequence: number;
+      readonly timestamp?: number;
+      readonly event: Diagnostics.Event;
+    }[],
   ) => {
     for (const record of records) {
       if (record.sequence <= lastSequence) continue;
@@ -292,7 +463,25 @@ export const traceStore = (capacity: number): TraceStore => {
         case "RuntimeSample":
         case "QueueSample":
         case "QueueClosed":
+        case "BlockingEvent":
+        case "MemorySample":
           sendObservation(record.event);
+          break;
+        case "RequestStarted": {
+          const key = requestKey(record.event);
+          if (activeRequests.size >= capacity) {
+            const oldest = activeRequests.keys().next();
+            if (!oldest.done) activeRequests.delete(oldest.value);
+          }
+          activeRequests.set(key, {
+            ownerId: record.event.ownerId,
+            procedure: record.event.procedure,
+            startedAt: record.timestamp ?? Date.now(),
+          });
+          break;
+        }
+        case "RequestEnded":
+          activeRequests.delete(requestKey(record.event));
           break;
         case "OwnerClosed":
           clearOwner(record.event.ownerId);
@@ -304,6 +493,143 @@ export const traceStore = (capacity: number): TraceStore => {
           break;
       }
     }
+  };
+
+  const buildRuntimeStats = (): readonly RuntimeStats[] =>
+    [...runtimeHistories.values()].map((h) => {
+      const sorted = [...h.delays].sort((a, b) => a - b);
+      return {
+        ...h.placement,
+        sampleCount: h.sampleCount,
+        latestDelayMs: h.latestDelayMs,
+        p50DelayMs: percentile(sorted, 0.5),
+        p95DelayMs: percentile(sorted, 0.95),
+        p99DelayMs: percentile(sorted, 0.99),
+        maxDelayMs: h.maxDelayMs,
+        blockingCount: h.blockingCount,
+        maxBlockingMs: h.maxBlockingMs,
+      };
+    });
+
+  const buildMemorySummaries = (): readonly MemorySummary[] =>
+    [...memoryHistories.values()].map((m) => ({
+      ...m.placement,
+      sampleCount: m.sampleCount,
+      initialHeapUsedBytes: m.initialHeapUsedBytes,
+      latestHeapUsedBytes: m.latestHeapUsedBytes,
+      peakHeapUsedBytes: m.peakHeapUsedBytes,
+      heapGrowthBytes: m.latestHeapUsedBytes - m.initialHeapUsedBytes,
+      ...(m.latestRssBytes === undefined ? {} : { latestRssBytes: m.latestRssBytes }),
+      ...(m.peakRssBytes === undefined ? {} : { peakRssBytes: m.peakRssBytes }),
+      ...(m.latestArrayBuffersBytes === undefined
+        ? {}
+        : { latestArrayBuffersBytes: m.latestArrayBuffersBytes }),
+      ...(m.peakArrayBuffersBytes === undefined
+        ? {}
+        : { peakArrayBuffersBytes: m.peakArrayBuffersBytes }),
+    }));
+
+  const detectLeaks = (
+    memorySummaries: readonly MemorySummary[],
+    options: HealthOptions,
+  ): readonly LeakWarning[] => {
+    const warnings: LeakWarning[] = [];
+    const now = options.now ?? Date.now();
+    const stuckMs = options.stuckRequestMs ?? defaultStuckRequestMs;
+
+    const worstByRuntime = new Map<string, BlockingEvent>();
+    for (const event of blockingEvents) {
+      if (event.runtime !== "renderer" && event.runtime !== "main") continue;
+      const existing = worstByRuntime.get(event.runtimeId);
+      if (existing === undefined || event.durationMs > existing.durationMs) {
+        worstByRuntime.set(event.runtimeId, event);
+      }
+    }
+    for (const event of worstByRuntime.values()) {
+      const source =
+        event.spanName !== undefined
+          ? `span "${event.spanName}"`
+          : event.scriptUrl !== undefined
+            ? `script "${event.scriptUrl}"`
+            : event.kind;
+      const isRenderer = event.runtime === "renderer";
+      warnings.push({
+        kind: isRenderer ? "renderer-blocking" : "main-blocking",
+        severity: event.durationMs >= (isRenderer ? 50 : 150) ? "error" : "warning",
+        runtime: event.runtime,
+        runtimeId: event.runtimeId,
+        message: `${isRenderer ? "Renderer" : "Main"} thread blocked for ${event.durationMs.toFixed(1)} ms (${source})`,
+        recommendation: isRenderer
+          ? "Move CPU-heavy logic off the renderer thread into a Worker.spawn or Utility.spawn owner."
+          : "Move CPU-heavy logic off the main process into a Worker.spawn or Utility.spawn owner.",
+        ...(event.spanName === undefined ? {} : { spanName: event.spanName }),
+        ...(event.binding === undefined ? {} : { binding: event.binding }),
+        ...(event.scriptUrl === undefined ? {} : { scriptUrl: event.scriptUrl }),
+        durationMs: event.durationMs,
+      });
+    }
+
+    for (const sample of queues.values()) {
+      if (sample.capacity > 0 && sample.size / sample.capacity >= queueBacklogRatio) {
+        warnings.push({
+          kind: "queue-backlog",
+          severity: sample.size >= sample.capacity ? "error" : "warning",
+          runtime: sample.runtime,
+          runtimeId: sample.runtimeId,
+          message: `Queue "${sample.queueId}" (${sample.kind}) is at ${sample.size}/${sample.capacity}`,
+          recommendation:
+            "Check for a stalled consumer, missing backpressure, or a blocked RPC handler.",
+        });
+      }
+    }
+
+    for (const req of activeRequests.values()) {
+      const ageMs = now - req.startedAt;
+      if (ageMs >= stuckMs) {
+        warnings.push({
+          kind: "stuck-request",
+          severity: "warning",
+          runtime: "main",
+          runtimeId: req.ownerId,
+          message: `RPC "${req.procedure}" on owner "${req.ownerId}" has been open for ${Math.round(ageMs)} ms`,
+          recommendation:
+            "Verify the handler terminates, supports interruption, or is bounded by a timeout.",
+          durationMs: ageMs,
+        });
+      }
+    }
+
+    for (const mem of memorySummaries) {
+      if (
+        mem.sampleCount >= minMemorySamplesForLeak &&
+        mem.heapGrowthBytes >= memoryGrowthThresholdBytes &&
+        mem.latestHeapUsedBytes >= mem.initialHeapUsedBytes * 1.5
+      ) {
+        warnings.push({
+          kind: "memory-growth",
+          severity: "warning",
+          runtime: mem.runtime,
+          runtimeId: mem.runtimeId,
+          message: `Heap grew by ${(mem.heapGrowthBytes / (1024 * 1024)).toFixed(1)} MiB across ${mem.sampleCount} samples`,
+          recommendation:
+            "Inspect unclosed Effect scopes, retained subscriptions, or unbounded caches.",
+          bytes: mem.heapGrowthBytes,
+        });
+      }
+    }
+
+    if ((options.resourceDropped ?? 0) > 0) {
+      warnings.push({
+        kind: "resource-pressure",
+        severity: "warning",
+        runtime: "main",
+        runtimeId: "main",
+        message: `${options.resourceDropped} live resource records were evicted from the diagnostics map`,
+        recommendation: "Ensure acquired Remote resources and Effect scopes are released promptly.",
+      });
+    }
+
+    return warnings;
   };
 
   return {
@@ -321,17 +647,24 @@ export const traceStore = (capacity: number): TraceStore => {
       evictedSpans,
       droppedTraceEvents: droppedEvents,
     }),
-    health: ({ complete, dropped }) => ({
-      runtimes: [...runtimes.values()],
-      queues: [...queues.values()],
-      dropped: dropped + sequenceGaps,
-      evicted: evictedSamples,
-      complete:
-        complete &&
-        sequenceGaps === 0 &&
-        droppedEvents === 0 &&
-        evictedSamples === 0 &&
-        evictedSpans === 0,
-    }),
+    health: (options) => {
+      const memory = buildMemorySummaries();
+      return {
+        runtimes: [...runtimes.values()],
+        runtimeStats: buildRuntimeStats(),
+        blocking: [...blockingEvents],
+        memory,
+        leaks: detectLeaks(memory, options),
+        queues: [...queues.values()],
+        dropped: options.dropped + sequenceGaps,
+        evicted: evictedSamples,
+        complete:
+          options.complete &&
+          sequenceGaps === 0 &&
+          droppedEvents === 0 &&
+          evictedSamples === 0 &&
+          evictedSpans === 0,
+      };
+    },
   };
 };

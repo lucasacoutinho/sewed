@@ -133,25 +133,22 @@ const applyElectrobunRuntime = (staging, packageName, version, localPackages) =>
   writeFileSync(
     join(staging, "src/main/app.ts"),
     `import { Effect } from "effect";
-import { Binding, Renderer } from "@sewed/core";
-import { BrowserWindow, Capability, WindowControls, Worker } from "@sewed/core/desktop";
+import { Binding } from "@sewed/core";
+import { App, BrowserWindow, Capability, WindowControls, Worker } from "@sewed/core/desktop";
 import { run } from "@sewed/electrobun";
 import { Clock, Controls, bindings } from "../shared/bindings.js";
 import { ClockProtocol } from "../shared/contracts.js";
 
-const entryUrl = process.env.SEWED_RENDERER_URL
-  ? new URL(process.env.SEWED_RENDERER_URL)
-  : new URL("views://mainview/index.html");
-
 const program = Effect.gen(function* () {
   const clock = yield* Worker.spawn(
-    Worker.entry(new URL("../worker/clock.js", import.meta.url), ClockProtocol),
+    Worker.entry(yield* App.asset("worker/clock"), ClockProtocol),
   );
   const win = yield* BrowserWindow.make({ title: ${JSON.stringify(packageName)}, width: 960, height: 640 });
   const controls = yield* Capability.serve(WindowControls.capability).pipe(
     Effect.provide(WindowControls.native(win)),
   );
-  yield* win.webContents.load(Renderer.entry(entryUrl, { bindings }), {
+  const entry = yield* App.renderer({ bindings });
+  yield* win.webContents.load(entry, {
     bindings: [Binding.to(Clock, clock), Binding.to(Controls, controls)],
   });
 });

@@ -25,10 +25,12 @@
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
+      "aot": "./src/index.ts",
       "import": "./lib/index.js"
     },
     "./main": {
       "types": "./lib/main.d.ts",
+      "aot": "./src/main.ts",
       "import": "./lib/main.js"
     }
   },

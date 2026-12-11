@@ -25,11 +25,18 @@
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
+      "aot": "./src/index.ts",
       "import": "./lib/index.js"
     },
     "./vite": {
       "types": "./lib/vite.d.ts",
+      "aot": "./src/vite.ts",
       "import": "./lib/vite.js"
+    },
+    "./aot": {
+      "types": "./lib/aot.d.ts",
+      "aot": "./src/aot.ts",
+      "import": "./lib/aot.js"
     }
   },
   "publishConfig": {

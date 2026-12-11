@@ -24,9 +24,34 @@ export const maxMessageBytes = 256 * 1024;
 export const minPartBytes = 16 * 1024;
 export const maxPendingMessages = 128;
 export const maxRequestsPerConnection = 64;
-const utf8 = typeof Buffer === "undefined" ? new TextEncoder() : Buffer.byteLength;
+const bufferByteLength = typeof Buffer === "undefined" ? undefined : Buffer.byteLength;
 const limitError = (bytes: number) =>
   new SewedError({ code: "Limit", message: `RPC messages are limited to ${bytes} bytes` });
+
+const utf8ByteLength = (text: string): number => {
+  const len = text.length;
+  let bytes = 0;
+  for (let i = 0; i < len; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) {
+      bytes += 1;
+    } else if (c < 0x800) {
+      bytes += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+};
+
 // UTF-8 needs at most three bytes per UTF-16 code unit, including unpaired surrogates.
 const exceedsByteLimit = (text: string, limit: number): boolean =>
   text.length > limit || (text.length * 3 > limit && sizeOf(text) > limit);
@@ -36,7 +61,7 @@ export type Wire = string | Uint8Array;
 /** The measure `encode` applies: a packet's bytes, or the UTF-8 bytes of JSON text. */
 export const sizeOf = (wire: Wire): number => {
   if (typeof wire !== "string") return wire.byteLength;
-  return typeof utf8 === "function" ? utf8(wire, "utf8") : utf8.encode(wire).byteLength;
+  return bufferByteLength !== undefined ? bufferByteLength(wire, "utf8") : utf8ByteLength(wire);
 };
 
 /** Rejoins a bulk request's parts into the one packet its client encoded. */
@@ -99,6 +124,8 @@ export interface Connection {
     close: (reason: SewedError) => void,
   ) => () => void;
   readonly close: () => void;
+  /** Optional leading headroom bytes reserved in binary packets so framed transports can prepend headers zero-copy. */
+  readonly binaryHeadroom?: number;
 }
 
 /**
@@ -150,8 +177,10 @@ const isRequestId = (value: unknown): value is string | number =>
 
 const decodeHeaders = (value: unknown): [string, string][] => {
   if (!Array.isArray(value)) throw new TypeError("Expected headers array");
-  const headers: [string, string][] = [];
-  for (let i = 0; i < value.length; i++) {
+  const len = value.length;
+  if (len === 0) return [];
+  const headers = new Array<[string, string]>(len);
+  for (let i = 0; i < len; i++) {
     const entry: unknown = value[i];
     if (
       !Array.isArray(entry) ||
@@ -160,7 +189,7 @@ const decodeHeaders = (value: unknown): [string, string][] => {
       typeof entry[1] !== "string"
     )
       throw new TypeError("Expected [string, string] header tuple");
-    headers.push([entry[0], entry[1]]);
+    headers[i] = [entry[0], entry[1]];
   }
   return headers;
 };
@@ -174,6 +203,14 @@ const decodeClientEnvelope = (value: unknown): FromClientEncoded | RequestPart =
       if (!isRequestId(id) || typeof tag !== "string" || !("payload" in value))
         throw new TypeError("Invalid Request envelope");
       const headers = decodeHeaders(value.headers);
+      if (
+        !("isNotification" in value) &&
+        !("traceId" in value) &&
+        !("spanId" in value) &&
+        !("sampled" in value)
+      ) {
+        return { _tag: "Request", id, tag, payload: value.payload, headers };
+      }
       let isNotification: true | undefined;
       if ("isNotification" in value) {
         if (value.isNotification !== true) throw new TypeError("Invalid Request.isNotification");
@@ -316,23 +353,64 @@ const decodeServerEnvelope = (value: unknown): FromServerEncoded | PartAck | Ans
   }
 };
 
-export function encode(message: unknown, encoding?: "json", limit?: number): string;
-export function encode(message: unknown, encoding: "binary", limit?: number): Uint8Array;
-export function encode(message: unknown, encoding: Encoding, limit?: number): Wire;
+export function encode(
+  message: unknown,
+  encoding?: "json",
+  limit?: number,
+  headroom?: number,
+): string;
+export function encode(
+  message: unknown,
+  encoding: "binary",
+  limit?: number,
+  headroom?: number,
+): Uint8Array;
+export function encode(
+  message: unknown,
+  encoding: Encoding,
+  limit?: number,
+  headroom?: number,
+): Wire;
 export function encode(
   message: unknown,
   encoding: Encoding = "json",
   limit: number = maxMessageBytes,
+  headroom = 0,
 ): Wire {
   if (encoding === "binary") {
-    const bytes = BinaryWire.encodeBinary(message);
-    if (bytes.byteLength > limit) throw limitError(limit);
+    const bytes = BinaryWire.encodeBinaryIfFits(message, limit, headroom);
+    if (bytes === undefined) throw limitError(limit);
     return bytes;
   }
   const json = JSON.stringify(message);
   if (json === undefined || exceedsByteLimit(json, limit)) throw limitError(limit);
   return json;
 }
+
+const assembleBinaryChunkFrame = (
+  prefix: Uint8Array,
+  prefixLen: number,
+  items: readonly Uint8Array[],
+  itemsBytes: number,
+): Uint8Array => {
+  const headerLen = BinaryWire.arrayHeaderBytes(items.length);
+  const frame = new Uint8Array(prefixLen + headerLen + itemsBytes);
+  frame.set(prefix.subarray(0, prefixLen), 0);
+  let offset = BinaryWire.writeArrayHeader(frame, prefixLen, items.length);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    frame.set(item, offset);
+    offset += item.byteLength;
+  }
+  return frame;
+};
+
+const hasCustomToJson = (value: unknown): boolean =>
+  typeof value === "bigint" ||
+  typeof value === "function" ||
+  (typeof value === "object" &&
+    value !== null &&
+    typeof (value as { readonly toJSON?: unknown }).toJSON === "function");
 
 export function encodeChunks(
   chunk: ResponseChunkEncoded,
@@ -362,12 +440,46 @@ export function* encodeChunks(
   readonly message: Wire;
   readonly final: boolean;
 }> {
-  if (chunk.values.length === 1) {
+  const count = chunk.values.length;
+  if (count === 0) throw new TypeError("An RPC chunk must contain a value");
+  if (count === 1) {
     yield { message: encode(chunk, encoding), final: true };
     return;
   }
   if (encoding === "binary") {
-    const overhead = BinaryWire.sizeOfBinary({ ...chunk, values: [] }) - 1;
+    const whole = BinaryWire.encodeBinaryIfFits(chunk, maxMessageBytes);
+    if (whole !== undefined) {
+      yield { message: whole, final: true };
+      return;
+    }
+    const keys = Object.keys(chunk);
+    const prefix = BinaryWire.encodeBinary({ ...chunk, values: [] });
+    if (keys[keys.length - 1] === "values" && prefix[prefix.byteLength - 1] === 0x90) {
+      const overhead = prefix.byteLength - 1;
+      const itemLimit = maxMessageBytes - overhead - 1;
+      if (itemLimit < 0) throw limitError(maxMessageBytes);
+      let items: Uint8Array[] = [];
+      let bytes = 0;
+      for (let i = 0; i < count; i++) {
+        const encoded = BinaryWire.encodeBinaryIfFits(chunk.values[i], itemLimit);
+        if (encoded === undefined) throw limitError(maxMessageBytes);
+        const size = encoded.byteLength;
+        const header = BinaryWire.arrayHeaderBytes(items.length + 1);
+        if (items.length > 0 && overhead + header + bytes + size > maxMessageBytes) {
+          yield {
+            message: assembleBinaryChunkFrame(prefix, overhead, items, bytes),
+            final: false,
+          };
+          items = [];
+          bytes = 0;
+        }
+        items.push(encoded);
+        bytes += size;
+      }
+      yield { message: assembleBinaryChunkFrame(prefix, overhead, items, bytes), final: true };
+      return;
+    }
+    const overhead = prefix.byteLength - 1;
     let values: unknown[] = [];
     let bytes = 0;
     for (const value of chunk.values) {
@@ -382,18 +494,28 @@ export function* encodeChunks(
       values.push(value);
       bytes += size;
     }
-    if (values.length === 0) throw new TypeError("An RPC chunk must contain a value");
     yield { message: encode({ ...chunk, values }, encoding), final: true };
+    return;
+  }
+  const whole = JSON.stringify(chunk);
+  if (whole !== undefined && !exceedsByteLimit(whole, maxMessageBytes)) {
+    yield { message: whole, final: true };
     return;
   }
   const prefix = `{"_tag":"Chunk","requestId":${JSON.stringify(chunk.requestId)},"values":[`;
   const overhead = sizeOf(prefix) + 2;
   let values: string[] = [];
   let bytes = overhead;
-  for (const [index, value] of chunk.values.entries()) {
-    // JSON calls an array value's toJSON with its original index.
-    const field = JSON.stringify({ [index]: value });
-    const json = field.slice(`{"${index}":`.length, -1) || "null";
+  for (let index = 0; index < count; index++) {
+    const value = chunk.values[index];
+    let json: string;
+    if (hasCustomToJson(value)) {
+      // JSON calls an array value's toJSON with its original index.
+      const field = JSON.stringify({ [index]: value });
+      json = field.slice(`{"${index}":`.length, -1) || "null";
+    } else {
+      json = JSON.stringify(value) ?? "null";
+    }
     const size = sizeOf(json);
     if (overhead + size > maxMessageBytes) throw limitError(maxMessageBytes);
     if (bytes + size + (values.length === 0 ? 0 : 1) > maxMessageBytes) {

@@ -213,6 +213,29 @@ test("navigation policies match exact documents, origins and wildcard patterns t
     "invalid",
   ])
     assert.equal(policy.decide({ url }), Decision.Pass, url);
+
+  // Document-only policy fast path must still normalize non-canonical hits and reject misses.
+  const docsOnly = Decision.policy(Navigation.Policy, [
+    { kind: "document", url: "https://desktop.example/app/0?view=main" },
+  ]);
+  for (const url of [
+    "https://desktop.example/app/0?view=main",
+    "https://desktop.example/app/0?view=main#panel",
+    "https://DESKTOP.EXAMPLE/app/0?view=main",
+    "https://desktop.example:443/app/0?view=main",
+    "https://desktop.example/x/../app/0?view=main",
+    "https://desktop.example/%2e/app/0?view=main",
+    "https://desktop.example\\app\\0?view=main",
+  ])
+    assert.equal(docsOnly.decide({ url }), "allow", url);
+  for (const url of [
+    "https://desktop.example/app/0?view=main%23other",
+    "https://desktop.example/app/0?view=main&private",
+    "https://desktop.example/app/1?view=main",
+    "https://desktop.example/app/0?view=main'",
+    "not a url",
+  ])
+    assert.equal(docsOnly.decide({ url }), Decision.Pass, url);
 });
 
 test("a navigation policy installs on navigation and on popup", () => {

@@ -25,6 +25,7 @@
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
+      "aot": "./src/index.ts",
       "import": "./lib/index.js"
     }
   },

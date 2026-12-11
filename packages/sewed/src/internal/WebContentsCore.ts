@@ -180,7 +180,7 @@ export const core = (native: WebContents, owner: Owner) =>
         owner.blocked("webview", src);
         return;
       }
-      delete preferences.preload;
+      Reflect.deleteProperty(preferences, "preload");
       preferences.nodeIntegration = false;
       preferences.nodeIntegrationInSubFrames = false;
       preferences.contextIsolation = true;

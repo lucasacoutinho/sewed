@@ -14,6 +14,7 @@ import {
   arenaBytes,
   decodeBinary,
   encodeBinary,
+  encodeBinaryIfFits,
   largeBytes,
   utf16Type,
 } from "../lib/internal/BinaryWire.js";
@@ -633,6 +634,7 @@ test("canonical binary fast path matches exact encoding rules across edge cases"
     `${"a".repeat(100)}\ufffd${"b".repeat(100)}`,
     { é: 1, a: 2 },
     { constructor: 1 },
+    { constructor: 1, toJSON: 1 },
     Array.from({ length: 20 }, (_, i) => i),
     new Uint8Array(300).fill(7),
   ];
@@ -659,18 +661,6 @@ test("canonical binary fast path matches exact encoding rules across edge cases"
     Uint8Array.of(0x81, 0xa1, 0x61, 0x01),
     // Duplicate map keys
     Uint8Array.of(0xde, 0x00, 0x02, 0xa1, 0x61, 0x01, 0xa1, 0x61, 0x02),
-    // Plain object whose own constructor + non-function toJSON causes msgpackr pack to throw
-    Uint8Array.of(
-      0xde,
-      0x00,
-      0x02,
-      0xab,
-      ...Array.from("constructor", (c) => c.charCodeAt(0)),
-      0x01,
-      0xa6,
-      ...Array.from("toJSON", (c) => c.charCodeAt(0)),
-      0x01,
-    ),
     // Invalid UTF-8 in short strings: overlong 2-byte, overlong 3-byte, surrogate, > U+10FFFF, lone continuation
     Uint8Array.of(0xa2, 0xc0, 0xaf),
     Uint8Array.of(0xa3, 0xe0, 0x80, 0xaf),
@@ -683,4 +673,117 @@ test("canonical binary fast path matches exact encoding rules across edge cases"
   for (const packet of noncanonical) {
     assert.throws(() => decodeBinary(packet), Noncanonical);
   }
+});
+
+test("decodeBinary decodes small framed subviews zero-copy while compacting oversized slabs", () => {
+  const encoded = encodeBinary({ bytes: new Uint8Array([10, 20, 30, 40]) });
+
+  // 3-byte transport framing prefix (<= 16 bytes slack) decodes directly from the backing store.
+  const framed = new Uint8Array(3 + encoded.byteLength);
+  framed.set([1, 2, 0], 0);
+  framed.set(encoded, 3);
+  const framedDecoded = decodeBinary(framed.subarray(3)) as { readonly bytes: Uint8Array };
+  assert.deepEqual([...framedDecoded.bytes], [10, 20, 30, 40]);
+  assert.equal(framedDecoded.bytes.buffer, framed.buffer);
+
+  // Oversized slab (> 16 bytes slack) is copied so a small frame cannot pin a large buffer.
+  const slab = new Uint8Array(4096);
+  slab.set(encoded, 128);
+  const slabDecoded = decodeBinary(slab.subarray(128, 128 + encoded.byteLength)) as {
+    readonly bytes: Uint8Array;
+  };
+  assert.deepEqual([...slabDecoded.bytes], [10, 20, 30, 40]);
+  assert.notEqual(slabDecoded.bytes.buffer, slab.buffer);
+});
+
+test("single-pass binary codec preserves BOM, array-index key order, plain Uint8Array, and bounded fits", () => {
+  const bom = "\ufeffhello";
+  assert.equal(decodeBinary(encodeBinary(bom)), bom);
+
+  const ordered = { 0: "a", 1: "b", 4294967294: "c", 4294967295: "d", z: "e" };
+  assert.deepEqual(decodeBinary(encodeBinary(ordered)), ordered);
+  assert.deepEqual(decodeBinary(encodeBinary({ a: undefined, b: [undefined, null] })), {
+    a: undefined,
+    b: [undefined, null],
+  });
+
+  // Reordered array-index keys and duplicate __proto__ must still fail Noncanonical.
+  assert.throws(
+    () =>
+      decodeBinary(
+        encodeBinary(
+          new Map([
+            ["4294967294", 1],
+            ["1", 2],
+          ]),
+        ),
+      ),
+    Noncanonical,
+  );
+  assert.throws(
+    () =>
+      decodeBinary(
+        encodeBinary(
+          new Map([
+            ["z", 1],
+            ["0", 2],
+          ]),
+        ),
+      ),
+    Noncanonical,
+  );
+  const dupProto = Uint8Array.of(
+    0xde,
+    0x00,
+    0x02,
+    0xa9,
+    ...Array.from("__proto__", (c) => c.charCodeAt(0)),
+    0x01,
+    0xa9,
+    ...Array.from("__proto__", (c) => c.charCodeAt(0)),
+    0x02,
+  );
+  assert.throws(() => decodeBinary(dupProto), Noncanonical);
+
+  // Passing a Node Buffer into decodeBinary still yields plain Uint8Array payloads (not Buffer).
+  const binPacket = Buffer.from(encodeBinary({ bytes: new Uint8Array([9, 8, 7]) }));
+  const decodedFromBuf = decodeBinary(binPacket) as { readonly bytes: Uint8Array };
+  assert.equal(decodedFromBuf.bytes.constructor, Uint8Array);
+  assert.deepEqual([...decodedFromBuf.bytes], [9, 8, 7]);
+
+  // encodeBinaryIfFits enforces exact byte bounds on both fast and fallback paths.
+  const payload = { value: "x".repeat(8000), bytes: new Uint8Array(6000).fill(5) };
+  const exact = encodeBinary(payload);
+  assert.equal(exact.constructor, Uint8Array);
+  assert.deepEqual(encodeBinaryIfFits(payload, exact.byteLength), exact);
+  assert.equal(encodeBinaryIfFits(payload, exact.byteLength - 1), undefined);
+  const illPayload = { text: "a\ud800b" };
+  const exactIll = encodeBinary(illPayload);
+  assert.deepEqual(encodeBinaryIfFits(illPayload, exactIll.byteLength), exactIll);
+  assert.equal(encodeBinaryIfFits(illPayload, exactIll.byteLength - 1), undefined);
+
+  // encodeBinaryIfFits reserves zero-initialized leading headroom on both small and 1-copy direct paths.
+  const smallPayload = { tag: "ping", n: 42 };
+  const smallExact = encodeBinary(smallPayload);
+  const smallHeadroom = encodeBinaryIfFits(smallPayload, smallExact.byteLength, 3);
+  assert.ok(smallHeadroom !== undefined);
+  assert.equal(smallHeadroom.byteOffset, 3);
+  assert.equal(smallHeadroom.buffer.byteLength, smallExact.byteLength + 3);
+  assert.deepEqual([...new Uint8Array(smallHeadroom.buffer, 0, 3)], [0, 0, 0]);
+  assert.deepEqual(smallHeadroom, smallExact);
+
+  const largePayload = {
+    _tag: "Request",
+    id: 7,
+    tag: "echo",
+    payload: { bytes: new Uint8Array(65_536).fill(0xab) },
+  };
+  const largeExact = encodeBinary(largePayload);
+  const largeHeadroom = encodeBinaryIfFits(largePayload, largeExact.byteLength, 3);
+  assert.ok(largeHeadroom !== undefined);
+  assert.equal(largeHeadroom.byteOffset, 3);
+  assert.equal(largeHeadroom.buffer.byteLength, largeExact.byteLength + 3);
+  assert.deepEqual([...new Uint8Array(largeHeadroom.buffer, 0, 3)], [0, 0, 0]);
+  assert.deepEqual(largeHeadroom, largeExact);
+  assert.equal(encodeBinaryIfFits(largePayload, largeExact.byteLength - 1, 3), undefined);
 });

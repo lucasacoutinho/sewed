@@ -36,6 +36,8 @@ export interface Owner {
   };
   /** Queues a message for RpcServer; false when the inbox is full. */
   readonly offer: (incoming: Incoming) => boolean;
+  /** Direct request dispatch fast path avoiding an intermediate wrapper object on real IPC. */
+  readonly offerRequest: (clientId: number, message: RequestMessage, open: OpenRequest) => boolean;
   readonly disconnect: (clientId: number, reason: string) => void;
   readonly endRequest: (
     clientId: number,
@@ -228,7 +230,7 @@ export const make = (owner: Owner) => {
     const open: OpenRequest = { tag: request.tag, reservation, stage: "queued" };
     client.requests.set(request.id, open);
     owner.onStarted?.(id, request);
-    forward(id, { _tag: "Request", clientId: id, message: request, open });
+    if (!owner.offerRequest(id, request, open)) disconnect(id, "inbox-overflow");
   };
   const onInterrupt = (
     id: number,
@@ -275,12 +277,14 @@ export const make = (owner: Owner) => {
     const message = decodeClient(wire, encoding);
     // A well-formed client names a request one way. Naming an open one by its other wire type
     // is something no honest client sends, so it ends the connection as an invalid packet does.
-    const named =
-      "id" in message ? message.id : "requestId" in message ? message.requestId : undefined;
-    const alias = named === undefined ? undefined : aliasOf(named);
-    if (alias !== undefined && (client.requests.has(alias) || client.assembly?.id === alias)) {
-      disconnect(id, "invalid-request-identity");
-      return;
+    if (client.requests.size > 0 || client.assembly !== undefined) {
+      const named =
+        "id" in message ? message.id : "requestId" in message ? message.requestId : undefined;
+      const alias = named === undefined ? undefined : aliasOf(named);
+      if (alias !== undefined && (client.requests.has(alias) || client.assembly?.id === alias)) {
+        disconnect(id, "invalid-request-identity");
+        return;
+      }
     }
     switch (message._tag) {
       case "Request":

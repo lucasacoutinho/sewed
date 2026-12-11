@@ -48,6 +48,8 @@ App.run(
           state: window.state,
         }),
         McpMain.captureTool(window.webContents),
+        // Expose live runtime health, renderer/main blocking offenders, and leak warnings:
+        // McpMain.diagnosticsTool(devTools),
       ),
     });
 

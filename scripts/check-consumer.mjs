@@ -130,10 +130,6 @@ try {
         },
       }),
     );
-    writeFileSync(
-      join(directory, "pnpm-workspace.yaml"),
-      "allowBuilds:\n  msgpackr-extract: true\n",
-    );
     run("pnpm", ["install", "--prefer-offline"], directory);
     run(
       process.execPath,

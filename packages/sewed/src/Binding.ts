@@ -4,6 +4,7 @@ import {
   Deferred,
   Effect,
   Exit,
+  type Fiber,
   Layer,
   Option,
   Schema,
@@ -11,18 +12,28 @@ import {
   SchemaIssue,
   Scope,
   Stream,
+  Tracer,
 } from "effect";
-import { RpcClient, RpcSchema, RpcSerialization } from "effect/rpc";
-import type { Rpc, RpcGroup } from "effect/rpc";
+import { Headers } from "effect/http";
+import { Rpc, RpcClient, RpcSchema } from "effect/rpc";
+import type { RpcGroup } from "effect/rpc";
 import { RpcClientError } from "effect/rpc/RpcClientError";
+import { RequestId, type FromServerEncoded } from "effect/rpc/RpcMessage";
 import { ClientContext, MainContext, type ConnectionFactory } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
 import { generateInstanceId } from "./InstanceId.ts";
-import { location, sink } from "./internal/Diagnostics.ts";
+import { location, Sink, sink } from "./internal/Diagnostics.ts";
 import { taggedFunction } from "./Util/effect.ts";
-import { clientProtocol } from "./internal/ClientProtocol.ts";
+import { clientProtocolWithFastUnary } from "./internal/ClientProtocol.ts";
 import { answerBoundsOf, boundsOf } from "./internal/Bulk.ts";
 import { encodingOf } from "./internal/Encoding.ts";
+import {
+  decodeDefectSync,
+  isPlainStructuralSchema,
+  isPureSyncSchema,
+  makeSyncDecoder,
+  makeSyncEncoder,
+} from "./internal/SyncSchema.ts";
 
 declare const slotIdentifier: unique symbol;
 declare const ownerType: unique symbol;
@@ -290,6 +301,12 @@ interface Registry {
   readonly clients: Map<string, SharedEntry>;
 }
 const registries = new WeakMap<ClientContext["Service"], Registry>();
+type DirectUnaryCall = (
+  parentFiber: Fiber.Fiber<unknown, unknown>,
+  input: unknown,
+  contextVerified: boolean,
+) => Effect.Effect<unknown, unknown, unknown>;
+const directUnaryMethods = new WeakMap<object, Record<string, DirectUnaryCall>>();
 
 // A shared client lives in the runtime's lifetime, not in the operation's scope. Its connection
 // is dropped from the registry the moment the transport reports loss, so the next operation
@@ -664,17 +681,22 @@ const openClient = <Rpcs extends Rpc.Any>(
       return yield* new SewedError({ code: "Protocol", message: `Missing binding ${binding.key}` });
     }
     const connection = yield* factory.value.connect;
-    const transport = yield* clientProtocol(
+    const requestBounds = boundsOf(binding.protocol);
+    const responseBounds = answerBoundsOf(binding.protocol);
+    const { protocol: transport, fastUnary } = yield* clientProtocolWithFastUnary(
       connection,
       encodingOf(binding.protocol),
-      boundsOf(binding.protocol),
-      answerBoundsOf(binding.protocol),
+      requestBounds,
+      responseBounds,
       onConnectionLost,
     );
     const placement = yield* location;
+    let nextRequestId = 1;
+    const generateRequestId = () => RequestId(nextRequestId++);
     const raw = yield* RpcClient.make(binding.protocol, {
       spanPrefix: "RpcClient",
       flatten: true,
+      generateRequestId,
       spanAttributes: {
         "sewed.binding": binding.key,
         "sewed.owner.id": runtime.owners.get(binding.key),
@@ -684,6 +706,7 @@ const openClient = <Rpcs extends Rpc.Any>(
         ...("processId" in placement ? { "sewed.process.id": placement.processId } : {}),
       },
     }).pipe(Effect.provideService(RpcClient.Protocol, transport));
+    const emptyHeaders: readonly (readonly [string, string])[] = [];
     // `RpcClient.make` forks its own run fiber (`forkScoped`, not `startImmediately`) to register
     // this client's `write` callback; without a turn to run it, a caller sharing this same
     // synchronous stack sends before that registration exists, and `Transport.ts`'s `write` calls
@@ -709,7 +732,8 @@ const openClient = <Rpcs extends Rpc.Any>(
           )
         : Effect.void,
     );
-    return methods(binding.protocol, (tag, props) => {
+    const directTable: Record<string, DirectUnaryCall> = {};
+    const built = methods(binding.protocol, (tag, props) => {
       const streaming = RpcSchema.isStreamSchema(props.successSchema);
       // Effect's own dynamic RPC call validates a payload against the operation's schema through
       // the schema's own constructor — `payloadSchema.make` — rather than through a typed Effect
@@ -772,9 +796,7 @@ const openClient = <Rpcs extends Rpc.Any>(
         )
           return Effect.succeed(refused);
         return Effect.map(
-          Effect.exit(
-            Schema.encodeUnknownEffect(RpcSerialization.json.codecFor(props.payloadSchema))(input),
-          ),
+          Effect.exit(Schema.encodeUnknownEffect(Schema.toCodecJson(props.payloadSchema))(input)),
           (encoded) =>
             Exit.isFailure(encoded)
               ? refused
@@ -786,7 +808,7 @@ const openClient = <Rpcs extends Rpc.Any>(
                 }),
         );
       };
-      return (input) => {
+      const slowCall = (input: unknown): DynamicResult => {
         let result: DynamicResult;
         try {
           result = invoke(tag, input);
@@ -815,7 +837,170 @@ const openClient = <Rpcs extends Rpc.Any>(
               transportFailure,
             );
       };
+
+      const canFastUnary =
+        !streaming &&
+        props.middlewares.size === 0 &&
+        !requestBounds.has(tag) &&
+        !responseBounds.has(tag);
+
+      if (!canFastUnary) return slowCall;
+
+      const parseOptions = Context.get(props.annotations, Rpc.ParseOptions);
+      const payloadCodec = Schema.toCodecJson(props.payloadSchema);
+      const successCodec = Schema.toCodecJson(props.successSchema);
+      const errorCodec = Schema.toCodecJson(props.errorSchema);
+      const exitCodec = Schema.toCodecJson(Rpc.exitSchema(props));
+
+      if (
+        !isPureSyncSchema(payloadCodec) ||
+        !isPureSyncSchema(successCodec) ||
+        !isPureSyncSchema(errorCodec) ||
+        !isPureSyncSchema(exitCodec)
+      ) {
+        return slowCall;
+      }
+
+      const encodePayload = makeSyncEncoder(payloadCodec, parseOptions);
+      const decodeSuccess = makeSyncDecoder(successCodec, parseOptions);
+      const decodeExit = makeSyncDecoder(exitCodec, parseOptions);
+      const plainPayload = isPlainStructuralSchema(props.payloadSchema);
+
+      const schemaIssueOf = (thrown: unknown): SchemaIssue.Issue | undefined => {
+        if (Schema.isSchemaError(thrown)) return thrown.issue;
+        if (thrown instanceof Error && SchemaIssue.isIssue(thrown.cause)) return thrown.cause;
+        return undefined;
+      };
+
+      const runWithFiber: DirectUnaryCall = (parentFiber, input, contextVerified) => {
+        const ctx = parentFiber.context;
+        if (
+          Context.getOrUndefined(ctx, Tracer.Tracer) !== undefined ||
+          Context.getOrUndefined(ctx, Tracer.ParentSpan) !== undefined ||
+          Context.getOrUndefined(ctx, Sink) !== undefined
+        ) {
+          return slowCall(input) as Effect.Effect<unknown, unknown, unknown>;
+        }
+        if (!contextVerified) {
+          const current = Context.getOrUndefined(ctx, ClientContext);
+          if (
+            current === undefined ||
+            current.identity !== runtime.identity ||
+            current.isClosed()
+          ) {
+            return Effect.fail(
+              new SewedError({
+                code: "Closed",
+                message: "Binding belongs to a closed or different runtime",
+              }),
+            );
+          }
+        }
+        if (closed) {
+          return Effect.fail(
+            new SewedError({ code: "Closed", message: "Binding client scope has closed" }),
+          );
+        }
+        let encodedPayload: unknown;
+        try {
+          encodedPayload = plainPayload
+            ? encodePayload(input)
+            : encodePayload(props.payloadSchema.make(input));
+        } catch (thrown) {
+          const issue = schemaIssueOf(thrown);
+          if (issue !== undefined) {
+            return Effect.fail(
+              new SewedError({
+                code: "Protocol",
+                message: refusalMessage(tag, issue),
+                cause: issue,
+              }),
+            );
+          }
+          const refused = refusal(thrown, input);
+          if (refused !== undefined) return Effect.fail(refused);
+          return Effect.die(thrown);
+        }
+        const currentHeaders = parentFiber.getRef(RpcClient.CurrentHeaders);
+        const headers =
+          currentHeaders === Headers.empty ? emptyHeaders : Object.entries(currentHeaders);
+        const requestId = nextRequestId++;
+        return Effect.callback<unknown, unknown>((resume) => {
+          const onResponse = (response: FromServerEncoded) => {
+            if (response._tag === "Defect") {
+              try {
+                resume(Effect.die(decodeDefectSync(response.defect)));
+              } catch (thrown) {
+                resume(Effect.die(thrown));
+              }
+              return;
+            }
+            if (response._tag !== "Exit") return;
+            if (response.exit._tag === "Success") {
+              try {
+                resume(Effect.succeed(decodeSuccess(response.exit.value)));
+              } catch (thrown) {
+                // Re-decode via exitSchema on this cold error path so the SchemaIssue path matches RpcClient.
+                let issue = schemaIssueOf(thrown);
+                try {
+                  decodeExit(response.exit);
+                } catch (exitThrown) {
+                  issue = schemaIssueOf(exitThrown) ?? issue;
+                }
+                if (issue !== undefined) {
+                  resume(
+                    Effect.fail(
+                      new SewedError({
+                        code: "Protocol",
+                        message: refusalMessage(tag, issue),
+                        reason: "transport/answer-refused",
+                        cause: issue,
+                      }),
+                    ),
+                  );
+                } else {
+                  resume(Effect.die(thrown));
+                }
+              }
+              return;
+            }
+            try {
+              const exit = decodeExit(response.exit) as Exit.Exit<unknown, unknown>;
+              resume(exit);
+            } catch (thrown) {
+              const issue = schemaIssueOf(thrown);
+              if (issue !== undefined) {
+                const isCausePath = pathHeads(issue).includes("cause");
+                resume(
+                  Effect.fail(
+                    new SewedError({
+                      code: "Protocol",
+                      message: refusalMessage(tag, issue),
+                      ...(isCausePath ? {} : { reason: "transport/answer-refused" as const }),
+                      cause: issue,
+                    }),
+                  ),
+                );
+              } else {
+                resume(Effect.die(thrown));
+              }
+            }
+          };
+          const sendError = fastUnary.send(requestId, tag, encodedPayload, headers, onResponse);
+          if (sendError !== undefined) {
+            resume(Effect.fail(transportFailure(sendError)));
+            return;
+          }
+          return Effect.sync(() => {
+            fastUnary.cancel(requestId);
+          });
+        });
+      };
+      directTable[tag] = runWithFiber;
+      return (input) => Effect.withFiber((parentFiber) => runWithFiber(parentFiber, input, false));
     });
+    directUnaryMethods.set(built as object, directTable);
+    return built;
   });
 
 // Callers see one error type. The RPC client error stays as the cause; its code follows the
@@ -861,9 +1046,53 @@ export const deferred = <Rpcs extends Rpc.Any>(
   options: { readonly connection?: Connection } = {},
 ): Effect.Effect<Client<Rpcs>, never, ClientContext> =>
   Effect.map(ClientContext, (context) => {
-    const open =
-      options.connection === "per-call" ? client(binding) : sharedClient(context, binding);
-    return deferredClient(binding, Effect.andThen(checkContext(context), open));
+    if (options.connection === "per-call") {
+      return deferredClient(binding, Effect.andThen(checkContext(context), client(binding)));
+    }
+    const registry = registries.get(context);
+    const open = Effect.andThen(checkContext(context), sharedClient(context, binding));
+    return methods(binding.protocol, (tag, props) => {
+      const streaming = RpcSchema.isStreamSchema(props.successSchema);
+      if (streaming) {
+        return (input) =>
+          Stream.unwrap(
+            Effect.map(
+              open,
+              (built) => table(built)[tag]!(input) as Stream.Stream<unknown, unknown, unknown>,
+            ),
+          );
+      }
+      return (input) =>
+        Effect.withFiber((fiber) => {
+          const current = Context.getOrUndefined(fiber.context, ClientContext);
+          if (
+            current === undefined ||
+            current.identity !== context.identity ||
+            current.isClosed()
+          ) {
+            return Effect.fail(
+              new SewedError({
+                code: "Closed",
+                message: "Binding belongs to a closed or different runtime",
+              }),
+            );
+          }
+          const existing = registry?.clients.get(binding.key);
+          if (existing !== undefined && existing.client !== undefined) {
+            const direct = directUnaryMethods.get(existing.client as object)?.[tag];
+            if (direct !== undefined) return direct(fiber, input, true);
+            return table(existing.client as Client<Rpcs>)[tag]!(input) as Effect.Effect<
+              unknown,
+              unknown,
+              unknown
+            >;
+          }
+          return Effect.flatMap(
+            open,
+            (built) => table(built)[tag]!(input) as Effect.Effect<unknown, unknown, unknown>,
+          );
+        });
+    });
   });
 
 /**

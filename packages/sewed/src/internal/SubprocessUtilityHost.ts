@@ -1,4 +1,5 @@
-import { fork, type ChildProcess } from "node:child_process";
+import { fork, spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Deferred, Effect, Exit, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
@@ -30,6 +31,49 @@ interface ChannelState {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
+
+const INLINE_UTILITY_BOOTSTRAP = `
+const fail = (message) => {
+  if (typeof process.send === "function") process.send({ _tag: "Failed", message });
+  process.exitCode = 1;
+  if (typeof process.disconnect === "function") process.disconnect();
+};
+process.once("message", (msg) => {
+  if (!msg || msg._tag !== "Init" || typeof msg.url !== "string") {
+    fail("Invalid utility initialization message");
+    return;
+  }
+  const start = (loaded) => {
+    const boot = globalThis[Symbol.for("sewed/internal/subprocess-utility-boot/v1")];
+    if (typeof boot !== "function") {
+      fail("Utility entry must default-export Utility.define(...)");
+      return;
+    }
+    boot(loaded, msg);
+  };
+  if (msg.url.startsWith("file:") && msg.url.endsWith(".cjs")) {
+    try {
+      const { fileURLToPath } = require("node:url");
+      start(require(fileURLToPath(msg.url)));
+    } catch (cause) {
+      fail(cause instanceof Error ? cause.message : String(cause));
+    }
+  } else {
+    import(msg.url)
+      .then(start)
+      .catch((cause) => fail(cause instanceof Error ? cause.message : String(cause)));
+  }
+});
+`;
+
+const resolveSiblingUtilityEntry = (): string | undefined => {
+  try {
+    const url = new URL("./subprocess-utility-entry.js", import.meta.url);
+    return url.protocol === "file:" && existsSync(url) ? fileURLToPath(url) : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /**
  * Portable out-of-process `Utility.spawn` implementation using `node:child_process.fork` + IPC.
@@ -66,7 +110,7 @@ export const spawnSubprocess = <
       let nextChan = 1;
       const channels = new Map<number, ChannelState>();
 
-      const entryPath = fileURLToPath(new URL("./subprocess-utility-entry.js", import.meta.url));
+      const entryPath = resolveSiblingUtilityEntry();
       let child: ChildProcess;
 
       const sendToChild = (message: Record<string, unknown>) => {
@@ -194,7 +238,15 @@ export const spawnSubprocess = <
 
       child = yield* Effect.acquireRelease(
         Effect.try({
-          try: () => fork(entryPath, [], { stdio: ["ignore", "inherit", "inherit", "ipc"] }),
+          try: () => {
+            const env = { ...process.env, BUN_BE_BUN: "1" };
+            return entryPath !== undefined
+              ? fork(entryPath, [], { stdio: ["ignore", "inherit", "inherit", "ipc"], env })
+              : spawn(process.execPath, ["-e", INLINE_UTILITY_BOOTSTRAP], {
+                  stdio: ["ignore", "inherit", "inherit", "ipc"],
+                  env,
+                });
+          },
           catch: (cause) =>
             new SewedError({ code: "Startup", message: "Could not start utility process", cause }),
         }),

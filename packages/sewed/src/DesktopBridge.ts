@@ -10,7 +10,7 @@ import {
   mainIdentity,
 } from "./RuntimeContext.ts";
 import { isBytes } from "./internal/Bytes.ts";
-import { decodeClient, relayable, type Connection, type Wire } from "./internal/Transport.ts";
+import { decodeClient, relayable, type Connection } from "./internal/Transport.ts";
 import { SewedError } from "./SewedError.ts";
 import type { Event } from "./Diagnostics.ts";
 import { Observation } from "./Diagnostics.ts";
@@ -220,13 +220,14 @@ const create = (
           yield* Effect.addFinalizer(() => Effect.sync(() => peer.close()));
           if (factory.attach !== undefined) {
             const attached: Connection = {
-              send: (message: Wire) => peer.send(message),
+              send: peer.send,
               close: () => closeConnection(),
               subscribe: (receive, onClose) =>
                 peer.subscribe(receive, (reason) => {
                   onClose(reason);
                   closeConnection(reason.message);
                 }),
+              ...(peer.binaryHeadroom === undefined ? {} : { binaryHeadroom: peer.binaryHeadroom }),
             };
             yield* factory.attach(attached);
           } else {

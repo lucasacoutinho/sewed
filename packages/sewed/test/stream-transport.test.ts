@@ -116,6 +116,14 @@ test("stream framing counts UTF-8 bytes, JSON escaping and the complete envelope
     JSON.parse(indexed.message).values,
     JSON.parse(JSON.stringify([custom, custom, undefined])),
   );
+  // Split JSON chunks must still pass original array indices to custom toJSON objects.
+  const splitCustom = ["x".repeat(160 * 1024), custom, "y".repeat(160 * 1024), custom] as const;
+  const splitCustomFrames = [...encodeChunks({ ...base, values: splitCustom })];
+  assert.ok(splitCustomFrames.length > 1);
+  assert.deepEqual(
+    splitCustomFrames.flatMap((frame) => JSON.parse(frame.message).values),
+    JSON.parse(JSON.stringify(splitCustom)),
+  );
   for (const { value: scalar, expected } of [
     { value: custom, expected: { index: "0" } },
     { value: undefined, expected: null },

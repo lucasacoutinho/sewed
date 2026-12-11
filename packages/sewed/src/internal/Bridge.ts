@@ -21,6 +21,8 @@ export interface BridgeConnection {
     close: (reason: unknown) => void,
   ) => () => void;
   readonly close: () => void;
+  /** Optional leading headroom bytes reserved in binary packets for zero-copy framing. */
+  readonly binaryHeadroom?: number;
 }
 
 export interface PortBridge {

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -35,7 +38,17 @@ import {
   host,
 } from "@sewed/core/desktop";
 import * as Electrobun from "../src/index.ts";
+import {
+  buildAot,
+  buildStandaloneCompileArgs,
+  checkAot,
+  generateAotLauncherSource,
+  recordBytecodeOrder,
+  resolveBundleLayout,
+} from "../src/aot.ts";
 import { electrobunAliases } from "../src/vite.ts";
+import { startLoopbackServer, startLoopbackServerSync } from "../src/internal/LoopbackServer.ts";
+import { createWebSocketBridge, generatePreloadScript } from "../src/internal/PreloadScript.ts";
 import type {
   ElectrobunBrowserView,
   ElectrobunBrowserWindow,
@@ -530,6 +543,9 @@ test("Electrobun host passes full desktop conformance (windows, close veto, menu
           assert.equal(info.name, "Linework");
           assert.equal(info.version, "1.2.3");
           assert.equal(yield* App.path("userData"), "/home/test/.local/share/dev.sewed.test/dev");
+          assert.equal((yield* App.renderer()).url.href, "views://mainview/index.html");
+          assert.equal((yield* App.renderer("settings")).url.href, "views://settings/index.html");
+          assert.equal((yield* App.asset("worker")).protocol, "file:");
 
           // Window lifecycle + WindowControls capability + close veto.
           const win = yield* BrowserWindow.make({
@@ -956,4 +972,602 @@ test("electrobunAliases maps .hutch/devkit exports and rejects path traversal", 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Electrobun.bundleAssetUrl resolves bundle paths and rejects escapes", () => {
+  const url = Electrobun.bundleAssetUrl("worker.cjs");
+  assert.equal(url.protocol, "file:");
+  assert.ok(url.pathname.endsWith("/worker.cjs"));
+  assert.throws(() => Electrobun.bundleAssetUrl(""), /Invalid Electrobun bundle asset path/);
+  assert.throws(
+    () => Electrobun.bundleAssetUrl("/etc/passwd"),
+    /Invalid Electrobun bundle asset path/,
+  );
+  assert.throws(() => Electrobun.bundleAssetUrl("../secret.js"), /escapes Resources\/app\/bun/);
+});
+
+test("AOT helpers resolve Linux/macOS bundle layouts, generate FFI launcher, and validate options", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sewed-eb-aot-layout-"));
+  try {
+    const linuxDir = join(dir, "linux-app");
+    mkdirSync(join(linuxDir, "bin"), { recursive: true });
+    mkdirSync(join(linuxDir, "Resources/app/bun"), { recursive: true });
+    const linuxLayout = resolveBundleLayout(linuxDir);
+    assert.equal(linuxLayout.binDir, join(linuxDir, "bin"));
+    assert.equal(linuxLayout.bunDir, join(linuxDir, "Resources/app/bun"));
+
+    const macDir = join(dir, "MyApp.app");
+    mkdirSync(join(macDir, "Contents/MacOS"), { recursive: true });
+    mkdirSync(join(macDir, "Contents/Resources/app/bun"), { recursive: true });
+    const macLayout = resolveBundleLayout(macDir);
+    assert.equal(macLayout.binDir, join(macDir, "Contents/MacOS"));
+    assert.equal(macLayout.bunDir, join(macDir, "Contents/Resources/app/bun"));
+
+    const launcher = generateAotLauncherSource("./entry.ts");
+    assert.ok(launcher.includes('new Worker("./entry.ts")'));
+    assert.ok(launcher.includes("electrobun_core_run_main_thread"));
+    assert.ok(launcher.includes("LD_LIBRARY_PATH"));
+    assert.ok(launcher.includes("__SEWED_AOT_ENV_READY"));
+    assert.ok(launcher.includes("SEWED_AOT_RECORD_ORDER"));
+    assert.ok(launcher.includes("libasar.so"));
+
+    const defaultCompileArgs = buildStandaloneCompileArgs({
+      mode: "compile",
+      bunBinary: "/opt/bun",
+      tsconfigPath: "/tmp/tsconfig.aot.json",
+      launcherPath: "/tmp/launcher.ts",
+      entryStubPath: "/tmp/entry.ts",
+      outfile: "/tmp/out",
+      cwd: dir,
+      options: { appDir: linuxDir, entrypoint: "src/app.ts" },
+    });
+    assert.ok(defaultCompileArgs.includes("--compile"));
+    assert.ok(defaultCompileArgs.includes("--bytecode"));
+    assert.ok(defaultCompileArgs.includes("--no-compile-autoload-dotenv"));
+    assert.ok(defaultCompileArgs.includes("--no-compile-autoload-bunfig"));
+    assert.ok(defaultCompileArgs.includes("--no-deprecated-namespace-object-setters"));
+
+    const pgoCompileArgs = buildStandaloneCompileArgs({
+      mode: "compile",
+      bunBinary: "/opt/bun",
+      tsconfigPath: "/tmp/tsconfig.aot.json",
+      launcherPath: "/tmp/launcher.ts",
+      entryStubPath: "/tmp/entry.ts",
+      outfile: "/tmp/out",
+      cwd: dir,
+      options: {
+        appDir: linuxDir,
+        entrypoint: "src/app.ts",
+        bytecodeDepth: 1,
+        bytecodeOrder: ["startup.order"],
+        jitPolicy: 8,
+        autoloadDotenv: true,
+        autoloadBunfig: true,
+        autoloadTsconfig: true,
+        autoloadPackageJson: true,
+      },
+    });
+    assert.ok(pgoCompileArgs.includes("--bytecode-depth=1"));
+    assert.ok(pgoCompileArgs.includes(`--bytecode-order=${join(dir, "startup.order")}`));
+    assert.ok(pgoCompileArgs.includes("--compile-jit-policy=8"));
+    assert.ok(!pgoCompileArgs.includes("--no-compile-autoload-dotenv"));
+    assert.ok(!pgoCompileArgs.includes("--no-compile-autoload-bunfig"));
+    assert.ok(pgoCompileArgs.includes("--compile-autoload-tsconfig"));
+    assert.ok(pgoCompileArgs.includes("--compile-autoload-package-json"));
+
+    const nativeArgs = buildStandaloneCompileArgs({
+      mode: "native",
+      bunBinary: "/opt/bun",
+      tsconfigPath: "/tmp/tsconfig.aot.json",
+      launcherPath: "/tmp/launcher.ts",
+      entryStubPath: "/tmp/entry.ts",
+      outfile: "/tmp/out",
+      cwd: dir,
+      options: {
+        appDir: linuxDir,
+        entrypoint: "src/app.ts",
+        trim: { allow: ["crypto"], remove: ["sqlite"], locales: "en" },
+        aotOrder: ["hot.order"],
+        aotRecordOrder: true,
+        aotHarden: ["proof-checks"],
+        explain: "guards",
+        disallowCodeGenerationFromStrings: "strict",
+      },
+    });
+    assert.ok(nativeArgs.includes("--aot"));
+    assert.ok(!nativeArgs.includes("--bytecode"));
+    assert.ok(nativeArgs.includes("--trim"));
+    assert.ok(nativeArgs.includes("--trim-allow=crypto"));
+    assert.ok(nativeArgs.includes("--trim-remove=sqlite"));
+    assert.ok(nativeArgs.includes("--trim-locales=en"));
+    assert.ok(nativeArgs.includes(`--aot-order=${join(dir, "hot.order")}`));
+    assert.ok(nativeArgs.includes("--aot-record-order"));
+    assert.ok(nativeArgs.includes("--aot-harden=proof-checks"));
+    assert.ok(nativeArgs.includes("--explain=guards"));
+    assert.ok(nativeArgs.includes("--disallow-code-generation-from-strings=strict"));
+
+    assert.throws(
+      () => buildAot({ appDir: linuxDir, entrypoint: join(dir, "missing.ts") }),
+      /AOT entrypoint not found/,
+    );
+    assert.throws(
+      () =>
+        recordBytecodeOrder({ binaryPath: join(dir, "missing-bin"), outputPath: join(dir, "o") }),
+      /Compiled Electrobun AOT binary not found/,
+    );
+    assert.throws(
+      () => checkAot({ entrypoint: join(dir, "missing.ts") }),
+      /AOT entrypoint not found/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bundled host, worker, and utility run with zero node_modules via inline bootstrap", () => {
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+  const esbuild = createRequire(join(repoRoot, "package.json"))("esbuild") as {
+    readonly buildSync: (options: {
+      readonly entryPoints: readonly string[];
+      readonly bundle: boolean;
+      readonly format: "esm";
+      readonly platform: "node";
+      readonly outfile: string;
+      readonly nodePaths: readonly string[];
+    }) => void;
+  };
+  const dir = mkdtempSync(join(tmpdir(), "sewed-bundled-boot-"));
+  try {
+    const fixtureWorker = fileURLToPath(new URL("./fixtures/math-worker.mjs", import.meta.url));
+    const fixtureUtility = fileURLToPath(new URL("./fixtures/math-utility.mjs", import.meta.url));
+    const hostSource = join(dir, "host-src.mjs");
+    writeFileSync(
+      hostSource,
+      `import { Effect, Schema } from "effect";
+import { Rpc, RpcGroup } from "effect/rpc";
+import { Binding, SewedError } from "@sewed/core";
+import { DesktopBridge, Worker } from "@sewed/core/desktop";
+
+const WorkerProto = RpcGroup.make(
+  Rpc.make("thread", { success: Schema.Int, error: SewedError }),
+  Rpc.make("mul", { payload: { a: Schema.Int, b: Schema.Int }, success: Schema.Int, error: SewedError }),
+);
+const UtilProto = RpcGroup.make(
+  Rpc.make("pid", { success: Schema.Int, error: SewedError }),
+  Rpc.make("add", { payload: { a: Schema.Int, b: Schema.Int }, success: Schema.Int, error: SewedError }),
+);
+const WSlot = Binding.slot("w", WorkerProto);
+const USlot = Binding.slot("u", UtilProto);
+
+const result = await Effect.runPromise(
+  Effect.scoped(
+    Effect.gen(function* () {
+      const w = yield* Worker.spawn(Worker.entry(new URL("./worker.mjs", import.meta.url), WorkerProto));
+      const u = yield* DesktopBridge.spawnSubprocess({
+        url: new URL("./utility.mjs", import.meta.url),
+        protocol: UtilProto,
+        bindings: [],
+      });
+      return yield* Effect.gen(function* () {
+        const wc = yield* WSlot();
+        const uc = yield* USlot();
+        return {
+          mul: yield* wc.mul({ a: 6, b: 7 }),
+          tid: yield* wc.thread(),
+          add: yield* uc.add({ a: 19, b: 23 }),
+          pid: yield* uc.pid(),
+          mainPid: process.pid,
+        };
+      }).pipe(Effect.provide(Binding.layer([Binding.to(WSlot, w), Binding.to(USlot, u)])));
+    }),
+  ).pipe(Effect.provide(DesktopBridge.mainLayer)),
+);
+console.log(JSON.stringify(result));
+`,
+    );
+
+    const outDir = join(dir, "isolated");
+    mkdirSync(outDir, { recursive: true });
+    const nodePaths = [
+      join(repoRoot, "packages/electrobun/node_modules"),
+      join(repoRoot, "node_modules"),
+    ];
+    const bundle = (entry: string, outFile: string) => {
+      esbuild.buildSync({
+        entryPoints: [entry],
+        bundle: true,
+        format: "esm",
+        platform: "node",
+        outfile: outFile,
+        nodePaths,
+      });
+    };
+    bundle(fixtureWorker, join(outDir, "worker.mjs"));
+    bundle(fixtureUtility, join(outDir, "utility.mjs"));
+    bundle(hostSource, join(outDir, "host.mjs"));
+
+    const run = spawnSync(process.execPath, [join(outDir, "host.mjs")], {
+      cwd: outDir,
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const parsed = JSON.parse(run.stdout.trim()) as {
+      readonly mul: number;
+      readonly tid: number;
+      readonly add: number;
+      readonly pid: number;
+      readonly mainPid: number;
+    };
+    assert.equal(parsed.mul, 42);
+    assert.ok(parsed.tid > 0);
+    assert.equal(parsed.add, 42);
+    assert.ok(parsed.pid > 0 && parsed.pid !== parsed.mainPid);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Electrobun webContents supports capture, downloads, and findNext alongside GpuWindow, WGPUView, and BrowserView", async () => {
+  const pngBytes = Uint8Array.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x01, 0x40, 0x00, 0x00, 0x00, 0xf0,
+  ]);
+  const fake = createFakeElectrobun();
+  const findCalls: Array<{
+    readonly text: string;
+    readonly forward?: boolean;
+    readonly matchCase?: boolean;
+  }> = [];
+  let gpuClosed = false;
+  let wgpuRemoved = false;
+  let childViewRemoved = false;
+
+  const extendedRuntime: ElectrobunModule = {
+    ...fake.runtime,
+    Screen: {
+      ...fake.runtime.Screen,
+      captureRegion: () => pngBytes,
+    },
+    GpuWindow: class {
+      readonly id = 77;
+      readonly wgpuViewId = 88;
+      readonly ptr = 0x1234;
+      title = "GPU";
+      setTitle(t: string) {
+        this.title = t;
+      }
+      close() {
+        gpuClosed = true;
+      }
+      requestClose() {
+        this.close();
+      }
+      activate() {}
+      show() {}
+      showInactive() {}
+      hide() {}
+      isVisible() {
+        return true;
+      }
+      minimize() {}
+      unminimize() {}
+      isMinimized() {
+        return false;
+      }
+      maximize() {}
+      unmaximize() {}
+      isMaximized() {
+        return false;
+      }
+      setFullScreen() {}
+      isFullScreen() {
+        return false;
+      }
+      setAlwaysOnTop() {}
+      isAlwaysOnTop() {
+        return false;
+      }
+      setPosition() {}
+      getFrame() {
+        return { x: 0, y: 0, width: 640, height: 480 };
+      }
+    },
+    WGPUView: class {
+      readonly id = 89;
+      readonly windowId = 77;
+      readonly ptr = 0x5678;
+      isRemoved = false;
+      setFrame() {}
+      setTransparent() {}
+      setAlphaBlending() {}
+      setPassthrough() {}
+      setHidden() {}
+      getNativeHandle() {
+        return 0x9999;
+      }
+      remove() {
+        this.isRemoved = true;
+        wgpuRemoved = true;
+      }
+    },
+    BrowserView: class {
+      readonly id = 90;
+      readonly windowId = 1;
+      url: string | null = null;
+      private zoom = 1;
+      loadURL(u: string) {
+        this.url = u;
+      }
+      loadHTML() {}
+      setNavigationRules() {}
+      findInPage() {}
+      stopFindInPage() {}
+      openDevTools() {}
+      closeDevTools() {}
+      setPageZoom(z: number) {
+        this.zoom = z;
+      }
+      getPageZoom() {
+        return this.zoom;
+      }
+      executeJavascript() {}
+      remove() {
+        childViewRemoved = true;
+      }
+      on() {}
+    },
+  };
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { driver } = yield* Electrobun.makeDriver(extendedRuntime);
+        const layer = Layer.mergeAll(Layer.succeed(DesktopHost, driver), DesktopBridge.mainLayer);
+        yield* Effect.gen(function* () {
+          const win = yield* BrowserWindow.make({ title: "CaptureTest", width: 320, height: 240 });
+          const captured = yield* win.webContents.capture();
+          assert.equal(captured.width, 320);
+          assert.equal(captured.height, 240);
+          assert.deepEqual([...captured.bytes], [...pngBytes]);
+
+          // Patch fake view findInPage to verify find + findNext state tracking.
+          const view = fake.windows[0]!.view;
+          view.findInPage = (text, opts) => {
+            findCalls.push({ text, ...opts });
+          };
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* win.webContents.find("needle", { matchCase: true });
+              yield* win.webContents.findNext(false);
+            }),
+          );
+          assert.equal(findCalls.length, 2);
+          assert.equal(findCalls[1]?.text, "needle");
+          assert.equal(findCalls[1]?.forward, false);
+          assert.equal(findCalls[1]?.matchCase, true);
+
+          // Verify portable downloads stream translates Electrobun view download events.
+          const collected = yield* Effect.forkChild(
+            win.webContents.downloads.pipe(Stream.take(2), Stream.runCollect),
+          );
+          yield* Effect.yieldNow;
+          fake.emitter.emit(`download-started-${view.id}`, {
+            data: { url: "https://example.com/a.zip", filename: "a.zip", totalBytes: 100 },
+          });
+          fake.emitter.emit(`download-completed-${view.id}`, {
+            data: { url: "https://example.com/a.zip", path: "/tmp/a.zip", totalBytes: 100 },
+          });
+          const events = [...(yield* Fiber.join(collected))];
+          assert.equal(events[0]?.kind, "started");
+          assert.equal(events[1]?.kind, "completed");
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
+  );
+
+  // Verify GpuWindow, WGPUView, and BrowserView via Electrobun.run with ElectrobunContext.
+  const gpuDone = Deferred.makeUnsafe<void>();
+  Electrobun.run(
+    Effect.gen(function* () {
+      const gpu = yield* Electrobun.GpuWindow.make({
+        title: "WGPU",
+        frame: { width: 640, height: 480 },
+      });
+      assert.equal(gpu.id, 77);
+      assert.equal(yield* gpu.ptr, 0x1234);
+      const wgpu = yield* Electrobun.WGPUView.make({ windowId: gpu.id });
+      assert.equal(wgpu.id, 89);
+      assert.equal(yield* wgpu.nativeHandle, 0x9999);
+      const childView = yield* Electrobun.BrowserView.make({ windowId: 1 });
+      yield* childView.setPageZoom(1.5);
+      assert.equal(yield* childView.pageZoom, 1.5);
+      Deferred.doneUnsafe(gpuDone, Effect.void);
+      yield* App.quit;
+    }),
+    { runtime: extendedRuntime },
+  );
+  await Effect.runPromise(Deferred.await(gpuDone).pipe(Effect.timeout("5 seconds")));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(gpuClosed, true);
+  assert.equal(wgpuRemoved, true);
+  assert.equal(childViewRemoved, true);
+});
+
+test("Electrobun.run resets Bun JIT policy after startup by default and honors opt-out", async () => {
+  const globalTarget = globalThis as {
+    Bun?: { readonly unsafe?: { readonly setJITPolicy?: (n: number) => void } };
+  };
+  const hasRealBun = globalTarget.Bun !== undefined;
+  const calls: number[] = [];
+  if (!hasRealBun) {
+    globalTarget.Bun = {
+      unsafe: {
+        setJITPolicy: (multiplier) => {
+          calls.push(multiplier);
+        },
+      },
+    };
+  }
+  try {
+    const fake1 = createFakeElectrobun();
+    const done1 = Deferred.makeUnsafe<void>();
+    Electrobun.run(
+      Effect.gen(function* () {
+        Deferred.doneUnsafe(done1, Effect.void);
+        yield* App.quit;
+      }),
+      { runtime: fake1.runtime },
+    );
+    await Effect.runPromise(Deferred.await(done1).pipe(Effect.timeout("5 seconds")));
+
+    const fake2 = createFakeElectrobun();
+    const done2 = Deferred.makeUnsafe<void>();
+    Electrobun.run(
+      Effect.gen(function* () {
+        Deferred.doneUnsafe(done2, Effect.void);
+        yield* App.quit;
+      }),
+      { runtime: fake2.runtime, resetJitPolicyAfterStartup: false },
+    );
+    await Effect.runPromise(Deferred.await(done2).pipe(Effect.timeout("5 seconds")));
+
+    if (!hasRealBun) {
+      assert.deepEqual(calls, [1]);
+    }
+  } finally {
+    if (!hasRealBun) Reflect.deleteProperty(globalTarget, "Bun");
+  }
+});
+
+test("Electrobun loopback zero-copy headroom, sync server startup, and eager preload hello", async () => {
+  const isBun = typeof (globalThis as { readonly Bun?: unknown }).Bun === "object";
+  const syncServer = startLoopbackServerSync();
+  if (isBun) {
+    assert.ok(syncServer !== undefined);
+    await syncServer.close();
+  } else {
+    assert.equal(syncServer, undefined);
+  }
+
+  // Verify zero-copy 3-byte headroom path AND safety against non-headroom byteOffset===3 views.
+  const server = await startLoopbackServer();
+  try {
+    const received: Uint8Array[] = [];
+    const registered = server.register({
+      hello: () => ({ session: "s1", runtimeId: "r1", tracing: false, bindings: [] }),
+      open: async (_session, _slot, connId, conn) => {
+        assert.equal(conn.binaryHeadroom, 3);
+        conn.subscribe(
+          (msg) => {
+            if (msg instanceof Uint8Array) received.push(new Uint8Array(msg));
+          },
+          () => {},
+        );
+        return String(connId);
+      },
+      closeConnection: () => {},
+      configure: () => {},
+      navigated: () => {},
+      observe: () => {},
+      disconnect: () => {},
+      dispose: () => {},
+    });
+    const bridge = createWebSocketBridge({
+      port: server.port,
+      token: registered.token,
+      pageUrl: () => "https://app.test/",
+    });
+    try {
+      await bridge.hello();
+      const conn = await bridge.open("s1", "slot", "00000000-0000-0000-0000-000000000001");
+      assert.equal(conn.binaryHeadroom, 3);
+
+      // Headroom-owned buffer: bytes 0..2 are zero and overwritten in place with channel frame header.
+      const ownedBacking = new Uint8Array(3 + 8192);
+      ownedBacking.fill(0x5a, 3);
+      const ownedView = ownedBacking.subarray(3);
+      conn.send(ownedView);
+      assert.equal(ownedBacking[0], 1);
+
+      // Non-headroom buffer with byteOffset===3 and non-zero sentinel must NOT be mutated in place.
+      const foreignBacking = new Uint8Array(3 + 64);
+      foreignBacking.set([9, 8, 7], 0);
+      foreignBacking.fill(0x3c, 3);
+      conn.send(foreignBacking.subarray(3));
+      assert.deepEqual([...foreignBacking.subarray(0, 3)], [9, 8, 7]);
+
+      for (let i = 0; i < 40 && received.length < 2; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(received.length, 2);
+      assert.equal(received[0]?.byteLength, 8192);
+      assert.equal(received[0]?.[0], 0x5a);
+      assert.equal(received[1]?.byteLength, 64);
+      assert.equal(received[1]?.[0], 0x3c);
+      conn.close();
+    } finally {
+      bridge.closeSocket();
+      registered.unregister();
+    }
+  } finally {
+    await server.close();
+  }
+
+  // Verify generated preload script pipelines eager hello on WebSocket open and consumes it once.
+  const script = generatePreloadScript(12345, "a".repeat(64));
+  const sentFrames: string[] = [];
+  type Listener = (ev?: { readonly data?: unknown }) => void;
+  class FakeWebSocket {
+    static OPEN = 1;
+    readyState = 0;
+    binaryType = "";
+    private readonly listeners = new Map<string, Listener[]>();
+    constructor(_url: string, _protocol: string) {
+      queueMicrotask(() => {
+        this.readyState = 1;
+        for (const fn of this.listeners.get("open") ?? []) fn();
+      });
+    }
+    addEventListener(type: string, fn: Listener) {
+      const list = this.listeners.get(type) ?? [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    send(data: string) {
+      sentFrames.push(data);
+      const parsed = JSON.parse(data.slice(2)) as { readonly id: number; readonly t: string };
+      if (parsed.t === "hello") {
+        queueMicrotask(() => {
+          const reply = `C:${JSON.stringify({
+            t: "ok",
+            id: parsed.id,
+            result: { session: "eager-session", runtimeId: "r1", tracing: false, bindings: [] },
+          })}`;
+          for (const fn of this.listeners.get("message") ?? []) fn({ data: reply });
+        });
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  const fakeWindow: {
+    top?: unknown;
+    sewed?: { hello: () => Promise<{ readonly session: string }> };
+  } = {};
+  fakeWindow.top = fakeWindow;
+  const runPreload = new Function("window", "location", "WebSocket", script) as (
+    w: unknown,
+    loc: unknown,
+    ws: unknown,
+  ) => void;
+  runPreload(fakeWindow, { href: "views://mainview/index.html" }, FakeWebSocket);
+  // Allow open + eager hello microtasks to run before Renderer.run calls window.sewed.hello().
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sentFrames.length, 1);
+  assert.ok(sentFrames[0]?.includes('"t":"hello"'));
+  const result = await fakeWindow.sewed!.hello();
+  assert.equal(result.session, "eager-session");
+  // Consumed the prefetched hello without sending a duplicate request.
+  assert.equal(sentFrames.length, 1);
 });

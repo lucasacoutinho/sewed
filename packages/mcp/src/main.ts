@@ -188,3 +188,135 @@ export const captureTool = (
       }).pipe(Effect.provide(handlers));
     }),
   );
+
+/** Minimal structural snapshot shape satisfied by `@sewed/devtools`'s `Handle`. */
+export interface DiagnosticsSnapshotLike {
+  readonly capturedAt: number;
+  readonly capacity: number;
+  readonly diagnostics: {
+    readonly owners: readonly unknown[];
+    readonly bindings: readonly unknown[];
+    readonly requests: readonly unknown[];
+    readonly resources: readonly unknown[];
+    readonly transfers: readonly unknown[];
+    readonly dropped: number;
+    readonly resourceDropped: number;
+    readonly transferDropped: number;
+    readonly complete: boolean;
+    readonly closed: boolean;
+  };
+  readonly spans: readonly { readonly runtime?: string }[];
+  readonly evictedSpans: number;
+  readonly droppedTraceEvents: number;
+  readonly health: {
+    readonly runtimes: readonly { readonly runtime?: string }[];
+    readonly runtimeStats?: readonly { readonly runtime?: string }[];
+    readonly blocking?: readonly { readonly runtime?: string }[];
+    readonly memory?: readonly { readonly runtime?: string }[];
+    readonly leaks?: readonly { readonly runtime?: string }[];
+    readonly queues: readonly { readonly runtime?: string }[];
+    readonly dropped: number;
+    readonly evicted: number;
+    readonly complete: boolean;
+  };
+}
+
+/** Structural handle matching `@sewed/devtools`'s `DevTools.Handle`. */
+export interface DiagnosticsSource {
+  readonly snapshot: Effect.Effect<DiagnosticsSnapshotLike>;
+}
+
+export const DiagnosticsQueryOptions = Schema.Struct({
+  runtime: Schema.optionalKey(
+    Schema.Literals(["main", "renderer", "worker", "utility", "unknown"]),
+  ),
+  includeSpans: Schema.optionalKey(Schema.Boolean),
+  maxBlocking: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+  maxSpans: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+});
+export type DiagnosticsQueryOptions = typeof DiagnosticsQueryOptions.Type;
+
+export interface DiagnosticsToolOptions {
+  /** MCP tool name. Defaults to `"runtime_health"`. */
+  readonly name?: string;
+  /** Human-readable tool description shown to MCP clients. */
+  readonly description?: string;
+  /** Optional display title for the tool. */
+  readonly title?: string;
+}
+
+/**
+ * Registers an opt-in read-only MCP tool backed by `@sewed/devtools` that exposes per-runtime
+ * event-loop histograms, renderer/main blocking offenders (LoAF, rAF drops, slow Effect turns),
+ * memory growth, queue pressure, and leak warnings directly to connected AI agents.
+ */
+export const diagnosticsTool = (
+  source: DiagnosticsSource,
+  options: DiagnosticsToolOptions = {},
+): Layer.Layer<never, never, McpServer.McpServer | MainContext> =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const name = options.name ?? "runtime_health";
+      let tool = Tool.make(name, {
+        description:
+          options.description ??
+          "Returns live Sewed runtime health, event-loop lag histograms, renderer/main blocking offenders, memory trends, and leak warnings.",
+        parameters: DiagnosticsQueryOptions,
+        success: Schema.Any,
+        failure: SewedError,
+      })
+        .annotate(Tool.Readonly, true)
+        .annotate(Tool.Destructive, false);
+
+      if (options.title !== undefined) {
+        tool = tool.annotate(Tool.Title, options.title);
+      }
+
+      const toolkit = Toolkit.make(tool);
+      const handlers = (
+        toolkit.toLayer as (
+          h: Record<
+            string,
+            (params: DiagnosticsQueryOptions) => Effect.Effect<unknown, SewedError>
+          >,
+        ) => Layer.Layer<Tool.HandlersFor<Record<string, Tool.Any>>>
+      )({
+        [name]: (params: DiagnosticsQueryOptions) =>
+          Effect.map(source.snapshot, (snap) => {
+            const filterRuntime = <T extends { readonly runtime?: string }>(
+              items: readonly T[] | undefined,
+            ): readonly T[] =>
+              items === undefined
+                ? []
+                : params.runtime === undefined
+                  ? items
+                  : items.filter((item) => item.runtime === params.runtime);
+            const maxBlocking = params.maxBlocking ?? 25;
+            const maxSpans = params.maxSpans ?? 25;
+            const blocking = filterRuntime(snap.health.blocking).slice(-maxBlocking);
+            return {
+              capturedAt: snap.capturedAt,
+              complete: snap.health.complete,
+              dropped: snap.health.dropped,
+              evicted: snap.health.evicted,
+              runtimeStats: filterRuntime(snap.health.runtimeStats),
+              runtimes: filterRuntime(snap.health.runtimes),
+              blocking,
+              memory: filterRuntime(snap.health.memory),
+              leaks: filterRuntime(snap.health.leaks),
+              queues: filterRuntime(snap.health.queues),
+              activeCounts: {
+                owners: snap.diagnostics.owners.length,
+                bindings: snap.diagnostics.bindings.length,
+                requests: snap.diagnostics.requests.length,
+                resources: snap.diagnostics.resources.length,
+                transfers: snap.diagnostics.transfers.length,
+              },
+              ...(params.includeSpans ? { spans: filterRuntime(snap.spans).slice(-maxSpans) } : {}),
+            };
+          }),
+      });
+
+      yield* McpServer.registerToolkit(toolkit).pipe(Effect.provide(handlers));
+    }),
+  );

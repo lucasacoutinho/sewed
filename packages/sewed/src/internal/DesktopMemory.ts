@@ -1,3 +1,5 @@
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
 import * as Application from "../Application.ts";
 import type * as Clipboard from "../Clipboard.ts";
@@ -7,6 +9,7 @@ import * as Dialog from "../Dialog.ts";
 import {
   DesktopHost,
   type DesktopDriver,
+  type DownloadEvent,
   type MenuHandle,
   type SessionHandle,
   type TrayHandle,
@@ -41,11 +44,21 @@ export interface MemoryDesktopOptions {
   readonly appName?: string;
   readonly appVersion?: string;
   readonly paths?: Partial<Record<Application.PathName, string>>;
+  readonly renderers?: Readonly<Record<string, URL | string>>;
+  readonly assetsDir?: string;
   readonly openDialogResult?: Dialog.OpenResult;
   readonly saveDialogResult?: Dialog.SaveResult;
   readonly messageDialogResult?: Dialog.MessageResult;
   readonly display?: Screen.Display;
 }
+
+const minimalPng = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+  0x42, 0x60, 0x82,
+]);
 
 const defaultDisplay: Screen.Display = {
   id: 1,
@@ -299,6 +312,77 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               new SewedError({ code: "Protocol", message: "Invalid path name", cause }),
           }),
         ),
+      rendererUrl: (name = "main") =>
+        Effect.andThen(
+          MainContext,
+          Effect.try({
+            try: () => {
+              if (
+                name === "" ||
+                isAbsolute(name) ||
+                name.includes("\\") ||
+                name.includes("\0") ||
+                name
+                  .split("/")
+                  .some((segment) => segment === "" || segment === "." || segment === "..")
+              ) {
+                throw new SewedError({
+                  code: "Protocol",
+                  message: `Invalid renderer surface name: ${name}`,
+                });
+              }
+              const override = options.renderers?.[name];
+              if (override !== undefined)
+                return typeof override === "string" ? new URL(override) : override;
+              const envUrl = process.env["SEWED_RENDERER_URL"];
+              if (typeof envUrl === "string" && envUrl.length > 0) {
+                const base = new URL(envUrl);
+                if (name === "main" || name === "mainview" || name === "mainview/index.html")
+                  return base;
+                return new URL(name.endsWith(".html") ? name : `${name}/index.html`, base);
+              }
+              return new URL(
+                name === "main"
+                  ? "memory://renderer/index.html"
+                  : name.endsWith(".html")
+                    ? `memory://renderer/${name}`
+                    : `memory://renderer/${name}/index.html`,
+              );
+            },
+            catch: (cause) =>
+              cause instanceof SewedError
+                ? cause
+                : new SewedError({ code: "Protocol", message: "Invalid renderer URL", cause }),
+          }),
+        ),
+      assetUrl: (assetPath) =>
+        Effect.andThen(
+          MainContext,
+          Effect.try({
+            try: () => {
+              if (assetPath === "" || isAbsolute(assetPath) || assetPath.includes("\0")) {
+                throw new SewedError({
+                  code: "Protocol",
+                  message: `Invalid asset path: ${assetPath}`,
+                });
+              }
+              const root = resolve(options.assetsDir ?? process.cwd());
+              const target = resolve(root, assetPath);
+              const rel = relative(root, target);
+              if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+                throw new SewedError({
+                  code: "Protocol",
+                  message: `Asset path escapes assets directory: ${assetPath}`,
+                });
+              }
+              return pathToFileURL(target);
+            },
+            catch: (cause) =>
+              cause instanceof SewedError
+                ? cause
+                : new SewedError({ code: "Protocol", message: "Invalid asset path", cause }),
+          }),
+        ),
       quit: Effect.andThen(
         MainContext,
         Effect.sync(() => {
@@ -424,6 +508,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
             readonly canGoBack: boolean;
             readonly canGoForward: boolean;
           }>("Memory history");
+          const downloadObservers = Observers.make<DownloadEvent>("Memory downloads");
           const windowRegistry = Registry.make({ owner: "window" as const });
           const contentsRegistry = Registry.make({ owner: "contents" as const });
 
@@ -470,6 +555,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
             zoomObservers.finish();
             audioObservers.finish();
             historyObservers.finish();
+            downloadObservers.finish();
             if (
               liveWindows.size === 0 &&
               appOwner.registry.resolveSync(Decidables.App.LastWindowClosed, {}) === "quit"
@@ -587,6 +673,14 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
                 }),
               reload: ensureOpen(() => undefined),
               url: ensureOpen(() => currentUrl),
+              capture: (captureOptions) =>
+                ensureOpen(() => ({
+                  bytes: new Uint8Array(minimalPng),
+                  width: captureOptions?.rect?.width ?? state.bounds.width,
+                  height: captureOptions?.rect?.height ?? state.bounds.height,
+                  scaleFactor: (options.display ?? defaultDisplay).scaleFactor,
+                })),
+              downloads: downloadObservers.stream,
               setNavigationRules: () => ensureOpen(() => undefined),
               decide: (decidable, decider) =>
                 Effect.andThen(

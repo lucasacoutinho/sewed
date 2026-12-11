@@ -67,128 +67,170 @@ export const make = (owner: Owner) => {
         encoding,
       ),
     );
-  return (id: number, response: FromServerEncoded): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      const client = clients.get(id);
-      if (!client) return Effect.void;
-      // A request this owner no longer tracks was already answered: a stream value over
-      // the envelope, whose handler was then interrupted, still ends with an Exit.
-      if (
-        (response._tag === "Exit" || response._tag === "Chunk") &&
-        !client.requests.has(response.requestId)
-      )
-        return Effect.void;
-      // A unary operation declaring `Binary.bulkAnswer` gets its own encode threshold —
-      // its declared bound, not the ordinary envelope — and, only when the encoded Exit
-      // does not fit one envelope, leaves as acknowledged `AnswerPart` frames instead of
-      // one message. An answer that happens to fit anyway is sent whole, exactly like an
-      // ordinary call, so declaring the bound costs nothing on a small answer.
-      const tag =
-        hasBulkAnswers && response._tag === "Exit"
-          ? client.requests.get(response.requestId)?.tag
-          : undefined;
-      const answerBound = tag === undefined ? undefined : answerBounds.get(tag);
-      if (answerBound !== undefined && response._tag === "Exit") {
-        const key = response.requestId;
-        // The caller interrupted this request: nothing it could still receive is wanted,
-        // and its client no longer tracks the request to receive it.
-        if (client.abandoned.delete(key)) {
-          endRequest(id, client, response.requestId, "interrupted");
-          return Effect.void;
-        }
-        let wire: Wire;
-        try {
-          wire = encode(response, encoding, answerBound.maxBytes);
-        } catch (cause) {
-          if (!(cause instanceof SewedError) || cause.code !== "Limit") throw cause;
-          endRequest(id, client, response.requestId, "failure");
-          overLimit(client, response.requestId);
-          return Effect.void;
-        }
-        if (typeof wire === "string")
-          throw new TypeError("A bulk-answer operation is not a Binary.protocol");
-        if (wire.byteLength <= maxMessageBytes) {
-          endRequest(id, client, response.requestId, outcomeOf(response.exit));
-          client.send(wire);
-          return Effect.void;
-        }
-        // The request stays open while its parts leave, so a disconnect in between
-        // reports it disconnected, and its end is reported after the last part.
-        return Effect.gen(function* () {
-          for (const frame of answerParts(response.requestId, wire, encoding)) {
-            if (frame.final) {
-              client.acknowledgments.delete(key);
-              endRequest(id, client, response.requestId, outcomeOf(response.exit));
-              client.send(frame.message);
-            } else {
-              const acknowledgment = Deferred.makeUnsafe<void>();
-              client.acknowledgments.set(key, acknowledgment);
-              if (!client.send(frame.message)) return;
-              yield* Deferred.await(acknowledgment);
-              // An Interrupt releases this wait too: the part just sent is the last.
-              if (client.abandoned.delete(key)) {
-                endRequest(id, client, response.requestId, "interrupted");
-                return;
-              }
-            }
-          }
-        }).pipe(Effect.ensuring(Effect.sync(() => client.acknowledgments.delete(key))));
-      }
-      if (response._tag !== "Chunk") {
-        let message: Wire;
-        try {
-          message = encode(response, encoding);
-        } catch (cause) {
-          if (!(cause instanceof SewedError) || cause.code !== "Limit") throw cause;
-          if (response._tag !== "Exit") throw cause;
-          // Effect's RpcServer would otherwise catch this throw as a defect and ship a
-          // Die, after the handler already ran. Substituting the typed refusal here, and
-          // letting this `send` return normally, keeps RpcServer from ever learning that
-          // its write "failed" — from its side, the answer simply went out.
-          endRequest(id, client, response.requestId, "failure");
-          overLimit(client, response.requestId);
-          return Effect.void;
-        }
-        if (response._tag === "Exit")
-          endRequest(id, client, response.requestId, outcomeOf(response.exit));
-        client.send(message);
-        return Effect.void;
-      }
+  const sendUnaryExitSync = (
+    id: number,
+    response: Extract<FromServerEncoded, { _tag: "Exit" }>,
+  ): void => {
+    const client = clients.get(id);
+    if (!client || !client.requests.has(response.requestId)) return;
+    const headroom = encoding === "binary" ? (client.connection.binaryHeadroom ?? 0) : 0;
+    let message: Wire;
+    try {
+      message = encode(response, encoding, maxMessageBytes, headroom);
+    } catch (cause) {
+      if (!(cause instanceof SewedError) || cause.code !== "Limit") throw cause;
+      endRequest(id, client, response.requestId, "failure");
+      overLimit(client, response.requestId);
+      return;
+    }
+    endRequest(id, client, response.requestId, outcomeOf(response.exit));
+    client.send(message);
+  };
+  const send = (id: number, response: FromServerEncoded): Effect.Effect<void> => {
+    const client = clients.get(id);
+    if (!client) return Effect.void;
+    const headroom = encoding === "binary" ? (client.connection.binaryHeadroom ?? 0) : 0;
+    // A request this owner no longer tracks was already answered: a stream value over
+    // the envelope, whose handler was then interrupted, still ends with an Exit.
+    if (
+      (response._tag === "Exit" || response._tag === "Chunk") &&
+      !client.requests.has(response.requestId)
+    )
+      return Effect.void;
+    // A unary operation declaring `Binary.bulkAnswer` gets its own encode threshold —
+    // its declared bound, not the ordinary envelope — and, only when the encoded Exit
+    // does not fit one envelope, leaves as acknowledged `AnswerPart` frames instead of
+    // one message. An answer that happens to fit anyway is sent whole, exactly like an
+    // ordinary call, so declaring the bound costs nothing on a small answer.
+    const tag =
+      hasBulkAnswers && response._tag === "Exit"
+        ? client.requests.get(response.requestId)?.tag
+        : undefined;
+    const answerBound = tag === undefined ? undefined : answerBounds.get(tag);
+    if (answerBound !== undefined && response._tag === "Exit") {
       const key = response.requestId;
+      // The caller interrupted this request: nothing it could still receive is wanted,
+      // and its client no longer tracks the request to receive it.
+      if (client.abandoned.delete(key)) {
+        endRequest(id, client, response.requestId, "interrupted");
+        return Effect.void;
+      }
+      let wire: Wire;
+      try {
+        wire = encode(response, encoding, answerBound.maxBytes, headroom);
+      } catch (cause) {
+        if (!(cause instanceof SewedError) || cause.code !== "Limit") return Effect.die(cause);
+        endRequest(id, client, response.requestId, "failure");
+        overLimit(client, response.requestId);
+        return Effect.void;
+      }
+      if (typeof wire === "string")
+        return Effect.die(new TypeError("A bulk-answer operation is not a Binary.protocol"));
+      if (wire.byteLength <= maxMessageBytes) {
+        endRequest(id, client, response.requestId, outcomeOf(response.exit));
+        client.send(wire);
+        return Effect.void;
+      }
+      // The request stays open while its parts leave, so a disconnect in between
+      // reports it disconnected, and its end is reported after the last part.
       return Effect.gen(function* () {
-        try {
-          for (const frame of encodeChunks(response, encoding)) {
-            const frameBytes = owner.onFrame === undefined ? 0 : sizeOf(frame.message);
-            if (frame.final) {
-              client.acknowledgments.delete(key);
-              if (client.send(frame.message)) owner.onFrame?.(id, key, frameBytes);
-            } else {
-              const acknowledgment = Deferred.makeUnsafe<void>();
-              client.acknowledgments.set(key, acknowledgment);
-              if (!client.send(frame.message)) return;
-              owner.onFrame?.(id, key, frameBytes);
-              yield* Deferred.await(acknowledgment);
+        for (const frame of answerParts(response.requestId, wire, encoding)) {
+          if (frame.final) {
+            client.acknowledgments.delete(key);
+            endRequest(id, client, response.requestId, outcomeOf(response.exit));
+            client.send(frame.message);
+          } else {
+            const acknowledgment = Deferred.makeUnsafe<void>();
+            client.acknowledgments.set(key, acknowledgment);
+            if (!client.send(frame.message)) return;
+            yield* Deferred.await(acknowledgment);
+            // An Interrupt releases this wait too: the part just sent is the last.
+            if (client.abandoned.delete(key)) {
+              endRequest(id, client, response.requestId, "interrupted");
+              return;
             }
           }
-        } catch (cause) {
-          if (!(cause instanceof SewedError) || cause.code !== "Limit") throw cause;
-          // A stream value too large to fit one envelope even alone: encodeChunks has
-          // nothing left to try, so the request ends here, typed, rather than dying the
-          // connection's own RpcServer loop. Earlier values already delivered stand.
-          endRequest(id, client, response.requestId, "failure");
-          overLimit(client, response.requestId);
-          // The handler is parked until this chunk is acknowledged, which it never will
-          // be. Interrupting it releases its finalizers and its concurrency permit; the
-          // Exit that interruption produces finds the request already answered.
-          if (
-            !owner.offer({
-              _tag: "Control",
-              clientId: id,
-              message: { _tag: "Interrupt", requestId: response.requestId },
-            })
-          )
-            disconnect(id, "inbox-overflow");
         }
       }).pipe(Effect.ensuring(Effect.sync(() => client.acknowledgments.delete(key))));
-    });
+    }
+    if (response._tag !== "Chunk") {
+      let message: Wire;
+      try {
+        message = encode(response, encoding, maxMessageBytes, headroom);
+      } catch (cause) {
+        if (!(cause instanceof SewedError) || cause.code !== "Limit") return Effect.die(cause);
+        if (response._tag !== "Exit") return Effect.die(cause);
+        // Effect's RpcServer would otherwise catch this throw as a defect and ship a
+        // Die, after the handler already ran. Substituting the typed refusal here, and
+        // letting this `send` return normally, keeps RpcServer from ever learning that
+        // its write "failed" — from its side, the answer simply went out.
+        endRequest(id, client, response.requestId, "failure");
+        overLimit(client, response.requestId);
+        return Effect.void;
+      }
+      if (response._tag === "Exit")
+        endRequest(id, client, response.requestId, outcomeOf(response.exit));
+      client.send(message);
+      return Effect.void;
+    }
+    const key = response.requestId;
+    const failChunkLimit = () => {
+      // A stream value too large to fit one envelope even alone: encodeChunks has
+      // nothing left to try, so the request ends here, typed, rather than dying the
+      // connection's own RpcServer loop. Earlier values already delivered stand.
+      endRequest(id, client, response.requestId, "failure");
+      overLimit(client, response.requestId);
+      // The handler is parked until this chunk is acknowledged, which it never will
+      // be. Interrupting it releases its finalizers and its concurrency permit; the
+      // Exit that interruption produces finds the request already answered.
+      if (
+        !owner.offer({
+          _tag: "Control",
+          clientId: id,
+          message: { _tag: "Interrupt", requestId: response.requestId },
+        })
+      )
+        disconnect(id, "inbox-overflow");
+    };
+    const frames = encodeChunks(response, encoding);
+    let first: IteratorResult<{ readonly message: Wire; readonly final: boolean }>;
+    try {
+      first = frames.next();
+    } catch (cause) {
+      if (!(cause instanceof SewedError) || cause.code !== "Limit") return Effect.die(cause);
+      failChunkLimit();
+      return Effect.void;
+    }
+    if (first.done) return Effect.void;
+    if (first.value.final) {
+      const frameBytes = owner.onFrame === undefined ? 0 : sizeOf(first.value.message);
+      if (client.send(first.value.message)) owner.onFrame?.(id, key, frameBytes);
+      return Effect.void;
+    }
+    const initialFrame = first.value;
+    return Effect.gen(function* () {
+      try {
+        let current: { readonly message: Wire; readonly final: boolean } | undefined = initialFrame;
+        while (current !== undefined) {
+          const frameBytes = owner.onFrame === undefined ? 0 : sizeOf(current.message);
+          if (current.final) {
+            client.acknowledgments.delete(key);
+            if (client.send(current.message)) owner.onFrame?.(id, key, frameBytes);
+            return;
+          }
+          const acknowledgment = Deferred.makeUnsafe<void>();
+          client.acknowledgments.set(key, acknowledgment);
+          if (!client.send(current.message)) return;
+          owner.onFrame?.(id, key, frameBytes);
+          yield* Deferred.await(acknowledgment);
+          const next = frames.next();
+          current = next.done ? undefined : next.value;
+        }
+      } catch (cause) {
+        if (!(cause instanceof SewedError) || cause.code !== "Limit") throw cause;
+        failChunkLimit();
+      }
+    }).pipe(Effect.ensuring(Effect.sync(() => client.acknowledgments.delete(key))));
+  };
+  return Object.assign(send, { sendUnaryExitSync });
 };

@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
-import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, ClientContext, Diagnostics, SewedError } from "@sewed/core";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Schema,
+  SchemaGetter,
+  Stream,
+  Tracer,
+} from "effect";
+import { Rpc, RpcClient, RpcGroup } from "effect/rpc";
+import { Binary, Binding, ClientContext, Diagnostics, SewedError } from "@sewed/core";
 import * as Testing from "@sewed/core/testing";
 import { makeOwner } from "../lib/Binding.js";
 import { scopedConnection, server } from "../lib/Runtime.js";
+import { isPlainStructuralSchema, isPureSyncSchema } from "../lib/internal/SyncSchema.js";
 import { pair } from "../lib/internal/Transport.js";
 
 const Protocol = RpcGroup.make(
@@ -179,3 +191,96 @@ for (const connection of ["shared", "per-call"] as const) {
     );
   });
 }
+
+test("direct unary fast path preserves headers, interruption, defects, and late tracer fallback", async () => {
+  const plainStruct = Schema.Struct({ n: Schema.Int, text: Schema.String });
+  const effectfulString = Schema.String.pipe(
+    Schema.decodeTo(Schema.String, {
+      decode: SchemaGetter.transformEffect((s) => Effect.succeed(s)),
+      encode: SchemaGetter.passthrough(),
+    }),
+  );
+  assert.equal(isPureSyncSchema(Schema.toCodecJson(plainStruct)), true);
+  assert.equal(isPureSyncSchema(Schema.toCodecJson(SewedError)), true);
+  assert.equal(isPureSyncSchema(Schema.toCodecJson(Binary.Bytes)), true);
+  assert.equal(isPureSyncSchema(Schema.toCodecJson(effectfulString)), false);
+  assert.equal(isPlainStructuralSchema(plainStruct), true);
+  assert.equal(isPlainStructuralSchema(Binary.Bytes), false);
+  assert.equal(isPlainStructuralSchema(SewedError), false);
+
+  const FastProtocol = RpcGroup.make(
+    Rpc.make("echo", {
+      payload: plainStruct,
+      success: Schema.Struct({ n: Schema.Int, text: Schema.String, header: Schema.String }),
+      error: SewedError,
+    }),
+    Rpc.make("failTyped", { error: SewedError }),
+    Rpc.make("dieOp", { success: Schema.String, error: SewedError }),
+    Rpc.make("hang", { success: Schema.String, error: SewedError }),
+  );
+  const FastSlot = Binding.slot("fast-unary/test", FastProtocol);
+  const started = Deferred.makeUnsafe<void>();
+  const released = Deferred.makeUnsafe<void>();
+  const fastHandlers = FastProtocol.toLayer({
+    echo: ({ n, text }, { headers }) =>
+      Effect.succeed({ n, text, header: headers["x-token"] ?? "" }),
+    failTyped: () =>
+      Effect.fail(new SewedError({ code: "Protocol", message: "typed", reason: "policy/denied" })),
+    dieOp: () => Effect.die("boom"),
+    hang: () =>
+      Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.ensuring(Deferred.succeed(released, undefined)),
+      ),
+  });
+
+  const spans: string[] = [];
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* Binding.deferred(FastSlot);
+        const reply = yield* RpcClient.withHeaders(client.echo({ n: 7, text: "hi" }), {
+          "x-token": "abc",
+        });
+        assert.deepEqual(reply, { n: 7, text: "hi", header: "abc" });
+
+        // Typed error path
+        const typed = yield* Effect.flip(client.failTyped());
+        assert.equal(typed.code, "Protocol");
+        assert.equal(typed.reason, "policy/denied");
+
+        // Defect path
+        const defectExit = yield* Effect.exit(client.dieOp());
+        assert.ok(Exit.isFailure(defectExit) && Cause.hasDies(defectExit.cause));
+
+        // Payload refusal path
+        const badPayload = yield* Effect.flip(
+          client.echo({ n: 1.5, text: "bad" } as { readonly n: number; readonly text: string }),
+        );
+        assert.equal(badPayload.code, "Protocol");
+        assert.equal(badPayload.reason, undefined);
+
+        // Async handler interruption path
+        const hanging = yield* Effect.forkChild(client.hang());
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(hanging);
+        yield* Deferred.await(released).pipe(Effect.timeout("1 second"));
+
+        // Late tracer attached after client acquisition still produces RpcClient spans via fallback
+        const baseTracer = yield* Effect.tracer;
+        const traced = yield* client.echo({ n: 9, text: "traced" }).pipe(
+          Effect.withTracer(
+            Tracer.make({
+              span(options) {
+                spans.push(options.name);
+                return baseTracer.span(options);
+              },
+            }),
+          ),
+        );
+        assert.deepEqual(traced, { n: 9, text: "traced", header: "" });
+      }).pipe(Effect.provide(Testing.layer(FastSlot, fastHandlers))),
+    ),
+  );
+  assert.ok(spans.includes("RpcClient.echo"));
+});

@@ -74,8 +74,13 @@ snapshot; they are not replayed as fabricated upstream spans or metrics.
 Sewed enables instrumentation in spawned workers, utility processes, and bound
 renderer documents. The main bridge validates renderer observations and assigns
 the sending document's placement. Local and forwarded spans join by trace/span ID,
-including unfinished streams. Health contains scoped timer lateness and the latest
-Sewed RPC queue sizes; these are not CPU utilization or Electron native queue sizes.
+including unfinished streams. Health retains per-runtime lag percentiles
+(`runtimeStats`: p50/p95/p99/max), blocking events (`blocking`: Chromium Long
+Animation Frames, `longtask`, visible `requestAnimationFrame` drops, event-loop
+spikes, and slow synchronous Effect turns attributed to their active span),
+memory summaries (`memory`), leak warnings (`leaks`), and Sewed RPC queue sizes.
+Use `DevTools.checkHealth(snapshot, budget)` or `DevTools.assertHealthy(snapshot, budget)`
+to enforce blocking and leak budgets in automated tests or CI.
 
 The lower-level `Diagnostics.instrument` and `Diagnostics.runtimeHealth` APIs
 remain available through the core `@sewed/core` package.

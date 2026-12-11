@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MessageChannelMain, utilityProcess } from "electron";
 import { Deferred, Effect, Exit, Match, Schema, Scope } from "effect";
@@ -36,6 +39,50 @@ const closed = (message: string) => new SewedError({ code: "Closed", message });
 
 const native = (message: string, cause: unknown) =>
   new SewedError({ code: "Native", message, cause });
+
+const resolveUtilityLauncher = (): {
+  readonly scriptPath: string;
+  readonly cleanup?: () => void;
+} => {
+  try {
+    const sibling = fileURLToPath(new URL("./internal/utility-entry.js", import.meta.url));
+    if (existsSync(sibling)) return { scriptPath: sibling };
+  } catch {
+    // Bundled or virtual import.meta.url; fall through to inline bootstrapper.
+  }
+  const dir = mkdtempSync(join(tmpdir(), "sewed-utility-"));
+  const scriptPath = join(dir, "boot.mjs");
+  const bootScript = `const parent = process.parentPort;
+if (!parent) process.exit(1);
+parent.once("message", async (event) => {
+  try {
+    const data = event && typeof event === "object" ? event.data : undefined;
+    if (!data || data._tag !== "Initialize" || typeof data.url !== "string") {
+      throw new Error("Invalid utility Initialize message");
+    }
+    const mod = await import(data.url);
+    const boot = globalThis[Symbol.for("sewed/internal/utility-boot/v1")];
+    if (typeof boot !== "function") {
+      throw new Error("Utility module did not call Utility.define from @sewed/core/utility");
+    }
+    boot(mod, data);
+  } catch (err) {
+    try {
+      parent.postMessage({ _tag: "Failed", message: String(err instanceof Error ? err.message : err).slice(0, 256) });
+    } finally {
+      process.exit(1);
+    }
+  }
+});
+`;
+  writeFileSync(scriptPath, bootScript);
+  return {
+    scriptPath,
+    cleanup: () => {
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+};
 
 export const spawn = <
   Rpcs extends Rpc.Any,
@@ -231,17 +278,23 @@ export const spawn = <
             : native("Utility process termination failed", cause);
         }
       };
+      const launcher = yield* Effect.acquireRelease(
+        Effect.try({
+          try: resolveUtilityLauncher,
+          catch: (cause) => startup("Could not prepare utility launcher", cause),
+        }),
+        (created) =>
+          Effect.sync(() => {
+            created.cleanup?.();
+          }),
+      );
       utility = yield* Effect.acquireRelease(
         Effect.try({
           try: () =>
-            utilityProcess.fork(
-              fileURLToPath(new URL("./internal/utility-entry.js", import.meta.url)),
-              [],
-              {
-                stdio: "ignore",
-                serviceName: "Sewed Utility",
-              },
-            ),
+            utilityProcess.fork(launcher.scriptPath, [], {
+              stdio: "ignore",
+              serviceName: "Sewed Utility",
+            }),
           catch: (cause) => startup("Could not start utility process", cause),
         }),
         (child) =>

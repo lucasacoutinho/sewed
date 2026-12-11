@@ -2,7 +2,7 @@ import { Effect, Layer, Stream } from "effect";
 import type { Scope } from "effect";
 import type { Rpc } from "effect/rpc";
 import type * as Application from "./Application.ts";
-import type { Bound, Complete } from "./Binding.ts";
+import type { Bound, Complete, Declaration } from "./Binding.ts";
 import * as CapabilityBase from "./Capability.ts";
 import * as ClipboardSchema from "./Clipboard.ts";
 import * as CookieSchema from "./Cookie.ts";
@@ -12,6 +12,7 @@ import type * as GlobalShortcutSchema from "./GlobalShortcut.ts";
 import type * as Launch from "./Launch.ts";
 import type * as MenuSchema from "./Menu.ts";
 import * as NotificationSchema from "./Notification.ts";
+import * as Renderer from "./Renderer.ts";
 import type { MainContext } from "./RuntimeContext.ts";
 import type * as ScreenSchema from "./Screen.ts";
 import type { Partition } from "./SessionPartition.ts";
@@ -34,6 +35,7 @@ import {
   type DesktopDriver,
   type DialogOperations,
   type DockOperations,
+  type DownloadEvent,
   type HostKind,
   type MenuHandle,
   type SessionHandle,
@@ -64,6 +66,7 @@ export type {
   DesktopDriver,
   DialogOperations,
   DockOperations,
+  DownloadEvent,
   HostKind,
   MenuHandle,
   Partition,
@@ -75,12 +78,35 @@ export type {
   WindowOptions,
 };
 
+function resolveRenderer<Keys extends string = never>(options?: {
+  readonly bindings: readonly Declaration<Keys>[];
+}): Effect.Effect<Renderer.Entry<Keys>, SewedError, DesktopContext>;
+function resolveRenderer<Keys extends string = never>(
+  name: string,
+  options?: { readonly bindings: readonly Declaration<Keys>[] },
+): Effect.Effect<Renderer.Entry<Keys>, SewedError, DesktopContext>;
+function resolveRenderer<Keys extends string = never>(
+  nameOrOptions?: string | { readonly bindings: readonly Declaration<Keys>[] },
+  maybeOptions?: { readonly bindings: readonly Declaration<Keys>[] },
+): Effect.Effect<Renderer.Entry<Keys>, SewedError, DesktopContext> {
+  const name = typeof nameOrOptions === "string" ? nameOrOptions : "main";
+  const options = typeof nameOrOptions === "string" ? maybeOptions : nameOrOptions;
+  return Effect.flatMap(DesktopHost, (driver) =>
+    Effect.map(driver.app.rendererUrl(name), (url) =>
+      Renderer.entry(url, options ?? { bindings: [] }),
+    ),
+  );
+}
+
 /** Portable application lifecycle and inventory operations backed by `DesktopHost`. */
 export const App = {
   host: Effect.map(DesktopHost, (driver) => driver.host),
   info: Effect.flatMap(DesktopHost, (driver) => driver.app.info),
   path: (name: Application.PathName): Effect.Effect<string, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.app.path(name)),
+  renderer: resolveRenderer,
+  asset: (assetPath: string): Effect.Effect<URL, SewedError, DesktopContext> =>
+    Effect.flatMap(DesktopHost, (driver) => driver.app.assetUrl(assetPath)),
   quit: Effect.flatMap(DesktopHost, (driver) => driver.app.quit),
   exit: (code: number): Effect.Effect<never, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.app.exit(code)),

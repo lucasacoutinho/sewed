@@ -8,6 +8,7 @@ import { Effect, Exit, Layer, Queue, Schema, Scope, Stream } from "effect";
 import { McpServer } from "effect/ai";
 import { Rpc, RpcGroup, RpcSchema } from "effect/rpc";
 import { Binary, Capability, NativeTheme } from "@sewed/core";
+import { BrowserWindow as DesktopBrowserWindow } from "@sewed/core/desktop";
 import * as Testing from "@sewed/core/testing";
 import * as Mcp from "../src/index.ts";
 import * as McpMain from "../src/main.ts";
@@ -771,4 +772,113 @@ test("bridge proxies stdio NDJSON-RPC to a live serveHttp server using the disco
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("diagnosticsTool exposes structured runtime health, blocking events, and leaks to MCP clients", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fakeDevTools: McpMain.DiagnosticsSource = {
+          snapshot: Effect.succeed({
+            capturedAt: 123_456,
+            capacity: 64,
+            diagnostics: {
+              owners: [{ ownerId: "main" }],
+              bindings: [],
+              requests: [],
+              resources: [],
+              transfers: [],
+              dropped: 0,
+              resourceDropped: 0,
+              transferDropped: 0,
+              complete: true,
+              closed: false,
+            },
+            spans: [
+              { runtime: "renderer", name: "renderMarkdown" },
+              { runtime: "main", name: "boot" },
+            ],
+            evictedSpans: 0,
+            droppedTraceEvents: 0,
+            health: {
+              runtimes: [{ runtime: "renderer", runtimeId: "renderer:1", delayMs: 2 }],
+              runtimeStats: [
+                {
+                  runtime: "renderer",
+                  runtimeId: "renderer:1",
+                  p99DelayMs: 42,
+                  maxBlockingMs: 64,
+                },
+                { runtime: "main", runtimeId: "main", p99DelayMs: 1, maxBlockingMs: 0 },
+              ],
+              blocking: [
+                {
+                  runtime: "renderer",
+                  kind: "effect-turn",
+                  spanName: "renderMarkdown",
+                  durationMs: 64,
+                },
+              ],
+              memory: [{ runtime: "main", heapUsedBytes: 1024 }],
+              leaks: [
+                {
+                  runtime: "renderer",
+                  kind: "renderer-blocking",
+                  message: 'Renderer thread blocked for 64.0 ms (span "renderMarkdown")',
+                },
+              ],
+              queues: [],
+              dropped: 0,
+              evicted: 0,
+              complete: true,
+            },
+          }),
+        };
+
+        const client = yield* Mcp.testClient(McpMain.diagnosticsTool(fakeDevTools));
+        const all = yield* client.callTool({ name: "runtime_health", arguments: {} });
+        assert.equal(all.isError, false);
+        const parsedAll = JSON.parse((all.content[0] as { readonly text: string }).text) as Record<
+          string,
+          unknown
+        >;
+        assert.equal(parsedAll["complete"], true);
+        assert.equal((parsedAll["blocking"] as unknown[]).length, 1);
+        assert.equal((parsedAll["leaks"] as unknown[]).length, 1);
+        assert.equal(parsedAll["spans"], undefined);
+
+        const filtered = yield* client.callTool({
+          name: "runtime_health",
+          arguments: { runtime: "renderer", includeSpans: true },
+        });
+        assert.equal(filtered.isError, false);
+        const parsedFiltered = JSON.parse(
+          (filtered.content[0] as { readonly text: string }).text,
+        ) as Record<string, unknown>;
+        assert.equal((parsedFiltered["runtimeStats"] as unknown[]).length, 1);
+        assert.equal((parsedFiltered["spans"] as unknown[]).length, 1);
+      }).pipe(Effect.provide(Testing.main)),
+    ),
+  );
+});
+
+test("captureTool works seamlessly on portable DesktopHost windows from Testing.desktop()", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const desktop = Testing.desktop();
+        yield* Effect.gen(function* () {
+          const win = yield* DesktopBrowserWindow.make({
+            title: "Portable",
+            width: 320,
+            height: 240,
+          });
+          const client = yield* Mcp.testClient(McpMain.captureTool(win.webContents));
+          const result = yield* client.callTool({ name: "capture_window", arguments: {} });
+          assert.equal(result.isError, false);
+          assert.equal(result.content[0]?.type, "image");
+        }).pipe(Effect.provide(desktop.layer));
+      }),
+    ),
+  );
 });

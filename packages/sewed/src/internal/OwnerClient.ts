@@ -44,6 +44,8 @@ export interface Client {
   unsubscribe: () => void;
   /** Every request still open on this connection, by id, with the operation it named. */
   requests: Map<RequestId, OpenRequest>;
+  /** Active async handler fibers running on the direct unary fast path, keyed by request id. */
+  fastFibers: Map<RequestId, Fiber.Fiber<unknown, unknown>>;
   acknowledgments: Map<RequestId, Deferred.Deferred<void>>;
   /**
    * Requests on a `Binary.bulkAnswer` operation whose caller has interrupted them. An answer

@@ -3120,6 +3120,33 @@ type WebAuthnRequest = typeof WebAuthnRequest.Type;
 
 ### `Diagnostics`
 
+#### `Diagnostics.BlockingEvent`
+
+```ts
+const BlockingEvent: Schema.TaggedStruct<"BlockingEvent", {
+    readonly runtime: Schema.Literals<readonly ["main", "worker", "utility", "renderer", "unknown"]>;
+    readonly threadId: Schema.Finite;
+    readonly processId: Schema.optionalKey<Schema.Finite>;
+    readonly runtimeId: Schema.String;
+    readonly kind: Schema.Literals<readonly ["long-animation-frame", "long-task", "animation-frame-drop", "effect-turn", "event-loop"]>;
+    readonly durationMs: Schema.Number;
+    readonly blockingMs: Schema.optionalKey<Schema.Number>;
+    readonly spanName: Schema.optionalKey<Schema.String>;
+    readonly ownerId: Schema.optionalKey<Schema.String>;
+    readonly binding: Schema.optionalKey<Schema.String>;
+    readonly scriptUrl: Schema.optionalKey<Schema.String>;
+    readonly invoker: Schema.optionalKey<Schema.String>;
+}>;
+type BlockingEvent = typeof BlockingEvent.Type;
+```
+
+#### `Diagnostics.BlockingKind`
+
+```ts
+const BlockingKind: Schema.Literals<readonly ["long-animation-frame", "long-task", "animation-frame-drop", "effect-turn", "event-loop"]>;
+type BlockingKind = typeof BlockingKind.Type;
+```
+
 #### `Diagnostics.Collector`
 
 ```ts
@@ -3244,6 +3271,29 @@ const Event: Schema.Union<readonly [Schema.TaggedStruct<"OwnerStarted", {
     readonly processId: Schema.optionalKey<Schema.Finite>;
     readonly runtimeId: Schema.String;
     readonly queueId: Schema.String;
+}>, Schema.TaggedStruct<"BlockingEvent", {
+    readonly runtime: Schema.Literals<readonly ["main", "worker", "utility", "renderer", "unknown"]>;
+    readonly threadId: Schema.Finite;
+    readonly processId: Schema.optionalKey<Schema.Finite>;
+    readonly runtimeId: Schema.String;
+    readonly kind: Schema.Literals<readonly ["long-animation-frame", "long-task", "animation-frame-drop", "effect-turn", "event-loop"]>;
+    readonly durationMs: Schema.Number;
+    readonly blockingMs: Schema.optionalKey<Schema.Number>;
+    readonly spanName: Schema.optionalKey<Schema.String>;
+    readonly ownerId: Schema.optionalKey<Schema.String>;
+    readonly binding: Schema.optionalKey<Schema.String>;
+    readonly scriptUrl: Schema.optionalKey<Schema.String>;
+    readonly invoker: Schema.optionalKey<Schema.String>;
+}>, Schema.TaggedStruct<"MemorySample", {
+    readonly runtime: Schema.Literals<readonly ["main", "worker", "utility", "renderer", "unknown"]>;
+    readonly threadId: Schema.Finite;
+    readonly processId: Schema.optionalKey<Schema.Finite>;
+    readonly runtimeId: Schema.String;
+    readonly heapUsedBytes: Schema.Number;
+    readonly heapTotalBytes: Schema.optionalKey<Schema.Number>;
+    readonly rssBytes: Schema.optionalKey<Schema.Number>;
+    readonly externalBytes: Schema.optionalKey<Schema.Number>;
+    readonly arrayBuffersBytes: Schema.optionalKey<Schema.Number>;
 }>]>;
 type Event = typeof Event.Type;
 ```
@@ -3253,15 +3303,25 @@ type Event = typeof Event.Type;
 ```ts
 interface HealthOptions {
   readonly intervalMs?: number;
+  /** Emit a `BlockingEvent` when event-loop lag meets or exceeds this threshold (ms). */
+  readonly blockingThresholdMs?: number;
+  /** Interval between `MemorySample` emissions (ms, defaults to `intervalMs * 4`). */
+  readonly memoryIntervalMs?: number;
 }
 ```
 
 #### `Diagnostics.instrument`
 
-Opt-in trace observations and the scoped health sampler for one Effect runtime.
+Opt-in trace observations, blocking-turn attribution, and scoped health sampling for one Effect runtime.
 
 ```ts
-const instrument: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R | Scope.Scope>;
+const instrument: <A, E, R>(program: Effect.Effect<A, E, R>, options?: InstrumentOptions) => Effect.Effect<A, E, R | Scope.Scope>;
+```
+
+#### `Diagnostics.InstrumentOptions`
+
+```ts
+interface InstrumentOptions extends HealthOptions {}
 ```
 
 #### `Diagnostics.make`
@@ -3277,6 +3337,23 @@ const make: (options?: {
     snapshot: Effect.Effect<Snapshot, never, never>;
     changes: Stream.Stream<Record, never, never>;
 }, never, Scope.Scope>;
+```
+
+#### `Diagnostics.MemorySample`
+
+```ts
+const MemorySample: Schema.TaggedStruct<"MemorySample", {
+    readonly runtime: Schema.Literals<readonly ["main", "worker", "utility", "renderer", "unknown"]>;
+    readonly threadId: Schema.Finite;
+    readonly processId: Schema.optionalKey<Schema.Finite>;
+    readonly runtimeId: Schema.String;
+    readonly heapUsedBytes: Schema.Number;
+    readonly heapTotalBytes: Schema.optionalKey<Schema.Number>;
+    readonly rssBytes: Schema.optionalKey<Schema.Number>;
+    readonly externalBytes: Schema.optionalKey<Schema.Number>;
+    readonly arrayBuffersBytes: Schema.optionalKey<Schema.Number>;
+}>;
+type MemorySample = typeof MemorySample.Type;
 ```
 
 #### `Diagnostics.Observation`
@@ -3329,6 +3406,29 @@ const Observation: Schema.Union<readonly [Schema.TaggedStruct<"TraceSpan", {
     readonly processId: Schema.optionalKey<Schema.Finite>;
     readonly runtimeId: Schema.String;
     readonly queueId: Schema.String;
+}>, Schema.TaggedStruct<"BlockingEvent", {
+    readonly runtime: Schema.Literals<readonly ["main", "worker", "utility", "renderer", "unknown"]>;
+    readonly threadId: Schema.Finite;
+    readonly processId: Schema.optionalKey<Schema.Finite>;
+    readonly runtimeId: Schema.String;
+    readonly kind: Schema.Literals<readonly ["long-animation-frame", "long-task", "animation-frame-drop", "effect-turn", "event-loop"]>;
+    readonly durationMs: Schema.Number;
+    readonly blockingMs: Schema.optionalKey<Schema.Number>;
+    readonly spanName: Schema.optionalKey<Schema.String>;
+    readonly ownerId: Schema.optionalKey<Schema.String>;
+    readonly binding: Schema.optionalKey<Schema.String>;
+    readonly scriptUrl: Schema.optionalKey<Schema.String>;
+    readonly invoker: Schema.optionalKey<Schema.String>;
+}>, Schema.TaggedStruct<"MemorySample", {
+    readonly runtime: Schema.Literals<readonly ["main", "worker", "utility", "renderer", "unknown"]>;
+    readonly threadId: Schema.Finite;
+    readonly processId: Schema.optionalKey<Schema.Finite>;
+    readonly runtimeId: Schema.String;
+    readonly heapUsedBytes: Schema.Number;
+    readonly heapTotalBytes: Schema.optionalKey<Schema.Number>;
+    readonly rssBytes: Schema.optionalKey<Schema.Number>;
+    readonly externalBytes: Schema.optionalKey<Schema.Number>;
+    readonly arrayBuffersBytes: Schema.optionalKey<Schema.Number>;
 }>]>;
 type Observation = typeof Observation.Type;
 ```
@@ -3421,7 +3521,7 @@ type ResourceClosed = typeof ResourceClosed.Type;
 
 #### `Diagnostics.runtimeHealth`
 
-Start a scoped timer-lateness sampler when the diagnostics sink opted into tracing.
+Start a scoped event-loop lag, blocking, and memory sampler when diagnostics opted into tracing.
 
 ```ts
 const health: (options?: HealthOptions) => Effect.Effect<void, never, Scope.Scope>;
@@ -8594,6 +8694,8 @@ const App: {
         readonly hardwareAcceleration: boolean;
     }, SewedError, DesktopHost | MainContext>;
     path: (name: Application.PathName) => Effect.Effect<string, SewedError, DesktopContext>;
+    renderer: typeof resolveRenderer;
+    asset: (assetPath: string) => Effect.Effect<URL, SewedError, DesktopContext>;
     quit: Effect.Effect<void, SewedError, DesktopHost | MainContext>;
     exit: (code: number) => Effect.Effect<never, SewedError, DesktopContext>;
     menu: (options: MenuSchema.ApplicationOptions) => Effect.Effect<MenuHandle, SewedError, DesktopContext | Scope.Scope>;
@@ -8646,6 +8748,8 @@ interface BridgeConnection {
     close: (reason: unknown) => void,
   ) => () => void;
   readonly close: () => void;
+  /** Optional leading headroom bytes reserved in binary packets for zero-copy framing. */
+  readonly binaryHeadroom?: number;
 }
 ```
 
@@ -8792,6 +8896,8 @@ interface Connection {
     close: (reason: SewedError) => void,
   ) => () => void;
   readonly close: () => void;
+  /** Optional leading headroom bytes reserved in binary packets so framed transports can prepend headers zero-copy. */
+  readonly binaryHeadroom?: number;
 }
 ```
 
@@ -8996,6 +9102,8 @@ interface BridgeConnection {
     close: (reason: unknown) => void,
   ) => () => void;
   readonly close: () => void;
+  /** Optional leading headroom bytes reserved in binary packets for zero-copy framing. */
+  readonly binaryHeadroom?: number;
 }
 ```
 
@@ -9065,6 +9173,8 @@ interface Connection {
     close: (reason: SewedError) => void,
   ) => () => void;
   readonly close: () => void;
+  /** Optional leading headroom bytes reserved in binary packets so framed transports can prepend headers zero-copy. */
+  readonly binaryHeadroom?: number;
 }
 ```
 
@@ -9570,6 +9680,37 @@ interface DockOperations {
 }
 ```
 
+### `DownloadEvent`
+
+Portable download progress and completion event emitted by a window's web contents.
+
+```ts
+type DownloadEvent =
+  | {
+      readonly kind: "started";
+      readonly url: string;
+      readonly filename?: string;
+      readonly totalBytes?: number;
+    }
+  | {
+      readonly kind: "progress";
+      readonly url: string;
+      readonly receivedBytes: number;
+      readonly totalBytes?: number;
+    }
+  | {
+      readonly kind: "completed";
+      readonly url: string;
+      readonly path?: string;
+      readonly totalBytes?: number;
+    }
+  | {
+      readonly kind: "failed";
+      readonly url: string;
+      readonly error: string;
+    };
+```
+
 ### `GlobalShortcut`
 
 Portable global shortcut registration backed by `DesktopHost`.
@@ -9996,6 +10137,10 @@ interface WebContentsHandle extends WindowControlsCore.Contents<MainContext> {
   ) => Effect.Effect<void, SewedError, MainContext>;
   readonly reload: Effect.Effect<void, SewedError, MainContext>;
   readonly url: Effect.Effect<string, SewedError, MainContext>;
+  readonly capture: (
+    options?: WebContents.CaptureOptions,
+  ) => Effect.Effect<WebContents.Capture, SewedError, MainContext>;
+  readonly downloads: Stream.Stream<DownloadEvent, SewedError, MainContext>;
   readonly setNavigationRules: (
     rules: readonly string[],
   ) => Effect.Effect<void, SewedError, MainContext>;
@@ -16011,6 +16156,8 @@ interface MemoryDesktopOptions {
   readonly appName?: string;
   readonly appVersion?: string;
   readonly paths?: Partial<Record<Application.PathName, string>>;
+  readonly renderers?: Readonly<Record<string, URL | string>>;
+  readonly assetsDir?: string;
   readonly openDialogResult?: Dialog.OpenResult;
   readonly saveDialogResult?: Dialog.SaveResult;
   readonly messageDialogResult?: Dialog.MessageResult;
@@ -16337,9 +16484,9 @@ const App: {
         readonly sandbox?: boolean;
     }) => Main.Declaration.Declaration;
     declareWillFinishLaunching: (run: () => void) => Main.Declaration.Declaration;
-    claimInstance: (options?: Main.App.ClaimOptions) => Effect.Effect<Main.App.Instance, Main.App.SecondaryInstance | core.SewedError, ElectronContext | MainContext | Scope.Scope>;
-    gpu: (kind?: Parameters<typeof Main.App.gpu>[0]) => Effect.Effect<Schema.Json, core.SewedError, ElectronContext | MainContext>;
-    gpuFeatures: Effect.Effect<Record<string, string>, core.SewedError, ElectronContext | MainContext>;
+    claimInstance: (options?: Main.App.ClaimOptions) => Effect.Effect<Main.App.Instance, Main.App.SecondaryInstance | SewedError, ElectronContext | MainContext | Scope.Scope>;
+    gpu: (kind?: Parameters<typeof Main.App.gpu>[0]) => Effect.Effect<Schema.Json, SewedError, ElectronContext | MainContext>;
+    gpuFeatures: Effect.Effect<Record<string, string>, SewedError, ElectronContext | MainContext>;
     metrics: Effect.Effect<readonly {
         readonly pid: number;
         readonly type: string;
@@ -16357,18 +16504,18 @@ const App: {
             readonly peakWorkingSetSize: number;
             readonly privateBytes?: number;
         };
-    }[], core.SewedError, ElectronContext | MainContext>;
-    relaunch: (options?: Parameters<typeof Main.App.relaunch>[0]) => Effect.Effect<void, core.SewedError, ElectronContext | MainContext>;
+    }[], SewedError, ElectronContext | MainContext>;
+    relaunch: (options?: Parameters<typeof Main.App.relaunch>[0]) => Effect.Effect<void, SewedError, ElectronContext | MainContext>;
     loginItems: Effect.Effect<{
         readonly openAtLogin: boolean;
         readonly wasOpenedAtLogin: boolean;
         readonly status: "enabled" | "not-found" | "not-registered" | "requires-approval";
-    }, core.SewedError, ElectronContext | MainContext>;
-    setLoginItems: (settings: Parameters<typeof Main.App.setLoginItems>[0]) => Effect.Effect<void, core.SewedError, ElectronContext | MainContext>;
-    setBadge: (count: number) => Effect.Effect<void, core.SewedError, ElectronContext | MainContext>;
-    badge: Effect.Effect<number, core.SewedError, ElectronContext | MainContext>;
-    configureHostResolver: (options: Parameters<typeof Main.App.configureHostResolver>[0]) => Effect.Effect<void, core.SewedError, ElectronContext | MainContext>;
-    fileIcon: (path: string, size?: Parameters<typeof Main.App.fileIcon>[1]) => Effect.Effect<Uint8Array<ArrayBufferLike>, core.SewedError, ElectronContext | MainContext>;
+    }, SewedError, ElectronContext | MainContext>;
+    setLoginItems: (settings: Parameters<typeof Main.App.setLoginItems>[0]) => Effect.Effect<void, SewedError, ElectronContext | MainContext>;
+    setBadge: (count: number) => Effect.Effect<void, SewedError, ElectronContext | MainContext>;
+    badge: Effect.Effect<number, SewedError, ElectronContext | MainContext>;
+    configureHostResolver: (options: Parameters<typeof Main.App.configureHostResolver>[0]) => Effect.Effect<void, SewedError, ElectronContext | MainContext>;
+    fileIcon: (path: string, size?: Parameters<typeof Main.App.fileIcon>[1]) => Effect.Effect<Uint8Array<ArrayBufferLike>, SewedError, ElectronContext | MainContext>;
     taskbar: {
         jumpListSettings: Effect.Effect<{
             readonly minItems: number;
@@ -16383,9 +16530,9 @@ const App: {
                 readonly iconIndex?: number;
                 readonly workingDirectory?: string;
             }[];
-        }, core.SewedError, ElectronContext | MainContext>;
-        setUserTasks: (tasks: Parameters<typeof Main.App.taskbar.setUserTasks>[0]) => Effect.Effect<void, core.SewedError, ElectronContext | MainContext>;
-        setJumpList: (categories: Parameters<typeof Main.App.taskbar.setJumpList>[0]) => Effect.Effect<void, core.SewedError, ElectronContext | MainContext>;
+        }, SewedError, ElectronContext | MainContext>;
+        setUserTasks: (tasks: Parameters<typeof Main.App.taskbar.setUserTasks>[0]) => Effect.Effect<void, SewedError, ElectronContext | MainContext>;
+        setJumpList: (categories: Parameters<typeof Main.App.taskbar.setJumpList>[0]) => Effect.Effect<void, SewedError, ElectronContext | MainContext>;
     };
 };
 ```
@@ -16396,7 +16543,7 @@ Electron-only BaseWindow (without an embedded WebContents).
 
 ```ts
 const BaseWindow: {
-    make: (options?: Parameters<typeof Main.BaseWindow.make>[0]) => Effect.Effect<Main.BaseWindow.Handle, core.SewedError, ElectronContext | MainContext | Scope.Scope>;
+    make: (options?: Parameters<typeof Main.BaseWindow.make>[0]) => Effect.Effect<Main.BaseWindow.Handle, SewedError, ElectronContext | MainContext | Scope.Scope>;
 };
 ```
 
@@ -16410,132 +16557,20 @@ const BrowserWindow: {
         readonly evaluate?: true;
         readonly devtools?: readonly [string, ...string[]];
         readonly input?: true;
-    }>, core.SewedError, ElectronContext | MainContext | Scope.Scope>;
+    }>, SewedError, ElectronContext | MainContext | Scope.Scope>;
 };
 ```
 
 ### `CommandLine`
 
-#### `CommandLine.declare`
-
-Declares one Chromium command-line switch, appended before readiness. One switch per declaration.
-
 ```ts
-const declare: (flag: Application.CommandLineSwitch) => Declaration.Declaration;
-```
-
-#### `CommandLine.declareArgument`
-
-Declares one bare argument, appended after Chromium's switches before readiness.
-
-```ts
-const declareArgument: (value: string) => Declaration.Declaration;
-```
-
-#### `CommandLine.declareRemoval`
-
-Declares the removal of a switch before readiness, whoever added it.
-
-```ts
-const declareRemoval: (name: string) => Declaration.Declaration;
-```
-
-#### `CommandLine.has`
-
-Whether the process was started with a switch, named without its leading dashes.
-
-```ts
-const has: (name: string) => Effect.Effect<boolean, SewedError, MainContext>;
-```
-
-#### `CommandLine.value`
-
-A switch's value; empty when the switch is absent or carries none.
-
-```ts
-const value: (name: string) => Effect.Effect<string, SewedError, MainContext>;
+const CommandLine: ElectronScopedModule<typeof Main.CommandLine>;
 ```
 
 ### `ContentTracing`
 
-#### `ContentTracing.bufferUsage`
-
 ```ts
-const bufferUsage: Effect.Effect<ContentTracing.BufferUsage, SewedError, MainContext>;
-```
-
-#### `ContentTracing.BufferUsage`
-
-```ts
-const BufferUsage: Schema.Struct<{
-    readonly value: Schema.Finite;
-    readonly percentage: Schema.Finite;
-}>;
-type BufferUsage = typeof BufferUsage.Type;
-```
-
-#### `ContentTracing.categories`
-
-```ts
-const categories: Effect.Effect<readonly string[], SewedError, MainContext>;
-```
-
-#### `ContentTracing.Handle`
-
-```ts
-interface Handle {
-  /** Stops recording and returns the trace file; a second stop fails with `Closed`. */
-  readonly stop: Effect.Effect<string, SewedError, MainContext>;
-}
-```
-
-#### `ContentTracing.Mode`
-
-```ts
-const Mode: Schema.Literals<readonly ["record-until-full", "record-continuously", "record-as-much-as-possible", "trace-to-console"]>;
-type Mode = typeof Mode.Type;
-```
-
-#### `ContentTracing.NativeHeapProfiling`
-
-Native (C/C++) heap allocation profiling options for a trace recording.
-
-```ts
-const NativeHeapProfiling: Schema.Struct<{
-    /** Milliseconds between snapshots; 0 writes one snapshot when tracing stops. */
-    readonly dumpInterval: Schema.optionalKey<Schema.Int>;
-    /** Average bytes allocated between samples; must be greater than 0. */
-    readonly samplingInterval: Schema.optionalKey<Schema.Int>;
-}>;
-type NativeHeapProfiling = typeof NativeHeapProfiling.Type;
-```
-
-#### `ContentTracing.Options`
-
-```ts
-const Options: Schema.Struct<{
-    readonly included: Schema.optionalKey<Schema.$Array<Schema.String>>;
-    readonly excluded: Schema.optionalKey<Schema.$Array<Schema.String>>;
-    readonly mode: Schema.optionalKey<Schema.Literals<readonly ["record-until-full", "record-continuously", "record-as-much-as-possible", "trace-to-console"]>>;
-    readonly bufferKb: Schema.optionalKey<Schema.Int>;
-    readonly argumentFilter: Schema.optionalKey<Schema.Boolean>;
-    readonly nativeHeapProfiling: Schema.optionalKey<Schema.Struct<{
-        /** Milliseconds between snapshots; 0 writes one snapshot when tracing stops. */
-        readonly dumpInterval: Schema.optionalKey<Schema.Int>;
-        /** Average bytes allocated between samples; must be greater than 0. */
-        readonly samplingInterval: Schema.optionalKey<Schema.Int>;
-    }>>;
-}>;
-type Options = typeof Options.Type;
-```
-
-#### `ContentTracing.record`
-
-Records a Chromium trace for the scope's lifetime and writes it to an absolute path. Stop early
-with `stop`; closing the scope stops a recording that is still running.
-
-```ts
-const record: (file: string, options?: ContentTracing.Options) => Effect.Effect<Handle, SewedError, MainContext | Scope.Scope>;
+const ContentTracing: ElectronScopedModule<typeof Main.ContentTracing>;
 ```
 
 ### `Declaration`
@@ -16572,160 +16607,14 @@ const make: (name: string, apply: () => void) => Declaration;
 
 ### `DesktopCapturer`
 
-#### `DesktopCapturer.Decision`
-
-What a display media request receives: nothing, or one capture source with optional system audio.
-
 ```ts
-const Decision: Schema.Union<readonly [Schema.Struct<{
-    readonly kind: Schema.Literal<"deny">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"source">;
-    readonly id: Schema.String;
-    readonly audio: Schema.optionalKey<Schema.Literals<readonly ["loopback", "loopbackWithMute"]>>;
-}>]>;
-type Decision = typeof Decision.Type;
-```
-
-#### `DesktopCapturer.Options`
-
-```ts
-const Options: Schema.Struct<{
-    readonly types: Schema.NonEmptyArray<Schema.Literals<readonly ["screen", "window"]>>;
-    readonly thumbnailSize: Schema.optionalKey<Schema.Struct<{
-        readonly width: Schema.Int;
-        readonly height: Schema.Int;
-    }>>;
-    readonly fetchWindowIcons: Schema.optionalKey<Schema.Boolean>;
-}>;
-type Options = typeof Options.Type;
-```
-
-#### `DesktopCapturer.Request`
-
-`origin` is `null` when the requesting document's origin is opaque (`file:`, `data:`, an
-unregistered scheme): `URL.origin` reports the literal string `"null"` for every such document,
-which is Chromium's own spelling for "this document has no origin", not a real identity — the same
-reasoning `Decidables.Session.Permission` gives for its `origin` field.
-
-```ts
-const Request: Schema.Struct<{
-    readonly origin: Schema.NullOr<Schema.String>;
-    readonly videoRequested: Schema.Boolean;
-    readonly audioRequested: Schema.Boolean;
-    readonly userGesture: Schema.Boolean;
-}>;
-type Request = typeof Request.Type;
-```
-
-#### `DesktopCapturer.Source`
-
-A capturable screen or window; thumbnails and icons are PNG bytes, empty when not fetched.
-
-```ts
-const Source: Schema.Struct<{
-    readonly id: Schema.String;
-    readonly name: Schema.String;
-    readonly displayId: Schema.String;
-    readonly thumbnail: Binary.Bytes;
-    readonly icon: Schema.NullOr<Binary.Bytes>;
-}>;
-type Source = typeof Source.Type;
-```
-
-#### `DesktopCapturer.sources`
-
-Lists capturable screens and windows with PNG thumbnails; screen capture itself stays a session policy.
-
-```ts
-const sources: (options: DesktopCapturer.Options) => Effect.Effect<readonly DesktopCapturer.Source[], SewedError, MainContext>;
-```
-
-#### `DesktopCapturer.SourceType`
-
-```ts
-const SourceType: Schema.Literals<readonly ["screen", "window"]>;
-type SourceType = typeof SourceType.Type;
+const DesktopCapturer: ElectronScopedModule<typeof Main.DesktopCapturer>;
 ```
 
 ### `Download`
 
-#### `Download.Handle`
-
 ```ts
-interface Handle {
-  readonly snapshot: Effect.Effect<State, SewedError, MainContext>;
-  /** The file and response facts of the download; see {@link Details}. */
-  readonly details: Effect.Effect<Details, SewedError, MainContext>;
-  readonly progress: Stream.Stream<State, SewedError, MainContext>;
-  readonly awaitDone: Effect.Effect<Outcome, SewedError, MainContext>;
-  readonly pause: Effect.Effect<void, SewedError, MainContext>;
-  readonly resume: Effect.Effect<void, SewedError, MainContext>;
-  readonly cancel: Effect.Effect<void, SewedError, MainContext>;
-}
-```
-
-#### `Download.Options`
-
-```ts
-const Options: Schema.Struct<{
-    readonly url: Schema.String;
-    readonly savePath: Schema.String;
-    readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
-}>;
-type Options = typeof Options.Type;
-```
-
-#### `Download.Outcome`
-
-```ts
-const Outcome: Schema.Union<readonly [Schema.Struct<{
-    readonly kind: Schema.Literal<"completed">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"cancelled">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"interrupted">;
-}>]>;
-type Outcome = typeof Outcome.Type;
-```
-
-#### `Download.start`
-
-```ts
-const start: (session: SessionHandle, options: Download.Options) => Effect.Effect<Download.Handle, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `Download.State`
-
-```ts
-const State: Schema.Union<readonly [Schema.Struct<{
-    readonly receivedBytes: Schema.Finite;
-    readonly totalBytes: Schema.Finite;
-    readonly percent: Schema.Finite;
-    readonly currentBytesPerSecond: Schema.Finite;
-    readonly canResume: Schema.Boolean;
-    readonly paused: Schema.Boolean;
-    readonly status: Schema.Literal<"pending">;
-}>, Schema.Struct<{
-    readonly receivedBytes: Schema.Finite;
-    readonly totalBytes: Schema.Finite;
-    readonly percent: Schema.Finite;
-    readonly currentBytesPerSecond: Schema.Finite;
-    readonly canResume: Schema.Boolean;
-    readonly paused: Schema.Boolean;
-    readonly status: Schema.Literal<"active">;
-    readonly phase: Schema.Literals<readonly ["progressing", "interrupted"]>;
-}>, Schema.Struct<{
-    readonly receivedBytes: Schema.Finite;
-    readonly totalBytes: Schema.Finite;
-    readonly percent: Schema.Finite;
-    readonly currentBytesPerSecond: Schema.Finite;
-    readonly canResume: Schema.Boolean;
-    readonly paused: Schema.Boolean;
-    readonly status: Schema.Literal<"terminal">;
-    readonly outcome: Schema.Literals<readonly ["completed", "cancelled", "interrupted"]>;
-}>]>;
-type State = typeof State.Type;
+const Download: ElectronScopedModule<typeof Main.Download>;
 ```
 
 ### `ElectronContext`
@@ -16752,606 +16641,45 @@ type Options = Application.Gpu;
 
 ### `GuestView`
 
-#### `GuestView.capability`
-
-A guest's hosted tab as one capability. Like a window's controls, it belongs to an owner:
-`GuestView.native(guest, policy)` in `@sewed/core/main` carries the host policy for one acquired view,
-and `Capability.client` reaches it from a document. The policy still decides `navigate` and
-`capture`; everything else on the protocol is always served.
+Electron-only Chromium guest views (`ElectronContext`-scoped, preserving automation typing).
 
 ```ts
-const capability: Capability.Capability<Rpc.Rpc<"back", Schema.Void, Schema.Union<readonly [Schema.Struct<{
-    readonly status: Schema.Literal<"ready">;
-    readonly url: Schema.String;
-    readonly processId: Schema.Finite;
-    readonly httpStatus: Schema.Finite;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"failed">;
-    readonly url: Schema.String;
-    readonly code: Schema.Finite;
-    readonly description: Schema.String;
-}>]>, typeof SewedError, never, never> | Rpc.Rpc<"capture", Schema.Struct<{
-    readonly rect: Schema.optionalKey<Schema.Struct<{
-        readonly x: Schema.Finite;
-        readonly y: Schema.Finite;
-        readonly width: Schema.Finite;
-        readonly height: Schema.Finite;
-    }>>;
-    readonly stayHidden: Schema.optionalKey<Schema.Boolean>;
-    readonly stayAwake: Schema.optionalKey<Schema.Boolean>;
-}>, Schema.Struct<{
-    readonly bytes: Binary.Bytes;
-    readonly width: Schema.Finite;
-    readonly height: Schema.Finite;
-    readonly scaleFactor: Schema.Finite;
-}>, typeof SewedError, never, never> | Rpc.Rpc<"find", Schema.Struct<{
-    text: Schema.String;
-    options: Schema.optionalKey<Schema.Struct<{
-        readonly forward: Schema.optionalKey<Schema.Boolean>;
-        readonly matchCase: Schema.optionalKey<Schema.Boolean>;
-    }>>;
-}>, RpcSchema.Stream<Schema.Struct<{
-    readonly activeMatchOrdinal: Schema.Int;
-    readonly matches: Schema.Int;
-    readonly selectionArea: Schema.Struct<{
-        readonly x: Schema.Finite;
-        readonly y: Schema.Finite;
-        readonly width: Schema.Finite;
-        readonly height: Schema.Finite;
-    }>;
-    readonly finalUpdate: Schema.Boolean;
-}>, typeof SewedError>, Schema.Never, never, never> | Rpc.Rpc<"findNext", Schema.Struct<{
-    forward: Schema.Boolean;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"focus", Schema.Void, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"forward", Schema.Void, Schema.Union<readonly [Schema.Struct<{
-    readonly status: Schema.Literal<"ready">;
-    readonly url: Schema.String;
-    readonly processId: Schema.Finite;
-    readonly httpStatus: Schema.Finite;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"failed">;
-    readonly url: Schema.String;
-    readonly code: Schema.Finite;
-    readonly description: Schema.String;
-}>]>, typeof SewedError, never, never> | Rpc.Rpc<"history", Schema.Void, RpcSchema.Stream<Schema.Struct<{
-    readonly index: Schema.Int;
-    readonly entries: Schema.$Array<Schema.Struct<{
-        readonly url: Schema.String;
-        readonly title: Schema.String;
-    }>>;
-    readonly canGoBack: Schema.Boolean;
-    readonly canGoForward: Schema.Boolean;
-}>, typeof SewedError>, Schema.Never, never, never> | Rpc.Rpc<"navigate", Schema.Struct<{
-    url: Schema.String;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"setZoom", Schema.Struct<{
-    factor: Schema.Finite;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Union<readonly [Schema.Struct<{
-    readonly status: Schema.Literal<"idle">;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"loading">;
-    readonly url: Schema.String;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"ready">;
-    readonly url: Schema.String;
-    readonly processId: Schema.Finite;
-    readonly httpStatus: Schema.Finite;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"failed">;
-    readonly url: Schema.String;
-    readonly code: Schema.Finite;
-    readonly description: Schema.String;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"gone">;
-    readonly reason: Schema.String;
-    readonly exitCode: Schema.Finite;
-}>]>, typeof SewedError>, Schema.Never, never, never> | Rpc.Rpc<"stopFind", Schema.Struct<{
-    action: Schema.Literals<readonly ["clearSelection", "keepSelection", "activateSelection"]>;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"zoom", Schema.Void, RpcSchema.Stream<Schema.Struct<{
-    readonly factor: Schema.Finite;
-}>, typeof SewedError>, Schema.Never, never, never>, "sewed/binding/guest-tab">;
-```
-
-#### `GuestView.Handle`
-
-A guest view handle whose web contents is the shared core; see the root `Handle`.
-
-```ts
-type Handle<A extends Automation.Declaration = {}> = Public.Handle<A, Core, ContentsPopups.Handle>;
-```
-
-#### `GuestView.HostPolicy`
-
-What this capability serves beyond state, focus, zoom, find, and history.
-
-```ts
-const HostPolicy: Schema.Struct<{
-    readonly navigate: Schema.Boolean;
-    readonly capture: Schema.Boolean;
-}>;
-type HostPolicy = typeof HostPolicy.Type;
-```
-
-#### `GuestView.InputPolicy`
-
-Whether keyboard and mouse input reaches the guest page.
-
-```ts
-const InputPolicy: Schema.Literals<readonly ["allow", "block"]>;
-type InputPolicy = typeof InputPolicy.Type;
-```
-
-#### `GuestView.make`
-
-Acquires a view for a page the application does not own: no preload, no bridge, a navigation
-policy fixed at creation (`Navigation.Rules`: URL rules or match patterns), denied webviews,
-decider-gated popups and downloads, and the automation declared here. The view lives until the
-scope closes or `close` runs; it is never recreated.
-
-```ts
-const make: <const A extends Automation.Declaration = {}>(options: Public.Options<A>) => Effect.Effect<Handle<A>, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `GuestView.native`
-
-A guest's hosted tab for main. Like a window's controls, this capability belongs to an owner, so
-the Layer threads an acquired guest rather than a plain options bag, and compiles the host
-policy once over that guest. The policy lives in this Layer, not in a separate host, so
-`Capability.serve(GuestView.capability)` gives a document exactly the rules a main-side call obeys.
-
-```ts
-const native: (guest: Guest, policy: HostPolicy) => Layer.Layer<typeof capability, SewedError, MainContext>;
-```
-
-#### `GuestView.Options`
-
-```ts
-interface Options<A extends Automation.Declaration> extends Omit<Settings, "automation"> {
-  readonly session?: SessionHandle;
-  readonly automation?: A;
-}
-```
-
-#### `GuestView.protocol`
-
-```ts
-const protocol: RpcGroup.RpcGroup<Rpc.Rpc<"back", Schema.Void, Schema.Union<readonly [Schema.Struct<{
-    readonly status: Schema.Literal<"ready">;
-    readonly url: Schema.String;
-    readonly processId: Schema.Finite;
-    readonly httpStatus: Schema.Finite;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"failed">;
-    readonly url: Schema.String;
-    readonly code: Schema.Finite;
-    readonly description: Schema.String;
-}>]>, typeof SewedError, never, never> | Rpc.Rpc<"capture", Schema.Struct<{
-    readonly rect: Schema.optionalKey<Schema.Struct<{
-        readonly x: Schema.Finite;
-        readonly y: Schema.Finite;
-        readonly width: Schema.Finite;
-        readonly height: Schema.Finite;
-    }>>;
-    readonly stayHidden: Schema.optionalKey<Schema.Boolean>;
-    readonly stayAwake: Schema.optionalKey<Schema.Boolean>;
-}>, Schema.Struct<{
-    readonly bytes: Binary.Bytes;
-    readonly width: Schema.Finite;
-    readonly height: Schema.Finite;
-    readonly scaleFactor: Schema.Finite;
-}>, typeof SewedError, never, never> | Rpc.Rpc<"find", Schema.Struct<{
-    text: Schema.String;
-    options: Schema.optionalKey<Schema.Struct<{
-        readonly forward: Schema.optionalKey<Schema.Boolean>;
-        readonly matchCase: Schema.optionalKey<Schema.Boolean>;
-    }>>;
-}>, RpcSchema.Stream<Schema.Struct<{
-    readonly activeMatchOrdinal: Schema.Int;
-    readonly matches: Schema.Int;
-    readonly selectionArea: Schema.Struct<{
-        readonly x: Schema.Finite;
-        readonly y: Schema.Finite;
-        readonly width: Schema.Finite;
-        readonly height: Schema.Finite;
-    }>;
-    readonly finalUpdate: Schema.Boolean;
-}>, typeof SewedError>, Schema.Never, never, never> | Rpc.Rpc<"findNext", Schema.Struct<{
-    forward: Schema.Boolean;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"focus", Schema.Void, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"forward", Schema.Void, Schema.Union<readonly [Schema.Struct<{
-    readonly status: Schema.Literal<"ready">;
-    readonly url: Schema.String;
-    readonly processId: Schema.Finite;
-    readonly httpStatus: Schema.Finite;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"failed">;
-    readonly url: Schema.String;
-    readonly code: Schema.Finite;
-    readonly description: Schema.String;
-}>]>, typeof SewedError, never, never> | Rpc.Rpc<"history", Schema.Void, RpcSchema.Stream<Schema.Struct<{
-    readonly index: Schema.Int;
-    readonly entries: Schema.$Array<Schema.Struct<{
-        readonly url: Schema.String;
-        readonly title: Schema.String;
-    }>>;
-    readonly canGoBack: Schema.Boolean;
-    readonly canGoForward: Schema.Boolean;
-}>, typeof SewedError>, Schema.Never, never, never> | Rpc.Rpc<"navigate", Schema.Struct<{
-    url: Schema.String;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"setZoom", Schema.Struct<{
-    factor: Schema.Finite;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Union<readonly [Schema.Struct<{
-    readonly status: Schema.Literal<"idle">;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"loading">;
-    readonly url: Schema.String;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"ready">;
-    readonly url: Schema.String;
-    readonly processId: Schema.Finite;
-    readonly httpStatus: Schema.Finite;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"failed">;
-    readonly url: Schema.String;
-    readonly code: Schema.Finite;
-    readonly description: Schema.String;
-}>, Schema.Struct<{
-    readonly status: Schema.Literal<"gone">;
-    readonly reason: Schema.String;
-    readonly exitCode: Schema.Finite;
-}>]>, typeof SewedError>, Schema.Never, never, never> | Rpc.Rpc<"stopFind", Schema.Struct<{
-    action: Schema.Literals<readonly ["clearSelection", "keepSelection", "activateSelection"]>;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"zoom", Schema.Void, RpcSchema.Stream<Schema.Struct<{
-    readonly factor: Schema.Finite;
-}>, typeof SewedError>, Schema.Never, never, never>>;
-```
-
-#### `GuestView.Settings`
-
-```ts
-const Settings: Schema.Struct<{
-    readonly navigation: Schema.$Array<Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-        readonly kind: Schema.Literal<"origin">;
-        readonly origin: Schema.String;
-    }>, Schema.Struct<{
-        readonly kind: Schema.Literal<"document">;
-        readonly url: Schema.String;
-    }>]>, Schema.String]>>;
-    readonly webRtc: Schema.optionalKey<Schema.Literals<readonly ["default", "publicInterfaceOnly", "disableNonProxiedUdp"]>>;
-    readonly input: Schema.optionalKey<Schema.Literals<readonly ["allow", "block"]>>;
-    readonly backgroundThrottling: Schema.optionalKey<Schema.Boolean>;
-    readonly automation: Schema.optionalKey<Schema.Struct<{
-        readonly evaluate: Schema.optionalKey<Schema.Literal<true>>;
-        readonly devtools: Schema.optionalKey<Schema.NonEmptyArray<Schema.String>>;
-        readonly input: Schema.optionalKey<Schema.Literal<true>>;
-    }>>;
-}>;
-type Settings = typeof Settings.Type;
-```
-
-#### `GuestView.WebRtcPolicy`
-
-```ts
-const WebRtcPolicy: Schema.Literals<readonly ["default", "publicInterfaceOnly", "disableNonProxiedUdp"]>;
-type WebRtcPolicy = typeof WebRtcPolicy.Type;
+const GuestView: {
+    readonly HostPolicy: typeof GuestViewTypes.HostPolicy;
+    readonly InputPolicy: typeof GuestViewTypes.InputPolicy;
+    readonly Settings: typeof GuestViewTypes.Settings;
+    readonly WebRtcPolicy: typeof GuestViewTypes.WebRtcPolicy;
+    readonly capability: typeof GuestViewTypes.capability;
+    readonly protocol: typeof GuestViewTypes.protocol;
+    readonly make: <const A extends Automation.Declaration = {}>(options: GuestViewTypes.Options<A>) => Effect.Effect<Main.GuestView.Handle<A>, SewedError, MainContext | ElectronContext | Scope.Scope>;
+    readonly native: (guest: Main.GuestView.Handle, policy: GuestViewTypes.HostPolicy) => Layer.Layer<typeof GuestViewTypes.capability, SewedError, MainContext | ElectronContext>;
+};
 ```
 
 ### `Image`
 
-#### `Image.aspectRatio`
-
-A bitmap's width over its height.
-
 ```ts
-const aspectRatio: (bitmap: Bitmap) => number;
-```
-
-#### `Image.Bitmap`
-
-A decoded bitmap: BGRA, 4 bytes per pixel, row-major, premultiplied by alpha, exactly as
-Electron's `nativeImage.toBitmap` lays them out — a color channel above a pixel's own alpha
-comes back clamped down to it (a hand-built `[200, 100, 50, 128]` BGRA pixel round-trips
-through `toBitmap`/`createFromBitmap` as `[128, 100, 50, 128]`). `compose` only ever copies
-bytes, never blends them, so this bites a consumer who hand-builds a translucent bitmap and
-later decodes it back through `nativeImage`, not `compose` itself. `bytes.byteLength` must
-equal `width * height * 4`; nothing else about the pixel format is checked here, and nothing
-here touches Electron — a `Bitmap` is inert data a test can build by hand.
-
-```ts
-const Bitmap: Schema.Struct<{
-    readonly width: Schema.Int;
-    readonly height: Schema.Int;
-    readonly bytes: Binary.Bytes;
-}>;
-type Bitmap = typeof Bitmap.Type;
-```
-
-#### `Image.compose`
-
-Copies each layer's pixels onto a copy of `base` at its pixel offset, clipping whatever falls
-outside the base's own edges; layers apply in order, so a later one overwrites an earlier one
-where they overlap. Pure arithmetic over BGRA bytes: no Electron, no blend modes, no rotation,
-no crop — the consumer's need is a composite screenshot, one capture laid over another.
-
-`base` and every layer's `bitmap` are validated against `Bitmap` first, so a wrong byte length
-fails `Protocol` naming it rather than reading past the end of a buffer. An empty layer list
-still returns a copy of `base`, never the same object.
-
-```ts
-const compose: (base: Bitmap, layers: readonly Layer[]) => Bitmap;
-```
-
-#### `Image.crop`
-
-The part of `bitmap` inside `area`, as a new bitmap. An area that reaches past an edge fails
-`Protocol`: a crop that silently came back smaller than asked would misplace everything laid
-out against it.
-
-```ts
-const crop: (bitmap: Bitmap, area: {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-}) => Bitmap;
-```
-
-#### `Image.decode`
-
-Decodes an `Image.Source` — a path or already-encoded bytes (PNG, JPEG, and the other formats
-`nativeImage` reads), the same shape and the same `nativeImageOf` resolution every icon door
-takes — into a `Bitmap`. Fails `Protocol`, naming the path, for a path or bytes no decoder
-accepts, `Native` for any other Electron failure.
-
-```ts
-const decode: (source: Source) => Effect.Effect<Bitmap, SewedError, MainContext>;
-```
-
-#### `Image.encode`
-
-Encodes a bitmap to PNG or JPEG bytes; `quality` (0-100) applies to JPEG only and defaults to 100. Fails `Protocol` for an invalid bitmap or options, `Native` for an Electron failure.
-
-```ts
-const encode: (bitmap: Bitmap, options: EncodeOptions) => Effect.Effect<Uint8Array, SewedError, MainContext>;
-```
-
-#### `Image.EncodeOptions`
-
-```ts
-const EncodeOptions: Schema.Struct<{
-    readonly format: Schema.Literals<readonly ["png", "jpeg"]>;
-    readonly quality: Schema.optionalKey<Schema.Finite>;
-}>;
-type EncodeOptions = typeof EncodeOptions.Type;
-```
-
-#### `Image.fromDataUrl`
-
-Decodes a `data:` URL holding a PNG or JPEG image into a bitmap.
-
-```ts
-const fromDataUrl: (url: string) => Effect.Effect<Bitmap, SewedError, MainContext>;
-```
-
-#### `Image.Layer`
-
-One bitmap placed at a pixel offset onto a base; `compose` clips it at the base's own edges.
-
-```ts
-const Layer: Schema.Struct<{
-    readonly bitmap: Schema.Struct<{
-        readonly width: Schema.Int;
-        readonly height: Schema.Int;
-        readonly bytes: Binary.Bytes;
-    }>;
-    readonly x: Schema.Int;
-    readonly y: Schema.Int;
-}>;
-type Layer = typeof Layer.Type;
-```
-
-#### `Image.menuSymbol`
-
-A macOS SF Symbol sized for a menu item, by symbol name.
-
-```ts
-const menuSymbol: (name: string) => Effect.Effect<Bitmap, SewedError, MainContext>;
-```
-
-#### `Image.named`
-
-A macOS system image by its `NSImageName`, such as `NSImageNameAddTemplate`.
-
-```ts
-const named: (name: string) => Effect.Effect<Bitmap, SewedError, MainContext>;
-```
-
-#### `Image.resize`
-
-Resizes a bitmap; omitting a dimension keeps the image's own. Fails `Protocol` for an invalid
-bitmap or options, `Native` for an Electron failure.
-
-```ts
-const resize: (bitmap: Bitmap, options?: ResizeOptions) => Effect.Effect<Bitmap, SewedError, MainContext>;
-```
-
-#### `Image.ResizeOptions`
-
-```ts
-const ResizeOptions: Schema.Struct<{
-    readonly width: Schema.optionalKey<Schema.Int>;
-    readonly height: Schema.optionalKey<Schema.Int>;
-}>;
-type ResizeOptions = typeof ResizeOptions.Type;
-```
-
-#### `Image.Scaled`
-
-One image given as several encodings of itself, one per display scale factor, so a display at
-2x gets the sharp one. `bytes` is an encoded image (PNG or JPEG). A path needs none of this:
-Electron already reads `icon@2x.png` beside `icon.png`.
-
-```ts
-const Scaled: Schema.Struct<{
-    readonly representations: Schema.NonEmptyArray<Schema.Struct<{
-        readonly scaleFactor: Schema.Finite;
-        readonly bytes: Binary.Bytes;
-    }>>;
-}>;
-type Scaled = typeof Scaled.Type;
-```
-
-#### `Image.Source`
-
-```ts
-const Source: Schema.Union<readonly [Schema.String, Binary.Bytes, Schema.Struct<{
-    readonly representations: Schema.NonEmptyArray<Schema.Struct<{
-        readonly scaleFactor: Schema.Finite;
-        readonly bytes: Binary.Bytes;
-    }>>;
-}>]>;
-type Source = typeof Source.Type;
-```
-
-#### `Image.thumbnail`
-
-The operating system's preview thumbnail for a file, by absolute path, on macOS and Windows.
-Fails `Protocol` for a relative path or an invalid size, `Native` elsewhere and when the system
-has no thumbnail for the file.
-
-```ts
-const thumbnail: (target: string, size: {
-    readonly width: number;
-    readonly height: number;
-}) => Effect.Effect<Bitmap, SewedError, MainContext>;
-```
-
-#### `Image.toDataUrl`
-
-A bitmap as a PNG `data:` URL, for an `img` element or a stylesheet.
-
-```ts
-const toDataUrl: (bitmap: Bitmap) => Effect.Effect<string, SewedError, MainContext>;
+const Image: ElectronScopedModule<typeof Main.Image>;
 ```
 
 ### `ImageView`
 
-#### `ImageView.Handle`
-
-A view that displays one image; attach it to a window or container view.
-
 ```ts
-interface Handle extends Attachable {
-  readonly setImage: (image: string | Uint8Array) => Effect.Effect<void, SewedError, MainContext>;
-  readonly close: Effect.Effect<void, SewedError, MainContext>;
-  readonly awaitClosed: Effect.Effect<void, never, MainContext>;
-}
-```
-
-#### `ImageView.make`
-
-```ts
-const make: (options?: Options) => Effect.Effect<Handle, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `ImageView.Options`
-
-```ts
-interface Options {
-  /** A file path or encoded image bytes such as PNG; either must decode to a non-empty image. */
-  readonly image?: string | Uint8Array;
-}
+const ImageView: ElectronScopedModule<typeof Main.ImageView>;
 ```
 
 ### `InAppPurchase`
 
-#### `InAppPurchase.canMakePayments`
-
 ```ts
-const canMakePayments: Effect.Effect<boolean, SewedError, MainContext>;
+const InAppPurchase: ElectronScopedModule<typeof Main.InAppPurchase>;
 ```
 
-#### `InAppPurchase.finish`
+### `layerWithElectron`
+
+Marks a Layer as requiring `ElectronContext` so non-Electron hosts reject it at compile time.
 
 ```ts
-const finish: (date: string) => Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `InAppPurchase.finishAll`
-
-```ts
-const finishAll: Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `InAppPurchase.Product`
-
-```ts
-const Product: Schema.Struct<{
-    readonly productIdentifier: Schema.String;
-    readonly localizedTitle: Schema.String;
-    readonly localizedDescription: Schema.String;
-    readonly price: Schema.Finite;
-    readonly formattedPrice: Schema.String;
-    readonly currencyCode: Schema.String;
-    readonly isDownloadable: Schema.Boolean;
-}>;
-type Product = typeof Product.Type;
-```
-
-#### `InAppPurchase.products`
-
-```ts
-const products: (ids: readonly string[]) => Effect.Effect<readonly InAppPurchase.Product[], SewedError, MainContext>;
-```
-
-#### `InAppPurchase.purchase`
-
-```ts
-const purchase: (id: string, quantity?: number) => Effect.Effect<boolean, SewedError, MainContext>;
-```
-
-#### `InAppPurchase.Quantity`
-
-```ts
-const Quantity: Schema.Int;
-```
-
-#### `InAppPurchase.receiptUrl`
-
-```ts
-const receiptUrl: Effect.Effect<string, SewedError, MainContext>;
-```
-
-#### `InAppPurchase.restore`
-
-```ts
-const restore: Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `InAppPurchase.Transaction`
-
-```ts
-const Transaction: Schema.Struct<{
-    readonly transactionIdentifier: Schema.String;
-    readonly originalTransactionIdentifier: Schema.String;
-    readonly transactionDate: Schema.String;
-    readonly transactionState: Schema.Literals<readonly ["purchasing", "purchased", "failed", "restored", "deferred"]>;
-    readonly errorCode: Schema.Finite;
-    readonly errorMessage: Schema.String;
-    readonly productIdentifier: Schema.String;
-    readonly quantity: Schema.Finite;
-}>;
-type Transaction = typeof Transaction.Type;
-```
-
-#### `InAppPurchase.transactions`
-
-```ts
-const transactions: Stream.Stream<readonly InAppPurchase.Transaction[], SewedError, MainContext>;
-```
-
-#### `InAppPurchase.TransactionState`
-
-```ts
-const TransactionState: Schema.Literals<readonly ["purchasing", "purchased", "failed", "restored", "deferred"]>;
-type TransactionState = typeof TransactionState.Type;
+const layerWithElectron: <ROut, E, RIn>(layer: Layer.Layer<ROut, E, RIn>) => Layer.Layer<ROut, E, RIn | ElectronContext>;
 ```
 
 ### `MainContext`
@@ -17363,231 +16691,20 @@ export type { MainContext as MainContext };
 
 ### `NativeTheme`
 
-#### `NativeTheme.capability`
-
-The whole theme surface as one capability: `NativeTheme.native` in `@sewed/core/main` carries the
-options, `Capability.client` reaches it from a document, and `Testing.NativeTheme.memory`
-stands in for tests.
-
 ```ts
-const capability: Capability.Capability<Rpc.Rpc<"setSource", Schema.Struct<{
-    source: Schema.Literals<readonly ["system", "light", "dark"]>;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Struct<{
-    readonly source: Schema.Literals<readonly ["system", "light", "dark"]>;
-    readonly shouldUseDarkColors: Schema.Boolean;
-    readonly shouldUseHighContrastColors: Schema.Boolean;
-    readonly shouldUseInvertedColorScheme: Schema.Boolean;
-    readonly inForcedColorsMode: Schema.Boolean;
-    readonly prefersReducedTransparency: Schema.Boolean;
-    /** Present on macOS: the user asked for shapes or text beside color differences. */
-    readonly shouldDifferentiateWithoutColor: Schema.optionalKey<Schema.Boolean>;
-    /** Present on macOS and Windows: whether the taskbar, menu bar and tray are dark. */
-    readonly shouldUseDarkColorsForSystemIntegratedUI: Schema.optionalKey<Schema.Boolean>;
-}>, typeof SewedError>, Schema.Never, never, never>, "sewed/binding/native-theme">;
-```
-
-#### `NativeTheme.current`
-
-```ts
-const current: Effect.Effect<NativeTheme.State, SewedError, MainContext>;
-```
-
-#### `NativeTheme.native`
-
-The theme capability for main. The options live in this Layer, not in a separate host, so
-`Capability.serve(NativeTheme.capability)` gives a document exactly the rules a main-side call
-obeys.
-
-```ts
-const native: (options?: NativeTheme.Options) => Layer.Layer<typeof NativeTheme.capability, SewedError, MainContext>;
-```
-
-#### `NativeTheme.Options`
-
-What a theme capability may do. Every Layer that carries these options checks before the
-platform runs, so a served renderer call meets the same rules a main-side call does.
-
-```ts
-interface Options {
-  /** Whether callers may change the theme source; observing is always allowed. */
-  readonly allowSetSource?: boolean;
-}
-```
-
-#### `NativeTheme.protocol`
-
-```ts
-const protocol: RpcGroup.RpcGroup<Rpc.Rpc<"setSource", Schema.Struct<{
-    source: Schema.Literals<readonly ["system", "light", "dark"]>;
-}>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Struct<{
-    readonly source: Schema.Literals<readonly ["system", "light", "dark"]>;
-    readonly shouldUseDarkColors: Schema.Boolean;
-    readonly shouldUseHighContrastColors: Schema.Boolean;
-    readonly shouldUseInvertedColorScheme: Schema.Boolean;
-    readonly inForcedColorsMode: Schema.Boolean;
-    readonly prefersReducedTransparency: Schema.Boolean;
-    /** Present on macOS: the user asked for shapes or text beside color differences. */
-    readonly shouldDifferentiateWithoutColor: Schema.optionalKey<Schema.Boolean>;
-    /** Present on macOS and Windows: whether the taskbar, menu bar and tray are dark. */
-    readonly shouldUseDarkColorsForSystemIntegratedUI: Schema.optionalKey<Schema.Boolean>;
-}>, typeof SewedError>, Schema.Never, never, never>>;
-```
-
-#### `NativeTheme.setSource`
-
-```ts
-const setSource: (source: NativeTheme.Source) => Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `NativeTheme.Source`
-
-```ts
-const Source: Schema.Literals<readonly ["system", "light", "dark"]>;
-type Source = typeof Source.Type;
-```
-
-#### `NativeTheme.state`
-
-Replays the current theme and follows native updates; slow observers skip superseded states.
-
-```ts
-const state: Stream.Stream<NativeTheme.State, SewedError, MainContext>;
-```
-
-#### `NativeTheme.State`
-
-```ts
-const State: Schema.Struct<{
-    readonly source: Schema.Literals<readonly ["system", "light", "dark"]>;
-    readonly shouldUseDarkColors: Schema.Boolean;
-    readonly shouldUseHighContrastColors: Schema.Boolean;
-    readonly shouldUseInvertedColorScheme: Schema.Boolean;
-    readonly inForcedColorsMode: Schema.Boolean;
-    readonly prefersReducedTransparency: Schema.Boolean;
-    /** Present on macOS: the user asked for shapes or text beside color differences. */
-    readonly shouldDifferentiateWithoutColor: Schema.optionalKey<Schema.Boolean>;
-    /** Present on macOS and Windows: whether the taskbar, menu bar and tray are dark. */
-    readonly shouldUseDarkColorsForSystemIntegratedUI: Schema.optionalKey<Schema.Boolean>;
-}>;
-type State = typeof State.Type;
+const NativeTheme: ElectronScopedModule<typeof Main.NativeTheme>;
 ```
 
 ### `Net`
 
-#### `Net.Endpoint`
-
 ```ts
-const Endpoint: Schema.Struct<{
-    readonly address: Schema.String;
-    readonly family: Schema.Literals<readonly ["ipv4", "ipv6", "unspec"]>;
-}>;
-type Endpoint = typeof Endpoint.Type;
-```
-
-#### `Net.layer`
-
-Provides `HttpClient` backed by `net.fetch`, or a session's `fetch` when one is given.
-
-```ts
-const layer: (options?: Options) => Layer.Layer<HttpClient.HttpClient, SewedError, MainContext>;
-```
-
-#### `Net.online`
-
-```ts
-const online: Effect.Effect<boolean, SewedError, MainContext>;
-```
-
-#### `Net.Options`
-
-```ts
-interface Options {
-  /** Route requests through this session's cookies, cache, proxy, and interception. */
-  readonly session?: SessionHandle;
-  /** Skip handlers registered with `Protocol.handle` for this client. */
-  readonly bypassCustomProtocolHandlers?: boolean;
-}
-```
-
-#### `Net.ResolvedHost`
-
-```ts
-const ResolvedHost: Schema.Struct<{
-    readonly endpoints: Schema.$Array<Schema.Struct<{
-        readonly address: Schema.String;
-        readonly family: Schema.Literals<readonly ["ipv4", "ipv6", "unspec"]>;
-    }>>;
-}>;
-type ResolvedHost = typeof ResolvedHost.Type;
-```
-
-#### `Net.resolveHost`
-
-```ts
-const resolveHost: (host: string) => Effect.Effect<Net.ResolvedHost, SewedError, MainContext>;
-```
-
-#### `Net.webSocket`
-
-Opens a WebSocket from the main process through Chromium's network stack, so it follows the
-session's proxy, certificates and cookies, where Node's own socket follows none of them. It
-resolves once the socket is open and fails `Native` if it cannot open; closing the scope
-closes the socket.
-
-```ts
-const webSocket: (url: string, options?: Net.WebSocketOptions, session?: SessionHandle) => Effect.Effect<WebSocketHandle, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `Net.WebSocketHandle`
-
-An open WebSocket made through Chromium's network stack, owned by the scope that made it.
-
-```ts
-interface WebSocketHandle {
-  /** Messages as they arrive: text as a string, binary as bytes. Ends when the socket closes. */
-  readonly messages: Stream.Stream<string | Uint8Array, SewedError, MainContext>;
-  readonly send: (data: string | Uint8Array) => Effect.Effect<void, SewedError, MainContext>;
-  /** Resolves with the close code and reason once the socket has closed, by either side. */
-  readonly closed: Effect.Effect<Net.WebSocketClose, SewedError, MainContext>;
-}
+const Net: ElectronScopedModule<typeof Main.Net>;
 ```
 
 ### `NetLog`
 
-#### `NetLog.CaptureMode`
-
 ```ts
-const CaptureMode: Schema.Literals<readonly ["default", "includeSensitive", "everything"]>;
-type CaptureMode = typeof CaptureMode.Type;
-```
-
-#### `NetLog.Handle`
-
-```ts
-interface Handle {
-  readonly path: string;
-  /** Whether Electron is still writing; false once the scope stopped the log. */
-  readonly active: Effect.Effect<boolean, SewedError, MainContext>;
-}
-```
-
-#### `NetLog.Options`
-
-```ts
-const Options: Schema.Struct<{
-    readonly captureMode: Schema.optionalKey<Schema.Literals<readonly ["default", "includeSensitive", "everything"]>>;
-    readonly maxFileSize: Schema.optionalKey<Schema.Int>;
-}>;
-type Options = typeof Options.Type;
-```
-
-#### `NetLog.record`
-
-Records Chromium's network log to an absolute path for the scope's lifetime. Electron keeps
-one log at a time, so a second recording fails with `Limit` until the first scope closes.
-
-```ts
-const record: (file: string, options?: NetLog.Options) => Effect.Effect<Handle, SewedError, MainContext | Scope.Scope>;
+const NetLog: ElectronScopedModule<typeof Main.NetLog>;
 ```
 
 ### `Paths`
@@ -17610,337 +16727,43 @@ type Table = Declarations.PathTable;
 
 ### `PowerMonitor`
 
-#### `PowerMonitor.capability`
-
-The whole power surface as one capability: `PowerMonitor.native` in `@sewed/core/main` provides it,
-`Capability.client` reaches it from a document, and `Testing.PowerMonitor.memory` stands in for
-tests. The surface carries no policy; the idle threshold is checked on every call.
-
 ```ts
-const capability: Capability.Capability<Rpc.Rpc<"events", Schema.Void, RpcSchema.Stream<Schema.Union<readonly [Schema.Struct<{
-    readonly kind: Schema.Literal<"suspend">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"resume">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"power-source">;
-    readonly onBattery: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"screen">;
-    readonly locked: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"user">;
-    readonly active: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"shutdown">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"thermal">;
-    readonly state: Schema.Literals<readonly ["unknown", "nominal", "fair", "serious", "critical"]>;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"speed-limit">;
-    readonly limit: Schema.Finite;
-}>]>, typeof SewedError>, Schema.Never, never, never> | Rpc.Rpc<"state", Schema.Struct<{
-    idleThresholdSeconds: Schema.Int;
-}>, Schema.Struct<{
-    readonly onBattery: Schema.Boolean;
-    readonly idleSeconds: Schema.Finite;
-    readonly idleState: Schema.Literals<readonly ["active", "idle", "locked", "unknown"]>;
-    readonly thermal: Schema.Literals<readonly ["unknown", "nominal", "fair", "serious", "critical"]>;
-}>, typeof SewedError, never, never>, "sewed/binding/power-monitor">;
-```
-
-#### `PowerMonitor.Event`
-
-```ts
-const Event: Schema.Union<readonly [Schema.Struct<{
-    readonly kind: Schema.Literal<"suspend">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"resume">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"power-source">;
-    readonly onBattery: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"screen">;
-    readonly locked: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"user">;
-    readonly active: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"shutdown">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"thermal">;
-    readonly state: Schema.Literals<readonly ["unknown", "nominal", "fair", "serious", "critical"]>;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"speed-limit">;
-    readonly limit: Schema.Finite;
-}>]>;
-type Event = typeof Event.Type;
-```
-
-#### `PowerMonitor.events`
-
-Every observer owns its listeners and a bounded queue; overflow fails that observer with `Limit`.
-
-```ts
-const events: Stream.Stream<PowerMonitor.Event, SewedError, MainContext>;
-```
-
-#### `PowerMonitor.IdleState`
-
-```ts
-const IdleState: Schema.Literals<readonly ["active", "idle", "locked", "unknown"]>;
-type IdleState = typeof IdleState.Type;
-```
-
-#### `PowerMonitor.IdleThreshold`
-
-```ts
-const IdleThreshold: Schema.Int;
-```
-
-#### `PowerMonitor.native`
-
-The power capability for main. The rules live in this Layer, not in a separate host, so
-`Capability.serve(PowerMonitor.capability)` gives a document exactly the checks a main-side call
-obeys.
-
-```ts
-const native: () => Layer.Layer<typeof PowerMonitor.capability, SewedError, MainContext>;
-```
-
-#### `PowerMonitor.protocol`
-
-```ts
-const protocol: RpcGroup.RpcGroup<Rpc.Rpc<"events", Schema.Void, RpcSchema.Stream<Schema.Union<readonly [Schema.Struct<{
-    readonly kind: Schema.Literal<"suspend">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"resume">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"power-source">;
-    readonly onBattery: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"screen">;
-    readonly locked: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"user">;
-    readonly active: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"shutdown">;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"thermal">;
-    readonly state: Schema.Literals<readonly ["unknown", "nominal", "fair", "serious", "critical"]>;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"speed-limit">;
-    readonly limit: Schema.Finite;
-}>]>, typeof SewedError>, Schema.Never, never, never> | Rpc.Rpc<"state", Schema.Struct<{
-    idleThresholdSeconds: Schema.Int;
-}>, Schema.Struct<{
-    readonly onBattery: Schema.Boolean;
-    readonly idleSeconds: Schema.Finite;
-    readonly idleState: Schema.Literals<readonly ["active", "idle", "locked", "unknown"]>;
-    readonly thermal: Schema.Literals<readonly ["unknown", "nominal", "fair", "serious", "critical"]>;
-}>, typeof SewedError, never, never>>;
-```
-
-#### `PowerMonitor.state`
-
-```ts
-const state: (idleThresholdSeconds: number) => Effect.Effect<PowerMonitor.State, SewedError, MainContext>;
-```
-
-#### `PowerMonitor.State`
-
-```ts
-const State: Schema.Struct<{
-    readonly onBattery: Schema.Boolean;
-    readonly idleSeconds: Schema.Finite;
-    readonly idleState: Schema.Literals<readonly ["active", "idle", "locked", "unknown"]>;
-    readonly thermal: Schema.Literals<readonly ["unknown", "nominal", "fair", "serious", "critical"]>;
-}>;
-type State = typeof State.Type;
-```
-
-#### `PowerMonitor.ThermalState`
-
-```ts
-const ThermalState: Schema.Literals<readonly ["unknown", "nominal", "fair", "serious", "critical"]>;
-type ThermalState = typeof ThermalState.Type;
+const PowerMonitor: ElectronScopedModule<typeof Main.PowerMonitor>;
 ```
 
 ### `PowerSaveBlocker`
 
-#### `PowerSaveBlocker.Handle`
-
 ```ts
-interface Handle {
-  readonly kind: PowerSaveBlocker.Kind;
-  /** Whether Electron still holds the block; false once the scope released it. */
-  readonly active: Effect.Effect<boolean, SewedError, MainContext>;
-}
-```
-
-#### `PowerSaveBlocker.hold`
-
-Holds a power save block for the scope's lifetime; closing the scope releases it.
-
-```ts
-const hold: (kind: PowerSaveBlocker.Kind) => Effect.Effect<Handle, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `PowerSaveBlocker.Kind`
-
-```ts
-const Kind: Schema.Literals<readonly ["prevent-app-suspension", "prevent-display-sleep"]>;
-type Kind = typeof Kind.Type;
+const PowerSaveBlocker: ElectronScopedModule<typeof Main.PowerSaveBlocker>;
 ```
 
 ### `Protocol`
 
-#### `Protocol.declare`
-
-Declares privileged schemes, registered in one call before readiness. Electron accepts that
-call once per process, so one declaration carries every scheme and a second in the same list
-fails `Startup`.
+Electron-only custom URI protocol registration (`ElectronContext`-scoped).
 
 ```ts
-const declare: (...schemes: readonly Protocol.Scheme[]) => Declaration.Declaration;
-```
-
-#### `Protocol.handle`
-
-```ts
-const handle: <E, R>(session: SessionHandle, value: Protocol.Scheme, handler: Protocol.Handler<E, R>) => Effect.Effect<void, SewedError, MainContext | R | Scope.Scope>;
-```
-
-#### `Protocol.Handler`
-
-```ts
-type Handler<E = never, R = never> = (
-  request: HttpServerRequest.HttpServerRequest,
-) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R | Scope.Scope>;
-```
-
-#### `Protocol.handleWeb`
-
-```ts
-const handleWeb: (session: SessionHandle, value: Protocol.Scheme, handler: Protocol.WebHandler) => Effect.Effect<void, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `Protocol.Privileges`
-
-```ts
-const Privileges: Schema.Struct<{
-    readonly standard: Schema.optionalKey<Schema.Boolean>;
-    readonly secure: Schema.optionalKey<Schema.Boolean>;
-    readonly supportFetchAPI: Schema.optionalKey<Schema.Boolean>;
-    readonly corsEnabled: Schema.optionalKey<Schema.Boolean>;
-    readonly stream: Schema.optionalKey<Schema.Boolean>;
-    readonly serviceWorkers: Schema.optionalKey<Schema.Boolean>;
-    readonly codeCache: Schema.optionalKey<Schema.Boolean>;
-}>;
-type Privileges = typeof Privileges.Type;
-```
-
-#### `Protocol.Request`
-
-```ts
-type Request = HttpServerRequest.HttpServerRequest;
-```
-
-#### `Protocol.Response`
-
-```ts
-type Response = HttpServerResponse.HttpServerResponse;
-```
-
-#### `Protocol.Route`
-
-One route of a file-served scheme: URLs matching `host` and the `path` prefix are served from
-the directory `root`, with `index` for a path ending in a slash and `headers` on every response.
-
-```ts
-const Route: Schema.Struct<{
-    readonly host: Schema.optionalKey<Schema.String>;
-    readonly path: Schema.optionalKey<Schema.String>;
-    readonly root: Schema.String;
-    readonly index: Schema.optionalKey<Schema.String>;
-    readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
-}>;
-type Route = typeof Route.Type;
-export type { Route as Route };
-```
-
-#### `Protocol.scheme`
-
-Creates an inert protocol definition. Native registration happens in `App.run`.
-
-```ts
-const scheme: (name: string, privileges?: Privileges) => Scheme;
-```
-
-#### `Protocol.Scheme`
-
-```ts
-interface Scheme {
-  readonly [schemeIdentity]: true;
-}
-```
-
-#### `Protocol.SchemeDefinition`
-
-```ts
-interface SchemeDefinition {
-  readonly name: string;
-  readonly privileges: Privileges;
-}
-```
-
-#### `Protocol.serveFiles`
-
-Serves a scheme from directories on disk with no handler: Chromium streams the files itself,
-so no request waits on the main process. A route with a `host` wins over one without, then the
-longest `path` prefix; a path outside its route's `root`, a missing file, and any method but
-`GET` and `HEAD` fail as a missing file. Scoped: closing the scope stops serving. A scheme has
-a handler or routes, not both. Electron marks this experimental.
-
-```ts
-const serveFiles: (session: SessionHandle, value: Protocol.Scheme, routes: ReadonlyArray<Protocol.Route>) => Effect.Effect<void, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `Protocol.WebHandler`
-
-The web's own request/response shape `handleWeb` takes: no `HttpServerRequest`/
-`HttpServerResponse` wrapping, `signal` aborts the same way a registration's teardown or the
-native request's own cancellation would tell any other cancellable call, and a thrown or
-rejected answer fails the request the way a `Handler`'s own failure does.
-
-```ts
-type WebHandler = (
-  request: globalThis.Request,
-) => globalThis.Response | Promise<globalThis.Response>;
+const Protocol: {
+    Privileges: Schema.Struct<{
+        readonly standard: Schema.optionalKey<Schema.Boolean>;
+        readonly secure: Schema.optionalKey<Schema.Boolean>;
+        readonly supportFetchAPI: Schema.optionalKey<Schema.Boolean>;
+        readonly corsEnabled: Schema.optionalKey<Schema.Boolean>;
+        readonly stream: Schema.optionalKey<Schema.Boolean>;
+        readonly serviceWorkers: Schema.optionalKey<Schema.Boolean>;
+        readonly codeCache: Schema.optionalKey<Schema.Boolean>;
+    }>;
+    scheme: (name: string, privileges?: Main.Protocol.Privileges) => Main.Protocol.Scheme;
+    declare: (...schemes: readonly Main.Protocol.Scheme[]) => Main.Declaration.Declaration;
+    handle: <E, R>(...args: Parameters<typeof Main.Protocol.handle<E, R>>) => Effect.Effect<void, SewedError, MainContext | ElectronContext | Scope.Scope | R>;
+    handleWeb: (...args: Parameters<typeof Main.Protocol.handleWeb>) => Effect.Effect<void, SewedError, MainContext | ElectronContext | Scope.Scope>;
+    serveFiles: (...args: Parameters<typeof Main.Protocol.serveFiles>) => Effect.Effect<void, SewedError, MainContext | ElectronContext | Scope.Scope>;
+};
 ```
 
 ### `PushNotifications`
 
-#### `PushNotifications.notifications`
-
-Received APNS payloads as JSON; each observer owns its listener and a queue of 128 payloads.
-
 ```ts
-const notifications: Stream.Stream<Schema.Json, SewedError, MainContext>;
-```
-
-#### `PushNotifications.register`
-
-Registers with APNS and returns the device token; macOS only, `Native` elsewhere.
-
-```ts
-const register: Effect.Effect<string, SewedError, MainContext>;
-```
-
-#### `PushNotifications.unregister`
-
-```ts
-const unregister: Effect.Effect<void, SewedError, MainContext>;
+const PushNotifications: ElectronScopedModule<typeof Main.PushNotifications>;
 ```
 
 ### `run`
@@ -17950,7 +16773,27 @@ Runs a portable Sewed desktop program (or an Electron-specific program requiring
 `ElectronContext` in a single application scope.
 
 ```ts
-const run: <E>(declarations: readonly Main.Declaration.Entry[], program: Effect.Effect<unknown, E, DesktopContext | ElectronContext | Scope.Scope>) => Fiber.Fiber<number | undefined, E | core.SewedError>;
+function run<E>(
+  program: Effect.Effect<unknown, E, DesktopContext | ElectronContext | Scope.Scope>,
+  options?: RunOptions,
+): ReturnType<typeof Main.App.run>;
+function run<E>(
+  declarations: readonly Main.Declaration.Entry[],
+  program: Effect.Effect<unknown, E, DesktopContext | ElectronContext | Scope.Scope>,
+): ReturnType<typeof Main.App.run>;
+```
+
+### `RunOptions`
+
+```ts
+interface RunOptions {
+  /** Pre-readiness Electron declarations (`App.declare`, `Paths.declare`, `CommandLine.declare`). */
+  readonly declarations?: readonly Main.Declaration.Entry[];
+  /** Optional explicit renderer URL overrides keyed by surface name (e.g. `"main"`). */
+  readonly renderers?: Readonly<Record<string, URL | string>>;
+  /** Optional base directory for `App.asset(...)` worker/utility resolution. */
+  readonly assetsDir?: string;
+}
 ```
 
 ### `SafeStorage`
@@ -17962,14 +16805,14 @@ const SafeStorage: {
     availability: Effect.Effect<{
         readonly available: boolean;
         readonly backend: string;
-    }, core.SewedError, ElectronContext | MainContext>;
-    allowPlainText: Effect.Effect<void, core.SewedError, ElectronContext | MainContext>;
+    }, SewedError, ElectronContext | MainContext>;
+    allowPlainText: Effect.Effect<void, SewedError, ElectronContext | MainContext>;
     encrypt: (value: Parameters<typeof Main.SafeStorage.encrypt>[0]) => Effect.Effect<{
         readonly version: 1;
         readonly backend: string;
         readonly bytes: Uint8Array<ArrayBufferLike>;
-    }, core.SewedError, ElectronContext | MainContext>;
-    decrypt: (value: Parameters<typeof Main.SafeStorage.decrypt>[0]) => Effect.Effect<Redacted.Redacted<string>, core.SewedError, ElectronContext | MainContext>;
+    }, SewedError, ElectronContext | MainContext>;
+    decrypt: (value: Parameters<typeof Main.SafeStorage.decrypt>[0]) => Effect.Effect<Redacted.Redacted<string>, SewedError, ElectronContext | MainContext>;
 };
 ```
 
@@ -17979,9 +16822,9 @@ Electron-only full Chromium Session (`fromPath`, interception, protocols, permis
 
 ```ts
 const Session: {
-    defaultSession: Effect.Effect<Main.Session.Handle, core.SewedError, ElectronContext | MainContext>;
-    fromPartition: (partition: Parameters<typeof Main.Session.fromPartition>[0]) => Effect.Effect<Main.Session.Handle, core.SewedError, ElectronContext | MainContext>;
-    fromPath: (directory: string, options?: Parameters<typeof Main.Session.fromPath>[1]) => Effect.Effect<Main.Session.Handle, core.SewedError, ElectronContext | MainContext>;
+    defaultSession: Effect.Effect<Main.Session.Handle, SewedError, ElectronContext | MainContext>;
+    fromPartition: (partition: Parameters<typeof Main.Session.fromPartition>[0]) => Effect.Effect<Main.Session.Handle, SewedError, ElectronContext | MainContext>;
+    fromPath: (directory: string, options?: Parameters<typeof Main.Session.fromPath>[1]) => Effect.Effect<Main.Session.Handle, SewedError, ElectronContext | MainContext>;
 };
 ```
 
@@ -17995,419 +16838,26 @@ const streamWithElectron: <A, E, R>(stream: Stream.Stream<A, E, R>) => Stream.St
 
 ### `SystemPreferences`
 
-#### `SystemPreferences.accentColor`
-
 ```ts
-const accentColor: Effect.Effect<string, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.animation`
-
-```ts
-const animation: Effect.Effect<SystemPreferences.Animation, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.Animation`
-
-```ts
-const Animation: Schema.Struct<{
-    readonly shouldRenderRichAnimation: Schema.Boolean;
-    readonly scrollAnimationsEnabledBySystem: Schema.Boolean;
-    readonly prefersReducedMotion: Schema.Boolean;
-}>;
-type Animation = typeof Animation.Type;
-```
-
-#### `SystemPreferences.appearance`
-
-```ts
-const appearance: Effect.Effect<SystemPreferences.Appearance, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.Appearance`
-
-```ts
-const Appearance: Schema.Literals<readonly ["dark", "light", "unknown"]>;
-type Appearance = typeof Appearance.Type;
-```
-
-#### `SystemPreferences.askForMediaAccess`
-
-```ts
-const askForMediaAccess: (kind: Exclude<SystemPreferences.MediaKind, "screen">) => Effect.Effect<boolean, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.canPromptTouchId`
-
-Whether this Mac can ask for Touch ID.
-
-```ts
-const canPromptTouchId: Effect.Effect<boolean, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.CenterNotification`
-
-A macOS notification center message; `userInfo` is `null` when it is not JSON.
-
-```ts
-const CenterNotification: Schema.Struct<{
-    readonly event: Schema.String;
-    readonly userInfo: Schema.Codec<Schema.Json, Schema.Json, never, never>;
-    readonly object: Schema.String;
-}>;
-type CenterNotification = typeof CenterNotification.Type;
-```
-
-#### `SystemPreferences.Change`
-
-```ts
-const Change: Schema.Union<readonly [Schema.Struct<{
-    readonly kind: Schema.Literal<"accent-color">;
-    readonly color: Schema.String;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"color">;
-}>]>;
-type Change = typeof Change.Type;
-```
-
-#### `SystemPreferences.changes`
-
-Accent and theme color changes; each observer owns its listeners and a queue of 128 changes.
-
-```ts
-const changes: Stream.Stream<SystemPreferences.Change, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.color`
-
-```ts
-const color: (name: string) => Effect.Effect<string, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.ColorName`
-
-A Windows or macOS system color name; Electron validates the name itself.
-
-```ts
-const ColorName: Schema.String;
-```
-
-#### `SystemPreferences.Defaults`
-
-Values registered as defaults in the macOS user defaults.
-
-```ts
-const Defaults: Schema.$Record<Schema.String, Schema.Union<readonly [Schema.String, Schema.Boolean, Schema.Finite]>>;
-type Defaults = typeof Defaults.Type;
-```
-
-#### `SystemPreferences.mediaAccess`
-
-```ts
-const mediaAccess: (kind: SystemPreferences.MediaKind) => Effect.Effect<SystemPreferences.MediaAccess, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.MediaAccess`
-
-```ts
-const MediaAccess: Schema.Literals<readonly ["not-determined", "granted", "denied", "restricted", "unknown"]>;
-type MediaAccess = typeof MediaAccess.Type;
-```
-
-#### `SystemPreferences.MediaKind`
-
-```ts
-const MediaKind: Schema.Literals<readonly ["microphone", "camera", "screen"]>;
-type MediaKind = typeof MediaKind.Type;
-```
-
-#### `SystemPreferences.NotificationCenter`
-
-Which macOS notification center: between applications, inside this one, or the workspace's.
-
-```ts
-const NotificationCenter: Schema.Literals<readonly ["distributed", "local", "workspace"]>;
-type NotificationCenter = typeof NotificationCenter.Type;
-```
-
-#### `SystemPreferences.notifications`
-
-Messages posted to a macOS notification center under one name, or under every name with
-`null`. Each observer holds its own subscription.
-
-```ts
-const notifications: (center: SystemPreferences.NotificationCenter, event: string | null) => Stream.Stream<SystemPreferences.CenterNotification, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.postNotification`
-
-Posts a message to a macOS notification center. `deliverImmediately` applies to the distributed
-center, which otherwise waits for the receiving application to be active.
-
-```ts
-const postNotification: (center: SystemPreferences.NotificationCenter, event: string, userInfo?: Record<string, Schema.Json>, deliverImmediately?: boolean) => Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.promptTouchId`
-
-Asks the user to authenticate with Touch ID, showing `reason`. Succeeds when they do and fails
-`Native` when they cancel or cannot.
-
-```ts
-const promptTouchId: (reason: string) => Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.registerDefaults`
-
-Registers fallback values in the macOS user defaults, used until a key is set.
-
-```ts
-const registerDefaults: (defaults: SystemPreferences.Defaults) => Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.removeUserDefault`
-
-Removes a key from the macOS user defaults, restoring its registered or global value.
-
-```ts
-const removeUserDefault: (key: string) => Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.setUserDefault`
-
-Sets a key of the macOS user defaults to a value of a stated type.
-
-```ts
-const setUserDefault: (key: string, entry: SystemPreferences.UserDefault) => Effect.Effect<void, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.swipeTrackingFromScrollEvents`
-
-Whether the user enabled swiping between pages with a scroll gesture, on macOS.
-
-```ts
-const swipeTrackingFromScrollEvents: Effect.Effect<boolean, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.systemColor`
-
-```ts
-const systemColor: (name: SystemPreferences.SystemColor) => Effect.Effect<string, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.SystemColor`
-
-```ts
-const SystemColor: Schema.Literals<readonly ["blue", "brown", "gray", "green", "orange", "pink", "purple", "red", "yellow"]>;
-type SystemColor = typeof SystemColor.Type;
-```
-
-#### `SystemPreferences.trustedAccessibilityClient`
-
-Whether the application is trusted to use the macOS accessibility API; with `prompt`, macOS
-asks the user to grant it when it is not.
-
-```ts
-const trustedAccessibilityClient: (prompt?: boolean) => Effect.Effect<boolean, SewedError, MainContext>;
-```
-
-#### `SystemPreferences.userDefault`
-
-Reads a key of the macOS user defaults as the given type. What comes back is checked against
-that type, so a key stored as something else fails `Protocol` and is never a mistyped value.
-
-```ts
-const userDefault: (key: string, type: SystemPreferences.UserDefaultType) => Effect.Effect<SystemPreferences.UserDefault, SewedError, MainContext>;
+const SystemPreferences: ElectronScopedModule<typeof Main.SystemPreferences>;
 ```
 
 ### `TouchBar`
 
-#### `TouchBar.Handle`
-
 ```ts
-interface Handle {
-  /** Replaces the window's touch bar; macOS only, `Native` elsewhere. */
-  readonly set: (options: TouchBar.Options) => Effect.Effect<void, SewedError, MainContext>;
-  readonly clear: Effect.Effect<void, SewedError, MainContext>;
-  /** Interactions with the current bar; each observer owns a queue of 128 events. */
-  readonly interactions: Stream.Stream<TouchBar.Interaction, SewedError, MainContext>;
-}
-```
-
-#### `TouchBar.Interaction`
-
-```ts
-const Interaction: Schema.Union<readonly [Schema.Struct<{
-    readonly kind: Schema.Literal<"click">;
-    readonly id: Schema.String;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"slider">;
-    readonly id: Schema.String;
-    readonly value: Schema.Finite;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"segment">;
-    readonly id: Schema.String;
-    readonly index: Schema.Int;
-    readonly selected: Schema.Boolean;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"color">;
-    readonly id: Schema.String;
-    readonly color: Schema.String;
-}>, Schema.Struct<{
-    readonly kind: Schema.Literal<"scrubber">;
-    readonly id: Schema.String;
-    readonly index: Schema.Int;
-    readonly change: Schema.Literals<readonly ["select", "highlight"]>;
-}>]>;
-type Interaction = typeof Interaction.Type;
-```
-
-#### `TouchBar.Item`
-
-```ts
-type Item = Button | Label | Spacer | Slider | SegmentedControl | ColorPicker | Popover | Group | Scrubber | OtherItemsProxy;
-const ItemSchema: Schema.Codec<Item>;
-export { ItemSchema as Item };
-```
-
-#### `TouchBar.make`
-
-```ts
-const make: (native: BaseWindow, isClosed: () => boolean, closed: Deferred.Deferred<void>) => Handle;
-```
-
-#### `TouchBar.Options`
-
-A whole touch bar: item ids are unique across nested popovers and groups.
-
-```ts
-const Options: Schema.Struct<{
-    readonly items: Schema.$Array<Schema.Codec<Item, Item, never, never>>;
-    readonly escapeItem: Schema.optionalKey<Schema.Codec<Item, Item, never, never>>;
-}>;
-type Options = typeof Options.Type;
+const TouchBar: ElectronScopedModule<typeof Main.TouchBar>;
 ```
 
 ### `View`
 
-#### `View.Attachable`
-
-Any Sewed view handle; windows and container views attach these.
-
 ```ts
-interface Attachable {
-  readonly [viewIdentity]: true;
-  readonly id: string;
-}
-```
-
-#### `View.Attachment`
-
-```ts
-interface Attachment {
-  /** Fresh read of the native view's current bounds and visibility. */
-  readonly current: Effect.Effect<AttachmentSnapshot, SewedError, MainContext>;
-  readonly setBounds: (bounds: Bounds) => Effect.Effect<void, SewedError, MainContext>;
-  readonly setVisible: (visible: boolean) => Effect.Effect<void, SewedError, MainContext>;
-  /** The view's bounds each time they change, whoever changed them. */
-  readonly boundsChanges: Stream.Stream<Bounds, SewedError, MainContext>;
-  /** Blurs what is behind the view by a radius in pixels; zero removes the blur. */
-  readonly setBackgroundBlur: (radius: number) => Effect.Effect<void, SewedError, MainContext>;
-  /** Draws this attachment above its siblings by reordering it to the topmost position. */
-  readonly raise: Effect.Effect<void, SewedError, MainContext>;
-  readonly detach: Effect.Effect<void, SewedError, MainContext>;
-}
-```
-
-#### `View.AttachmentSnapshot`
-
-One-shot: `attachment.current`'s own answer, read fresh from the native view at the callback.
-
-```ts
-interface AttachmentSnapshot {
-  readonly bounds: Bounds;
-  readonly visible: boolean;
-}
-```
-
-#### `View.AttachOptions`
-
-```ts
-interface AttachOptions {
-  readonly bounds: Bounds;
-  readonly visible?: boolean;
-}
-```
-
-#### `View.Handle`
-
-A container view: it attaches child views and is itself attachable.
-
-```ts
-interface Handle extends Attachable {
-  readonly attach: (
-    view: Attachable,
-    options: AttachOptions,
-  ) => Effect.Effect<Attachment, SewedError, MainContext | Scope.Scope>;
-  readonly setBackgroundColor: (color: string) => Effect.Effect<void, SewedError, MainContext>;
-  readonly setBorderRadius: (radius: number) => Effect.Effect<void, SewedError, MainContext>;
-  readonly setVisible: (visible: boolean) => Effect.Effect<void, SewedError, MainContext>;
-  readonly close: Effect.Effect<void, SewedError, MainContext>;
-  readonly awaitClosed: Effect.Effect<void, never, MainContext>;
-}
-```
-
-#### `View.make`
-
-Acquires a native container view for the caller's scope.
-
-```ts
-const make: (options?: Native.Options) => Effect.Effect<Native.Handle, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `View.Options`
-
-```ts
-interface Options {
-  readonly backgroundColor?: string;
-  readonly borderRadius?: number;
-  readonly visible?: boolean;
-}
+const View: ElectronScopedModule<typeof Main.View>;
 ```
 
 ### `WebContentsView`
 
-#### `WebContentsView.Handle`
-
 ```ts
-interface Handle extends Attachable {
-  readonly webContents: Contents;
-  readonly close: Effect.Effect<void, SewedError, MainContext>;
-  readonly awaitClosed: Effect.Effect<void, never, MainContext>;
-}
-```
-
-#### `WebContentsView.make`
-
-```ts
-const make: (options?: Public.Options) => Effect.Effect<Handle, SewedError, MainContext | Scope.Scope>;
-```
-
-#### `WebContentsView.Options`
-
-```ts
-interface Options {
-  readonly session?: Session.Handle;
-  /** Whether Chromium throttles timers and animations while the view is hidden or occluded. */
-  readonly backgroundThrottling?: boolean;
-  /**
-   * Makes the view over a clone of another view's web contents: the same render process, storage
-   * and navigation history, with no page loaded until the program navigates it, and a lifetime of
-   * its own. The clone takes its session and preferences from its original, so neither option
-   * above may be given with it.
-   */
-  readonly cloneOf?: Native.Handle;
-}
+const WebContentsView: ElectronScopedModule<typeof Main.WebContentsView>;
 ```
 
 ### `withElectron`
@@ -18420,6 +16870,45 @@ const withElectron: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A
 
 ## `@sewed/electrobun`
 
+### `BrowserView`
+
+Electrobun-specific standalone/child `BrowserView` (requires `ElectrobunContext`).
+
+```ts
+const BrowserView: {
+    make: (options?: ElectrobunBrowserViewOptions) => Effect.Effect<BrowserViewHandle, SewedError, ElectrobunContext | Scope.Scope>;
+};
+```
+
+### `BrowserViewHandle`
+
+Scoped handle for a standalone or embedded Electrobun `BrowserView` (`ElectrobunContext`).
+
+```ts
+interface BrowserViewHandle {
+  readonly id: number;
+  readonly windowId: number;
+  readonly loadURL: (url: string) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly loadHTML: (html: string) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setNavigationRules: (
+    rules: readonly string[],
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly findInPage: (
+    text: string,
+    options?: {
+      readonly forward?: boolean;
+      readonly matchCase?: boolean;
+    },
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly stopFindInPage: Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setPageZoom: (zoom: number) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly pageZoom: Effect.Effect<number, SewedError, ElectrobunContext>;
+  readonly openDevTools: Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly closeDevTools: Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly remove: Effect.Effect<void, SewedError, ElectrobunContext>;
+}
+```
+
 ### `BuildConfig`
 
 Electrobun-specific build metadata (requires `ElectrobunContext`).
@@ -18428,6 +16917,16 @@ Electrobun-specific build metadata (requires `ElectrobunContext`).
 const BuildConfig: {
     current: Effect.Effect<ElectrobunBuildConfig, SewedError, ElectrobunContext>;
 };
+```
+
+### `bundleAssetUrl`
+
+Resolves a bundled asset under Electrobun's `Resources/app/bun/` directory to a `file:` URL,
+working uniformly in flat dev builds, AOT `.jsc` bytecode builds, and standalone `bun build --compile`
+executables (where `import.meta.url` points into `/$bunfs`). Rejects parent-directory escapes.
+
+```ts
+const bundleAssetUrl: (assetPath: string) => URL;
 ```
 
 ### `CreatedElectrobunDriver`
@@ -18502,6 +17001,32 @@ interface ElectrobunBrowserView {
       | "download-failed",
     handler: (event: unknown) => void,
   ): void;
+}
+```
+
+### `ElectrobunBrowserViewOptions`
+
+```ts
+interface ElectrobunBrowserViewOptions {
+  readonly url?: string | null;
+  readonly html?: string | null;
+  readonly preload?: string | null;
+  readonly viewsRoot?: string | null;
+  readonly allowedProtocols?: {
+    readonly views?: boolean;
+    readonly appData?: boolean;
+  };
+  readonly renderer?: "native" | "cef";
+  readonly partition?: string | null;
+  readonly frame?: ElectrobunRectangle;
+  readonly hostWebviewId?: number;
+  readonly autoResize?: boolean;
+  readonly windowId?: number;
+  readonly navigationRules?: string | null;
+  readonly sandbox?: boolean;
+  readonly startTransparent?: boolean;
+  readonly startPassthrough?: boolean;
+  readonly spellCheck?: boolean;
 }
 ```
 
@@ -18605,6 +17130,10 @@ interface ElectrobunDisplay {
 interface ElectrobunDriverOptions {
   /** Override `renderer` ("native" or "cef") passed to `new BrowserWindow(...)`. */
   readonly renderer?: "native" | "cef";
+  /** Optional explicit renderer URL overrides keyed by surface name (e.g. `"main"`). */
+  readonly renderers?: Readonly<Record<string, URL | string>>;
+  /** Optional base directory for `App.asset(...)` worker/utility resolution (defaults to `Resources/app/bun/`). */
+  readonly assetsDir?: string;
   /** Optional custom `saveFileDialog` implementation when the Electrobun runtime omits one. */
   readonly dialogs?: {
     readonly save?: (options: Dialog.SaveOptions) => Promise<Dialog.SaveResult>;
@@ -18645,6 +17174,60 @@ interface ElectrobunEventEmitter {
 }
 ```
 
+### `ElectrobunGpuWindow`
+
+```ts
+interface ElectrobunGpuWindow {
+  readonly id: number;
+  readonly wgpuViewId: number;
+  readonly ptr: unknown;
+  title: string;
+  setTitle(title: string): void;
+  close(): void;
+  requestClose(): void;
+  activate(): void;
+  show(): void;
+  showInactive(): void;
+  hide(): void;
+  isVisible(): boolean;
+  minimize(): void;
+  unminimize(): void;
+  isMinimized(): boolean;
+  maximize(): void;
+  unmaximize(): void;
+  isMaximized(): boolean;
+  setFullScreen(fullScreen: boolean): void;
+  isFullScreen(): boolean;
+  setAlwaysOnTop(alwaysOnTop: boolean): void;
+  isAlwaysOnTop(): boolean;
+  setPosition(x: number, y: number): void;
+  center?(): void;
+  setSize?(width: number, height: number): void;
+  setFrame?(x: number, y: number, width: number, height: number): void;
+  getFrame?(): ElectrobunRectangle;
+  on?(name: string, handler: (event: unknown) => void): void;
+}
+```
+
+### `ElectrobunGpuWindowOptions`
+
+```ts
+interface ElectrobunGpuWindowOptions {
+  readonly title?: string;
+  readonly frame?: {
+    readonly x?: number;
+    readonly y?: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly styleMask?: Record<string, boolean>;
+  readonly titleBarStyle?: "hidden" | "hiddenInset" | "default";
+  readonly transparent?: boolean;
+  readonly activate?: boolean;
+  readonly trafficLightOffset?: ElectrobunPoint;
+}
+```
+
 ### `ElectrobunMenuItemConfig`
 
 ```ts
@@ -18674,6 +17257,9 @@ Structural contract matching `import * as Electrobun from "electrobun/main"`.
 ```ts
 interface ElectrobunModule {
   readonly BrowserWindow: new (options?: ElectrobunWindowOptions) => ElectrobunBrowserWindow;
+  readonly BrowserView?: new (options?: ElectrobunBrowserViewOptions) => ElectrobunBrowserView;
+  readonly GpuWindow?: new (options?: ElectrobunGpuWindowOptions) => ElectrobunGpuWindow;
+  readonly WGPUView?: new (options?: ElectrobunWGPUViewOptions) => ElectrobunWGPUView;
   readonly Tray: new (options?: {
     readonly title?: string;
     readonly image?: string;
@@ -18885,6 +17471,36 @@ interface ElectrobunUtils {
 }
 ```
 
+### `ElectrobunWGPUView`
+
+```ts
+interface ElectrobunWGPUView {
+  readonly id: number;
+  readonly windowId: number;
+  readonly ptr: unknown;
+  readonly isRemoved: boolean;
+  setFrame(x: number, y: number, width: number, height: number): void;
+  setTransparent(transparent: boolean): void;
+  setAlphaBlending(enabled: boolean): void;
+  setPassthrough(passthrough: boolean): void;
+  setHidden(hidden: boolean): void;
+  getNativeHandle(): unknown;
+  remove(): void;
+}
+```
+
+### `ElectrobunWGPUViewOptions`
+
+```ts
+interface ElectrobunWGPUViewOptions {
+  readonly frame?: ElectrobunRectangle;
+  readonly autoResize?: boolean;
+  readonly windowId?: number;
+  readonly startTransparent?: boolean;
+  readonly startPassthrough?: boolean;
+}
+```
+
 ### `ElectrobunWindowOptions`
 
 ```ts
@@ -18924,6 +17540,45 @@ immutable `window.sewed` implementing Sewed's `ConnectionBridge`.
 const generatePreloadScript: (port: number, token: string) => string;
 ```
 
+### `GpuWindow`
+
+Electrobun-specific native Dawn/WebGPU window (requires `ElectrobunContext`).
+
+```ts
+const GpuWindow: {
+    make: (options?: ElectrobunGpuWindowOptions) => Effect.Effect<GpuWindowHandle, SewedError, ElectrobunContext | Scope.Scope>;
+};
+```
+
+### `GpuWindowHandle`
+
+Scoped handle for an Electrobun native Dawn/WebGPU window (`ElectrobunContext`).
+
+```ts
+interface GpuWindowHandle {
+  readonly id: number;
+  readonly wgpuViewId: number;
+  readonly ptr: Effect.Effect<unknown, SewedError, ElectrobunContext>;
+  readonly show: Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly showInactive: Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly hide: Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly activate: Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly close: Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setTitle: (title: string) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setFullScreen: (
+    fullScreen: boolean,
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setAlwaysOnTop: (
+    alwaysOnTop: boolean,
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setFrame: (
+    frame: ElectrobunRectangle,
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly frame: Effect.Effect<ElectrobunRectangle, SewedError, ElectrobunContext>;
+  readonly awaitClosed: Effect.Effect<void, never, ElectrobunContext>;
+}
+```
+
 ### `makeDriver`
 
 Builds a scoped `DesktopDriver` over an `ElectrobunModule` (real Electrobun 2.x or a test double).
@@ -18948,6 +17603,12 @@ const run: <E>(program: Effect.Effect<unknown, E, DesktopContext | ElectrobunCon
 interface RunOptions extends ElectrobunDriverOptions {
   /** Explicit `import * as Electrobun from "electrobun/main"` module; auto-imported when omitted. */
   readonly runtime?: ElectrobunModule;
+  /**
+   * Restores Bun's JIT tier-up policy to `1` via `Bun.unsafe.setJITPolicy(1)` right after the
+   * Electrobun driver finishes booting (default `true`). Pairs with `--compile-jit-policy` so
+   * one-shot startup code stays in the interpreter while steady-state RPC handlers JIT normally.
+   */
+  readonly resetJitPolicyAfterStartup?: boolean;
 }
 ```
 
@@ -18980,6 +17641,43 @@ const Updater: {
 };
 ```
 
+### `WGPUView`
+
+Electrobun-specific native WebGPU view (requires `ElectrobunContext`).
+
+```ts
+const WGPUView: {
+    make: (options?: ElectrobunWGPUViewOptions) => Effect.Effect<WGPUViewHandle, SewedError, ElectrobunContext | Scope.Scope>;
+};
+```
+
+### `WGPUViewHandle`
+
+Scoped handle for an Electrobun native WebGPU surface view (`ElectrobunContext`).
+
+```ts
+interface WGPUViewHandle {
+  readonly id: number;
+  readonly windowId: number;
+  readonly ptr: Effect.Effect<unknown, SewedError, ElectrobunContext>;
+  readonly nativeHandle: Effect.Effect<unknown, SewedError, ElectrobunContext>;
+  readonly setFrame: (
+    frame: ElectrobunRectangle,
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setTransparent: (
+    transparent: boolean,
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setAlphaBlending: (
+    enabled: boolean,
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setPassthrough: (
+    passthrough: boolean,
+  ) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly setHidden: (hidden: boolean) => Effect.Effect<void, SewedError, ElectrobunContext>;
+  readonly remove: Effect.Effect<void, SewedError, ElectrobunContext>;
+}
+```
+
 ## `@sewed/electrobun/vite`
 
 ### `electrobunAliases`
@@ -18997,6 +17695,262 @@ interface ViteAlias {
   readonly find: RegExp;
   readonly replacement: string;
 }
+```
+
+## `@sewed/electrobun/aot`
+
+### `AotBuildOptions`
+
+```ts
+interface AotBuildOptions {
+  /** Built Electrobun app bundle directory (e.g. `build/dev-linux-x64/MyApp-dev` or `MyApp.app/Contents`). */
+  readonly appDir: string;
+  /** Sewed Electrobun main entrypoint (e.g. `src/main/app.ts`). */
+  readonly entrypoint: string;
+  /**
+   * AOT mode:
+   * - `"compile"` (default): compiles the native launcher and Sewed main entrypoint into a single
+   *   native executable with embedded JavaScriptCore bytecode (`bun build --compile --bytecode --format=esm`).
+   * - `"bytecode"`: compiles the main entrypoint to precompiled `.jsc` bytecode (`bun build --target=bun --bytecode --format=cjs`)
+   *   inside `Resources/app/bun/` for Electrobun's default launcher.
+   * - `"native"`: compiles using Bun's native machine-code AOT compiler (`bun build --compile --aot`),
+   *   resolving package `"aot"` TypeScript exports directly (requires Bun with `--aot` support).
+   */
+  readonly mode?: AotMode;
+  /** Path to `.hutch/devkit` for mapping `electrobun/*` imports during AOT builds (default `".hutch/devkit"`). */
+  readonly devkitRoot?: string;
+  /** Optional map of output filename (e.g. `"worker.cjs"`) to source entrypoint, AOT-compiled to `.cjs` + `.cjs.jsc` in `Resources/app/bun/`. */
+  readonly workers?: Readonly<Record<string, string>>;
+  /** Optional map of output filename (e.g. `"utility.cjs"`) to source entrypoint, AOT-compiled to `.cjs` + `.cjs.jsc` in `Resources/app/bun/`. */
+  readonly utilities?: Readonly<Record<string, string>>;
+  /** Explicit Bun binary path; defaults to the bundle's own `bin/bun` or `MacOS/bun` so bytecode ABI matches exactly. */
+  readonly bunPath?: string;
+  /** Output executable name in `"compile"` and `"native"` modes (defaults to `"launcher"` or `"launcher.exe"` on Windows). */
+  readonly binaryName?: string;
+  /** Remove `bin/bun`, `Resources/main.js`, and `Resources/app/bun/index.js` after standalone compilation succeeds (default `true`). */
+  readonly pruneInterpreter?: boolean;
+  /** Remove Electrobun's optional updater/uninstaller tools (`Resources/uninstall`, `bin/zig-zstd`, `bin/bspatch`, ~26 MB on Linux) for apps that distribute externally (default `false`). */
+  readonly pruneUpdaterTools?: boolean;
+  /** Optional relative filenames inside `Resources/app/bun/` to delete after compiling sidecar workers/utilities (e.g. stale `.mjs` sources replaced by AOT `.cjs` + `.cjs.jsc`). */
+  readonly pruneBundleAssets?: readonly string[];
+  /** Minify bundled code before compilation (default `true`). */
+  readonly minify?: boolean;
+  /** Optional Bun `--bytecode-depth` value (used in `"compile"` and `"bytecode"` modes). */
+  readonly bytecodeDepth?: number;
+  /** Optional Bun `--bytecode-order` profile files for PGO bytecode layout (used in `"compile"` mode). */
+  readonly bytecodeOrder?: readonly string[];
+  /** Optional Bun `--compile-jit-policy` multiplier (used in `"compile"` mode; paired with automatic `Bun.unsafe.setJITPolicy(1)` after startup). */
+  readonly jitPolicy?: number;
+  /** Enable runtime `.env` autoloading in standalone executables (default `false` -> passes `--no-compile-autoload-dotenv`). */
+  readonly autoloadDotenv?: boolean;
+  /** Enable runtime `bunfig.toml` autoloading in standalone executables (default `false` -> passes `--no-compile-autoload-bunfig`). */
+  readonly autoloadBunfig?: boolean;
+  /** Enable runtime `tsconfig.json` autoloading in standalone executables (default `false`). */
+  readonly autoloadTsconfig?: boolean;
+  /** Enable runtime `package.json` autoloading in standalone executables (default `false`). */
+  readonly autoloadPackageJson?: boolean;
+  /** Retain deprecated mutable setters on bundled ESM namespace objects (default `false` -> passes `--no-deprecated-namespace-object-setters`). */
+  readonly deprecatedNamespaceSetters?: boolean;
+  /** Enable Bun AOT binary trimming (`--trim`, plus optional `allow`, `remove`, `locales`) in `"native"` mode. */
+  readonly trim?: boolean | AotTrimOptions;
+  /** Optional Bun native AOT PGO order files (`--aot-order=...`) in `"native"` mode. */
+  readonly aotOrder?: readonly string[];
+  /** Record native AOT startup order (`--aot-record-order`) in `"native"` mode. */
+  readonly aotRecordOrder?: boolean;
+  /** Optional Bun native AOT hardening passes (`--aot-harden=...`) in `"native"` mode. */
+  readonly aotHarden?: readonly AotHardenOption[];
+  /** Emit Bun native AOT compiler diagnostics (`--explain` or `--explain=<mode>`) in `"native"` mode. */
+  readonly explain?: boolean | AotExplainMode;
+  /** Disallow `eval`/`new Function` code generation (`--disallow-code-generation-from-strings` or `=strict`) in `"native"` mode. */
+  readonly disallowCodeGenerationFromStrings?: boolean | "strict";
+  /** Working directory for resolving relative paths (default `process.cwd()`). */
+  readonly cwd?: string;
+}
+```
+
+### `AotBuildResult`
+
+```ts
+interface AotBuildResult {
+  readonly mode: AotMode;
+  readonly appDir: string;
+  readonly outputPath: string;
+  readonly outputBytes: number;
+  readonly compiledAssets: readonly string[];
+  readonly prunedFiles: readonly string[];
+}
+```
+
+### `AotExplainMode`
+
+```ts
+type AotExplainMode = "text" | "json" | "guards" | "allocations" | "forms" | "trim";
+```
+
+### `AotHardenOption`
+
+```ts
+type AotHardenOption = "proof-checks" | "ignore-told-ranges";
+```
+
+### `AotMode`
+
+```ts
+type AotMode = "compile" | "bytecode" | "native";
+```
+
+### `AotTrimOptions`
+
+```ts
+interface AotTrimOptions {
+  /** Keep specific features/builtins that `--trim` would otherwise strip. */
+  readonly allow?: readonly string[];
+  /** Explicitly strip specific features/builtins under `--trim`. */
+  readonly remove?: readonly string[];
+  /** Restrict bundled ICU/Intl locales (e.g. `"en"` or `"en,pt-BR"`). */
+  readonly locales?: string;
+}
+```
+
+### `buildAot`
+
+AOT-compiles a built Electrobun application using the bundle's own Bun binary so JavaScriptCore
+bytecode ABI always matches the shipped runtime.
+
+Supports both `"compile"` (single standalone native executable with embedded ESM bytecode via
+`bun build --compile --bytecode --format=esm`, eliminating `bin/bun`, `Resources/main.js`, and
+`Resources/app/bun/index.js`) and `"bytecode"` (precompiled `.jsc` bytecode in `Resources/app/bun/`).
+
+```ts
+const buildAot: (options: AotBuildOptions) => AotBuildResult;
+```
+
+### `buildStandaloneCompileArgs`
+
+Builds the `bun build` argument list for standalone `"compile"` (JSC bytecode AOT) and
+`"native"` (machine-code AOT) modes. Exported for deterministic inspection and testing.
+
+```ts
+const buildStandaloneCompileArgs: (params: {
+    readonly mode: "compile" | "native";
+    readonly bunBinary: string;
+    readonly tsconfigPath: string;
+    readonly launcherPath: string;
+    readonly entryStubPath: string;
+    readonly outfile: string;
+    readonly options: AotBuildOptions;
+    readonly cwd: string;
+}) => readonly string[];
+```
+
+### `BundleLayout`
+
+```ts
+interface BundleLayout {
+  readonly appDir: string;
+  readonly binDir: string;
+  readonly resourcesDir: string;
+  readonly bunDir: string;
+  readonly bundledBun: string;
+  readonly defaultBinaryName: string;
+}
+```
+
+### `checkAot`
+
+Runs `bun check --aot` against a Sewed Electrobun entrypoint to verify Bun native AOT
+compatibility and optionally report `--explain` diagnostics. Returns `supported: false` cleanly
+on Bun versions that do not ship `bun check --aot` yet.
+
+```ts
+const checkAot: (options: CheckAotOptions) => CheckAotResult;
+```
+
+### `CheckAotOptions`
+
+```ts
+interface CheckAotOptions {
+  /** Sewed Electrobun main entrypoint to analyze with `bun check --aot`. */
+  readonly entrypoint: string;
+  /** Optional path to `.hutch/devkit` for mapping `electrobun/*` imports (default `".hutch/devkit"`). */
+  readonly devkitRoot?: string;
+  /** Explicit Bun binary path (default `"bun"`). */
+  readonly bunPath?: string;
+  /** Optional `--explain` mode for AOT diagnostics. */
+  readonly explain?: boolean | AotExplainMode;
+  /** Working directory for resolving relative paths (default `process.cwd()`). */
+  readonly cwd?: string;
+}
+```
+
+### `CheckAotResult`
+
+```ts
+interface CheckAotResult {
+  readonly ok: boolean;
+  readonly supported: boolean;
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+```
+
+### `generateAotLauncherSource`
+
+Generates the minimal native FFI launcher source used by `bun build --compile --bytecode`
+to start `libElectrobunCore` on the main OS thread while running the AOT-compiled Sewed
+entrypoint in its embedded Worker.
+
+```ts
+const generateAotLauncherSource: (workerSpecifier: string) => string;
+```
+
+### `recordBytecodeOrder`
+
+Records a Bun PGO bytecode order file (`BUN_BYTECODE_ORDER_OUT`) from a compiled Electrobun
+AOT executable without entering the native GUI event loop (whose C++ `_exit(0)` bypasses
+Bun's exit flush). Pass the resulting file to `buildAot({ bytecodeOrder: [result.outputPath] })`.
+
+```ts
+const recordBytecodeOrder: (options: RecordBytecodeOrderOptions) => RecordBytecodeOrderResult;
+```
+
+### `RecordBytecodeOrderOptions`
+
+```ts
+interface RecordBytecodeOrderOptions {
+  /** Path to the compiled Electrobun AOT executable (e.g. `result.outputPath` from `buildAot`). */
+  readonly binaryPath: string;
+  /** Destination path for the recorded Bun PGO bytecode order file. */
+  readonly outputPath: string;
+  /** Startup sampling duration in milliseconds before the launcher flushes the order file (default `800`). */
+  readonly durationMs?: number;
+  /** Maximum wall-clock timeout in milliseconds for the recording process (default `15000`). */
+  readonly timeoutMs?: number;
+  /** Optional extra environment variables passed to the recording process. */
+  readonly env?: Readonly<Record<string, string>>;
+  /** Working directory for resolving relative paths (default `process.cwd()`). */
+  readonly cwd?: string;
+}
+```
+
+### `RecordBytecodeOrderResult`
+
+```ts
+interface RecordBytecodeOrderResult {
+  readonly outputPath: string;
+  readonly bytes: number;
+  readonly entries: number;
+}
+```
+
+### `resolveBundleLayout`
+
+Resolves the binary, Resources, and `app/bun` directories inside a built Electrobun app bundle
+on Linux, Windows, and macOS (`.app` or `.app/Contents`).
+
+```ts
+const resolveBundleLayout: (appDir: string) => BundleLayout;
 ```
 
 ## `@sewed/react`
@@ -19347,6 +18301,23 @@ type SewedViteRuntime = "electron" | "electrobun";
 
 ## `@sewed/devtools`
 
+### `assertHealthy`
+
+Fails with `SewedError({ code: "Limit" })` when `snapshot` exceeds any configured health budget.
+
+```ts
+const assertHealthy: (snapshot: Snapshot, budget?: HealthBudget) => Effect.Effect<void, SewedError>;
+```
+
+### `checkHealth`
+
+Evaluates a headless DevTools snapshot against explicit latency, blocking, memory, and leak budgets.
+Useful in automated tests, CI gates, and agent health checks.
+
+```ts
+const checkHealth: (snapshot: Snapshot, budget?: HealthBudget) => HealthReport;
+```
+
 ### `Handle`
 
 ```ts
@@ -19361,10 +18332,35 @@ interface Handle {
 ```ts
 interface Health {
   readonly runtimes: readonly Diagnostics.RuntimeSample[];
+  readonly runtimeStats: readonly RuntimeStats[];
+  readonly blocking: readonly Diagnostics.BlockingEvent[];
+  readonly memory: readonly MemorySummary[];
+  readonly leaks: readonly LeakWarning[];
   readonly queues: readonly Diagnostics.QueueSample[];
   readonly dropped: number;
   readonly evicted: number;
   readonly complete: boolean;
+}
+```
+
+### `HealthBudget`
+
+```ts
+interface HealthBudget {
+  readonly maxRendererBlockingMs?: number;
+  readonly maxMainBlockingMs?: number;
+  readonly maxEventLoopP99Ms?: number;
+  readonly maxLeaks?: number;
+  readonly maxHeapGrowthBytes?: number;
+}
+```
+
+### `HealthReport`
+
+```ts
+interface HealthReport {
+  readonly ok: boolean;
+  readonly violations: readonly string[];
 }
 ```
 
@@ -19376,10 +18372,56 @@ const layer: (options?: Options & {
 }) => Layer.Layer<never, SewedError, MainContext>;
 ```
 
+### `LeakKind`
+
+```ts
+type LeakKind =
+  | "renderer-blocking"
+  | "main-blocking"
+  | "stuck-request"
+  | "queue-backlog"
+  | "memory-growth"
+  | "resource-pressure";
+```
+
+### `LeakWarning`
+
+```ts
+interface LeakWarning {
+  readonly kind: LeakKind;
+  readonly severity: "warning" | "error";
+  readonly runtime: Diagnostics.Placement["runtime"];
+  readonly runtimeId: string;
+  readonly message: string;
+  readonly recommendation: string;
+  readonly spanName?: string;
+  readonly binding?: string;
+  readonly scriptUrl?: string;
+  readonly durationMs?: number;
+  readonly bytes?: number;
+}
+```
+
 ### `make`
 
 ```ts
 const make: (options?: Options) => Effect.Effect<Handle, SewedError, MainContext | Scope.Scope>;
+```
+
+### `MemorySummary`
+
+```ts
+interface MemorySummary extends Diagnostics.Placement {
+  readonly sampleCount: number;
+  readonly initialHeapUsedBytes: number;
+  readonly latestHeapUsedBytes: number;
+  readonly peakHeapUsedBytes: number;
+  readonly heapGrowthBytes: number;
+  readonly latestRssBytes?: number;
+  readonly peakRssBytes?: number;
+  readonly latestArrayBuffersBytes?: number;
+  readonly peakArrayBuffersBytes?: number;
+}
 ```
 
 ### `Options`
@@ -19387,6 +18429,25 @@ const make: (options?: Options) => Effect.Effect<Handle, SewedError, MainContext
 ```ts
 interface Options {
   readonly capacity?: number;
+  readonly intervalMs?: number;
+  readonly blockingThresholdMs?: number;
+  readonly memoryIntervalMs?: number;
+  readonly stuckRequestMs?: number;
+}
+```
+
+### `RuntimeStats`
+
+```ts
+interface RuntimeStats extends Diagnostics.Placement {
+  readonly sampleCount: number;
+  readonly latestDelayMs: number;
+  readonly p50DelayMs: number;
+  readonly p95DelayMs: number;
+  readonly p99DelayMs: number;
+  readonly maxDelayMs: number;
+  readonly blockingCount: number;
+  readonly maxBlockingMs: number;
 }
 ```
 
@@ -20219,6 +19280,102 @@ const captureTool: (target: Capturable, options?: CaptureToolOptions) => Layer.L
 ```ts
 interface CaptureToolOptions {
   /** MCP tool name. Defaults to `"capture_window"`. */
+  readonly name?: string;
+  /** Human-readable tool description shown to MCP clients. */
+  readonly description?: string;
+  /** Optional display title for the tool. */
+  readonly title?: string;
+}
+```
+
+### `DiagnosticsQueryOptions`
+
+```ts
+const DiagnosticsQueryOptions: Schema.Struct<{
+    readonly runtime: Schema.optionalKey<Schema.Literals<readonly ["main", "renderer", "worker", "utility", "unknown"]>>;
+    readonly includeSpans: Schema.optionalKey<Schema.Boolean>;
+    readonly maxBlocking: Schema.optionalKey<Schema.Int>;
+    readonly maxSpans: Schema.optionalKey<Schema.Int>;
+}>;
+type DiagnosticsQueryOptions = typeof DiagnosticsQueryOptions.Type;
+```
+
+### `DiagnosticsSnapshotLike`
+
+Minimal structural snapshot shape satisfied by `@sewed/devtools`'s `Handle`.
+
+```ts
+interface DiagnosticsSnapshotLike {
+  readonly capturedAt: number;
+  readonly capacity: number;
+  readonly diagnostics: {
+    readonly owners: readonly unknown[];
+    readonly bindings: readonly unknown[];
+    readonly requests: readonly unknown[];
+    readonly resources: readonly unknown[];
+    readonly transfers: readonly unknown[];
+    readonly dropped: number;
+    readonly resourceDropped: number;
+    readonly transferDropped: number;
+    readonly complete: boolean;
+    readonly closed: boolean;
+  };
+  readonly spans: readonly {
+    readonly runtime?: string;
+  }[];
+  readonly evictedSpans: number;
+  readonly droppedTraceEvents: number;
+  readonly health: {
+    readonly runtimes: readonly {
+      readonly runtime?: string;
+    }[];
+    readonly runtimeStats?: readonly {
+      readonly runtime?: string;
+    }[];
+    readonly blocking?: readonly {
+      readonly runtime?: string;
+    }[];
+    readonly memory?: readonly {
+      readonly runtime?: string;
+    }[];
+    readonly leaks?: readonly {
+      readonly runtime?: string;
+    }[];
+    readonly queues: readonly {
+      readonly runtime?: string;
+    }[];
+    readonly dropped: number;
+    readonly evicted: number;
+    readonly complete: boolean;
+  };
+}
+```
+
+### `DiagnosticsSource`
+
+Structural handle matching `@sewed/devtools`'s `DevTools.Handle`.
+
+```ts
+interface DiagnosticsSource {
+  readonly snapshot: Effect.Effect<DiagnosticsSnapshotLike>;
+}
+```
+
+### `diagnosticsTool`
+
+Registers an opt-in read-only MCP tool backed by `@sewed/devtools` that exposes per-runtime
+event-loop histograms, renderer/main blocking offenders (LoAF, rAF drops, slow Effect turns),
+memory growth, queue pressure, and leak warnings directly to connected AI agents.
+
+```ts
+const diagnosticsTool: (source: DiagnosticsSource, options?: DiagnosticsToolOptions) => Layer.Layer<never, never, McpServer.McpServer | MainContext>;
+```
+
+### `DiagnosticsToolOptions`
+
+```ts
+interface DiagnosticsToolOptions {
+  /** MCP tool name. Defaults to `"runtime_health"`. */
   readonly name?: string;
   /** Human-readable tool description shown to MCP clients. */
   readonly description?: string;

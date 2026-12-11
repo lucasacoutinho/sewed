@@ -85,6 +85,17 @@ test("Testing.desktop supports App.decide quit veto and Window.Close veto", asyn
         yield* win.awaitClosed;
         assert.equal(yield* win.closed, true);
         assert.equal((yield* App.windows).length, 0);
+
+        const defaultEntry = yield* App.renderer();
+        assert.equal(defaultEntry.url.href, "memory://renderer/index.html");
+        const namedEntry = yield* App.renderer("settings");
+        assert.equal(namedEntry.url.href, "memory://renderer/settings/index.html");
+        const badEntry = yield* Effect.flip(App.renderer("../escape"));
+        assert.equal(badEntry.code, "Protocol");
+        const assetUrl = yield* App.asset("worker.mjs");
+        assert.equal(assetUrl.protocol, "file:");
+        const badAsset = yield* Effect.flip(App.asset("../escape.mjs"));
+        assert.equal(badAsset.code, "Protocol");
       }),
     ).pipe(Effect.provide(memory.layer)),
   );

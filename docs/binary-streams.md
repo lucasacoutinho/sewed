@@ -236,8 +236,8 @@ each part too. Size `maxBytes` so that four times it fits the receiving process.
 
 A message larger than 1 MiB is encoded into a buffer of its own, which the packet
 keeps and no later message reuses. The encoder's shared buffer, which serves every
-other message in the process, grows for a message under 1 MiB and is not released after it:
-about 4 MiB after a message just under that size (msgpackr grows its buffer fourfold).
+other message in the process, grows in powers of two for messages up to 1 MiB and resets
+to its initial 16 KiB slab whenever a larger pack completes.
 
 A packet that is valid MessagePack but not the one encoding of its value — a value holding an
 own `__proto__` key is the ordinary case — is decoded a second time, more slowly: about 2.8×
@@ -267,8 +267,9 @@ document, frame, session and binding before opening it. Workers and utility
 processes use their existing private ports, including dependency relays. A JSON
 binding rejects binary frames, and a binary binding rejects JSON frames.
 
-The wire format uses Effect's pinned MessagePack implementation with independent
-records and structural RPC codecs. Packets own their encoded bytes and relays
+The wire format uses Sewed's built-in pure-TypeScript canonical MessagePack codec with
+independent records, zero external runtime dependencies, and structural RPC codecs. Packets own
+their encoded bytes and relays
 validate complete packets before forwarding them. Any value `JSON.parse` can produce
 arrives as it was sent, including an object with a `"__proto__"` key: the key
 arrives as an own, enumerable property, exactly as `JSON.parse` makes it, and no
@@ -288,10 +289,8 @@ extension payload — an odd byte length, not a whole number of code units — l
 packet unparseable and ends the connection, the fate of any packet no part of which can be
 read; a well-formed string sent as the extension instead parses and fails only the canonical
 check, so it fails just its own call, as installment 8's policy for an unattributable packet
-already draws that line. The extension is registered with msgpackr for the whole JavaScript
-realm, so an application's own msgpackr extension needs another type code. The JSON protocol
+already draws that line. Because the codec is self-contained inside `@sewed/core`, it registers
+no global realm-wide extensions and needs no native addons or runtime code generation. The JSON protocol
 carries such a string exactly too:
-`JSON.stringify` escapes it. Finding such strings costs one walk over each message before it
-is encoded, and again when a received packet is checked. Measured in Node 26, the walk is
-under 0.1 ms for a 12 MiB `Binary.Bytes` field and about 2.4 ms for a 13 MiB answer of
-63,000 small objects: about 30% of encoding that answer and 7% of decoding it.
+`JSON.stringify` escapes it. Well-formed strings encode directly in a single pass without an extra
+pre-scan or intermediate wrapper allocation.

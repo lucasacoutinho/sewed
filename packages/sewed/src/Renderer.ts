@@ -1,4 +1,4 @@
-import { Context, Deferred, Effect, Schema } from "effect";
+import { Context, Deferred, Effect, Scheduler, Schema } from "effect";
 import type { Scope } from "effect";
 import { clientContext, makeBound, type Bound, type Declaration } from "./Binding.ts";
 import { ClientContext, RendererContext, rendererIdentity } from "./RuntimeContext.ts";
@@ -209,6 +209,9 @@ const connect = (entry: Entry) =>
                     close: () => raw.close(),
                     subscribe: (receive, onClose) =>
                       raw.subscribe(receive, (reason) => onClose(toClosedError(reason))),
+                    ...(raw.binaryHeadroom === undefined
+                      ? {}
+                      : { binaryHeadroom: raw.binaryHeadroom }),
                   };
                 },
                 catch: (cause) =>
@@ -412,31 +415,109 @@ const connect = (entry: Entry) =>
     return { runtime, hello, bridge };
   });
 
+/**
+ * Browser macrotask scheduler backed by `MessageChannel`. Unlike `setTimeout(fn, 0)` (which
+ * browsers clamp to 4ms after nested calls) and `queueMicrotask` (which can starve WebSocket/IPC
+ * flushes and paint), `MessageChannel` yields cleanly to I/O and rendering with sub-100us latency.
+ */
+const makeBrowserScheduler = (): {
+  readonly scheduler: Scheduler.Scheduler;
+  readonly close: () => void;
+} => {
+  const channel = new MessageChannel();
+  const queue: Array<() => void> = [];
+  let head = 0;
+  let scheduled = false;
+  let closed = false;
+  channel.port1.onmessage = () => {
+    scheduled = false;
+    const end = queue.length;
+    while (head < end) {
+      const task = queue[head]!;
+      queue[head++] = undefined!;
+      task();
+    }
+    if (head < queue.length) {
+      if (!closed && !scheduled) {
+        scheduled = true;
+        channel.port2.postMessage(undefined);
+      }
+    } else {
+      queue.length = 0;
+      head = 0;
+    }
+  };
+  const scheduler = new Scheduler.MixedScheduler("async", (task) => {
+    let cancelled = false;
+    queue.push(() => {
+      if (!cancelled) task();
+    });
+    if (!scheduled && !closed) {
+      scheduled = true;
+      channel.port2.postMessage(undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  });
+  return {
+    scheduler,
+    close: () => {
+      closed = true;
+      channel.port1.onmessage = null;
+      channel.port1.close();
+      channel.port2.close();
+    },
+  };
+};
+
 export const run = <E>(
   entry: Entry,
   setup: Effect.Effect<unknown, E, RendererContext | ClientContext | Scope.Scope>,
-) =>
-  Effect.runFork(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { runtime, hello, bridge } = yield* connect(entry);
-        const program = Effect.gen(function* () {
-          yield* setup;
-          yield* Effect.callback<void>((resume) => {
-            const unload = () => resume(Effect.void);
-            window.addEventListener("pagehide", unload, { once: true });
-            return Effect.sync(() => window.removeEventListener("pagehide", unload));
-          });
-        }).pipe(
-          Tracing.instrument,
-          Effect.provideService(ClientContext, runtime),
-          Effect.provideService(OwnerContext, { id: hello.runtimeId }),
+) => {
+  const browserScheduler =
+    !("setImmediate" in globalThis) && typeof MessageChannel === "function"
+      ? makeBrowserScheduler()
+      : undefined;
+  const root = Effect.scoped(
+    Effect.gen(function* () {
+      if (browserScheduler !== undefined) {
+        yield* Effect.addFinalizer(() => Effect.sync(browserScheduler.close));
+      }
+      const { runtime, hello, bridge } = yield* connect(entry);
+      const program = Effect.gen(function* () {
+        yield* setup;
+        yield* Effect.callback<void>((resume) => {
+          const unload = () => resume(Effect.void);
+          window.addEventListener("pagehide", unload, { once: true });
+          return Effect.sync(() => window.removeEventListener("pagehide", unload));
+        });
+      }).pipe(
+        Tracing.instrument,
+        Effect.provideService(ClientContext, runtime),
+        Effect.provideService(OwnerContext, { id: hello.runtimeId }),
+      );
+      if (hello.tracing) {
+        const diagnostics = RendererDiagnostics.forward(bridge, hello.session);
+        const stopBlockingMonitor = Tracing.startRendererBlockingMonitor(diagnostics.emit, {
+          runtime: "renderer",
+          threadId: 0,
+          runtimeId: hello.runtimeId,
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            stopBlockingMonitor();
+            diagnostics.close();
+          }),
         );
-        if (hello.tracing) {
-          const diagnostics = RendererDiagnostics.forward(bridge, hello.session);
-          yield* Effect.addFinalizer(() => Effect.sync(diagnostics.close));
-          yield* program.pipe(Effect.provideService(Sink, diagnostics));
-        } else yield* program;
-      }),
-    ).pipe(Effect.provideService(RendererContext, rendererIdentity)),
+        yield* program.pipe(Effect.provideService(Sink, diagnostics));
+      } else yield* program;
+    }),
+  ).pipe(Effect.provideService(RendererContext, rendererIdentity));
+
+  return Effect.runFork(
+    browserScheduler === undefined
+      ? root
+      : root.pipe(Effect.provideService(Scheduler.Scheduler, browserScheduler.scheduler)),
   );
+};

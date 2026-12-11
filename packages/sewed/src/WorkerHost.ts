@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { Worker as NodeWorker } from "node:worker_threads";
 import { Deferred, Effect, Exit, Match, Schema, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
@@ -17,6 +18,47 @@ import {
 
 export { entry } from "./Worker.ts";
 export type { Definition, Entry } from "./Worker.ts";
+
+const INLINE_WORKER_BOOTSTRAP = `
+const { parentPort, workerData } = require("node:worker_threads");
+const fail = (message) => {
+  if (parentPort) {
+    parentPort.postMessage({ _tag: "Failed", message });
+    parentPort.close();
+  }
+  process.exitCode = 1;
+};
+const start = (loaded) => {
+  const boot = globalThis[Symbol.for("sewed/internal/worker-boot/v1")];
+  if (typeof boot !== "function") {
+    fail("Worker entry must default-export Worker.define(...)");
+    return;
+  }
+  boot(loaded);
+};
+const url = workerData.url;
+if (typeof url === "string" && url.startsWith("file:") && url.endsWith(".cjs")) {
+  try {
+    const { fileURLToPath } = require("node:url");
+    start(require(fileURLToPath(url)));
+  } catch (cause) {
+    fail(cause instanceof Error ? cause.message : String(cause));
+  }
+} else {
+  import(url)
+    .then(start)
+    .catch((cause) => fail(cause instanceof Error ? cause.message : String(cause)));
+}
+`;
+
+const resolveSiblingWorkerEntry = (): URL | undefined => {
+  try {
+    const url = new URL("./internal/worker-entry.js", import.meta.url);
+    return url.protocol === "file:" && existsSync(url) ? url : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 export interface Handle<Rpcs extends Rpc.Any> extends Owner<Rpcs> {
   readonly shutdown: Effect.Effect<void, SewedError, MainContext>;
@@ -50,16 +92,19 @@ export const spawn = <
       let dead = false;
       const worker = yield* Effect.acquireRelease(
         Effect.try({
-          try: () =>
-            new NodeWorker(new URL("./internal/worker-entry.js", import.meta.url), {
-              workerData: {
-                url: entry.url.href,
-                ownerId: id,
-                diagnostics: diagnostics !== undefined,
-                tracing: diagnostics?.tracing ?? false,
-                bindings: bindings.map(({ slot, ownerId }) => ({ key: slot.key, ownerId })),
-              } satisfies typeof WorkerData.Type,
-            }),
+          try: () => {
+            const payload = {
+              url: entry.url.href,
+              ownerId: id,
+              diagnostics: diagnostics !== undefined,
+              tracing: diagnostics?.tracing ?? false,
+              bindings: bindings.map(({ slot, ownerId }) => ({ key: slot.key, ownerId })),
+            } satisfies typeof WorkerData.Type;
+            const entryUrl = resolveSiblingWorkerEntry();
+            return entryUrl !== undefined
+              ? new NodeWorker(entryUrl, { workerData: payload })
+              : new NodeWorker(INLINE_WORKER_BOOTSTRAP, { eval: true, workerData: payload });
+          },
           catch: (cause) =>
             new SewedError({ code: "Startup", message: "Could not start worker", cause }),
         }),

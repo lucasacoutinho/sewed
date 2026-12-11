@@ -26,35 +26,38 @@
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
+      "aot": "./src/index.ts",
       "import": "./lib/index.js"
     },
     "./desktop": {
       "types": "./lib/desktop.d.ts",
+      "aot": "./src/desktop.ts",
       "import": "./lib/desktop.js"
     },
     "./main": {
       "types": "./lib/main.d.ts",
+      "aot": "./src/main.ts",
       "import": "./lib/main.js"
     },
     "./worker": {
       "types": "./lib/WorkerApi.d.ts",
+      "aot": "./src/WorkerApi.ts",
       "import": "./lib/WorkerApi.js"
     },
     "./utility": {
       "types": "./lib/UtilityApi.d.ts",
+      "aot": "./src/UtilityApi.ts",
       "import": "./lib/UtilityApi.js"
     },
     "./testing": {
       "types": "./lib/Testing.d.ts",
+      "aot": "./src/Testing.ts",
       "import": "./lib/Testing.js"
     },
     "./preload": "./lib/preload.cjs"
   },
   "publishConfig": {
     "access": "public"
-  },
-  "dependencies": {
-    "msgpackr": "^2.1.4"
   },
   "devDependencies": {
     "effect": "4.1.6",

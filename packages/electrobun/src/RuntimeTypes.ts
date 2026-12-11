@@ -77,6 +77,93 @@ export type ElectrobunMenuItemConfig =
       readonly submenu?: ElectrobunMenuItemConfig[];
     };
 
+export interface ElectrobunBrowserViewOptions {
+  readonly url?: string | null;
+  readonly html?: string | null;
+  readonly preload?: string | null;
+  readonly viewsRoot?: string | null;
+  readonly allowedProtocols?: { readonly views?: boolean; readonly appData?: boolean };
+  readonly renderer?: "native" | "cef";
+  readonly partition?: string | null;
+  readonly frame?: ElectrobunRectangle;
+  readonly hostWebviewId?: number;
+  readonly autoResize?: boolean;
+  readonly windowId?: number;
+  readonly navigationRules?: string | null;
+  readonly sandbox?: boolean;
+  readonly startTransparent?: boolean;
+  readonly startPassthrough?: boolean;
+  readonly spellCheck?: boolean;
+}
+
+export interface ElectrobunGpuWindowOptions {
+  readonly title?: string;
+  readonly frame?: {
+    readonly x?: number;
+    readonly y?: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly styleMask?: Record<string, boolean>;
+  readonly titleBarStyle?: "hidden" | "hiddenInset" | "default";
+  readonly transparent?: boolean;
+  readonly activate?: boolean;
+  readonly trafficLightOffset?: ElectrobunPoint;
+}
+
+export interface ElectrobunGpuWindow {
+  readonly id: number;
+  readonly wgpuViewId: number;
+  readonly ptr: unknown;
+  title: string;
+  setTitle(title: string): void;
+  close(): void;
+  requestClose(): void;
+  activate(): void;
+  show(): void;
+  showInactive(): void;
+  hide(): void;
+  isVisible(): boolean;
+  minimize(): void;
+  unminimize(): void;
+  isMinimized(): boolean;
+  maximize(): void;
+  unmaximize(): void;
+  isMaximized(): boolean;
+  setFullScreen(fullScreen: boolean): void;
+  isFullScreen(): boolean;
+  setAlwaysOnTop(alwaysOnTop: boolean): void;
+  isAlwaysOnTop(): boolean;
+  setPosition(x: number, y: number): void;
+  center?(): void;
+  setSize?(width: number, height: number): void;
+  setFrame?(x: number, y: number, width: number, height: number): void;
+  getFrame?(): ElectrobunRectangle;
+  on?(name: string, handler: (event: unknown) => void): void;
+}
+
+export interface ElectrobunWGPUViewOptions {
+  readonly frame?: ElectrobunRectangle;
+  readonly autoResize?: boolean;
+  readonly windowId?: number;
+  readonly startTransparent?: boolean;
+  readonly startPassthrough?: boolean;
+}
+
+export interface ElectrobunWGPUView {
+  readonly id: number;
+  readonly windowId: number;
+  readonly ptr: unknown;
+  readonly isRemoved: boolean;
+  setFrame(x: number, y: number, width: number, height: number): void;
+  setTransparent(transparent: boolean): void;
+  setAlphaBlending(enabled: boolean): void;
+  setPassthrough(passthrough: boolean): void;
+  setHidden(hidden: boolean): void;
+  getNativeHandle(): unknown;
+  remove(): void;
+}
+
 export interface ElectrobunBrowserView {
   readonly id: number;
   readonly windowId: number;
@@ -281,6 +368,9 @@ export interface ElectrobunUpdater {
 /** Structural contract matching `import * as Electrobun from "electrobun/main"`. */
 export interface ElectrobunModule {
   readonly BrowserWindow: new (options?: ElectrobunWindowOptions) => ElectrobunBrowserWindow;
+  readonly BrowserView?: new (options?: ElectrobunBrowserViewOptions) => ElectrobunBrowserView;
+  readonly GpuWindow?: new (options?: ElectrobunGpuWindowOptions) => ElectrobunGpuWindow;
+  readonly WGPUView?: new (options?: ElectrobunWGPUViewOptions) => ElectrobunWGPUView;
   readonly Tray: new (options?: {
     readonly title?: string;
     readonly image?: string;

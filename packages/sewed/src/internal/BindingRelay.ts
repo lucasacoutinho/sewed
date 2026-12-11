@@ -38,6 +38,7 @@ const relay = (source: Connection, factory: ConnectionFactory) =>
               close();
             }
           },
+          ...(source.binaryHeadroom === undefined ? {} : { binaryHeadroom: source.binaryHeadroom }),
         });
         return yield* Deferred.await(closed);
       }

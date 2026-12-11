@@ -6,9 +6,9 @@ Sewed lets you write one desktop application against `@sewed/core/desktop`, `@se
 
 Sewed preserves host placement in the Effect type system:
 
-- Portable desktop operations in `@sewed/core/desktop` (`App`, `BrowserWindow`, `WindowControls`, `Dialog`, `Tray`, `Screen`, `GlobalShortcut`, `Clipboard`, `Shell`, `Notification`, `Session`, `Cookies`, `Worker`, `Utility`, `Capability`, `host`) require `DesktopContext` (`MainContext | DesktopHost`).
-- Chromium-only operations in `@sewed/electron` (`Session.fromPath`, `SafeStorage`, `Protocol`, `CommandLine`, `Gpu`, `BaseWindow`, `WebContentsView`, `DesktopCapturer`, `TouchBar`) require `ElectronContext`.
-- Electrobun-only operations in `@sewed/electrobun` (`Updater`, `Screen.captureRegion`, `Dock`, `BuildConfig`) require `ElectrobunContext`.
+- Portable desktop operations in `@sewed/core/desktop` (`App`, `BrowserWindow`, `WindowControls`, `Dialog`, `Tray`, `Screen`, `GlobalShortcut`, `Clipboard`, `Shell`, `Notification`, `Session`, `Cookies`, `Worker`, `Utility`, `Capability`, `host`, including `webContents.capture`, `webContents.downloads`, `webContents.find`/`findNext`, and zoom) require `DesktopContext` (`MainContext | DesktopHost`).
+- Chromium-only operations in `@sewed/electron` (`Session.fromPath`, `SafeStorage`, `Protocol`, `CommandLine`, `Gpu`, `BaseWindow`, `WebContentsView`, `DesktopCapturer`, `NativeTheme`, `PowerMonitor`, `TouchBar`, `GuestView`, etc.) require `ElectronContext`.
+- Electrobun-only operations in `@sewed/electrobun` (`Updater`, `Screen.captureRegion`, `Dock`, `BuildConfig`, `GpuWindow`, `WGPUView`, `BrowserView`) require `ElectrobunContext`.
 
 Calling an Electron-only API inside a program passed to `@sewed/electrobun`'s `run`, or an Electrobun-only API inside a program passed to `@sewed/electron`'s `run`, fails at compile time.
 
@@ -16,54 +16,104 @@ Calling an Electron-only API inside a program passed to `@sewed/electrobun`'s `r
 
 ```ts
 import { Effect } from "effect";
-import { Binding, Renderer } from "@sewed/core";
-import { App, BrowserWindow, Capability, WindowControls, Worker } from "@sewed/core/desktop";
+import { Binding } from "@sewed/core";
+import { App, BrowserWindow, Capability, WindowControls } from "@sewed/core/desktop";
 
-export const makeProgram = (entryUrl: URL) =>
-  Effect.gen(function* () {
-    const win = yield* BrowserWindow.make({ title: "Sewed", width: 960, height: 640 });
-    const controls = yield* Capability.serve(WindowControls.capability).pipe(
-      Effect.provide(WindowControls.native(win)),
-    );
-    yield* win.webContents.load(
-      Renderer.entry(entryUrl, { bindings: [WindowControls.capability.slot] }),
-      {
-        bindings: [Binding.to(WindowControls.capability.slot, controls)],
-      },
-    );
+export const program = Effect.gen(function* () {
+  const win = yield* BrowserWindow.make({ title: "Sewed", width: 960, height: 640 });
+  const controls = yield* Capability.serve(WindowControls.capability).pipe(
+    Effect.provide(WindowControls.native(win)),
+  );
+  const entry = yield* App.renderer({ bindings: [WindowControls.capability.slot] });
+  yield* win.webContents.load(entry, {
+    bindings: [Binding.to(WindowControls.capability.slot, controls)],
   });
+});
 ```
 
-## Booting on Electron
+`App.renderer` resolves `SEWED_RENDERER_URL` in dev mode, `../renderer/index.html` on Electron, `views://mainview/index.html` on Electrobun, and `memory://renderer/index.html` on `Testing.desktop()`. For named multi-window surfaces, call `App.renderer("settings", { bindings })`. For worker threads and utility processes, use `App.asset("worker")` so each host resolves its bundled asset directory without branching in application code.
+
+## Booting on Electron or Electrobun
+
+Both hosts share the exact same `run(program, options?)` entrypoint — switching runtimes changes only the package import:
 
 ```ts
+// Electron
 import { run } from "@sewed/electron";
-import { makeProgram } from "./program.js";
+import { program } from "./program.js";
 
-const url = process.env.SEWED_RENDERER_URL
-  ? new URL(process.env.SEWED_RENDERER_URL)
-  : new URL("../renderer/index.html", import.meta.url);
-
-run([], makeProgram(url));
+run(program);
 ```
-
-Electron's `App.run` in `@sewed/core/main` also provides `DesktopHost` and `ElectronContext`, so existing Electron entrypoints continue working without changes and with zero hot-path overhead.
-
-## Booting on Electrobun 2.x
 
 ```ts
-import * as ElectrobunSdk from "electrobun/main";
+// Electrobun 2.x
 import { run } from "@sewed/electrobun";
-import { makeProgram } from "./program.js";
+import { program } from "./program.js";
 
-const url = process.env.SEWED_RENDERER_URL
-  ? new URL(process.env.SEWED_RENDERER_URL)
-  : new URL("views://mainview/index.html");
-
-run(makeProgram(url), { runtime: ElectrobunSdk });
+run(program);
 ```
 
-Pass `{ runtime: ElectrobunSdk }` so Hutch's bundler resolves `"electrobun/main"` from `.hutch/devkit`. Renderers use the exact same `Renderer.run` and `@sewed/react` hooks; `@sewed/electrobun` injects a preload script that connects over a per-window authenticated binary and text loopback WebSocket (`127.0.0.1`), carrying Sewed's `Binary.protocol` MessagePack frames without base64 overhead.
+Both `run` functions accept optional host options in the second argument:
+
+- On `@sewed/electron`: `run(program, { declarations, renderers, assetsDir })` (Electron's existing `App.run` in `@sewed/core/main` also provides `DesktopHost` and `ElectronContext` with zero hot-path overhead).
+- On `@sewed/electrobun`: `run(program, { renderers, assetsDir, renderer, dialogs, appInfo, runtime })`. `@sewed/electrobun` auto-loads `"electrobun/main"` from `.hutch/devkit` lazily when `run` starts, injects a preload script that connects over a per-window authenticated binary and text loopback WebSocket (`127.0.0.1`), and carries Sewed's `Binary.protocol` MessagePack frames without base64 overhead.
+
+Sewed's `Worker.spawn` and `Utility.spawn` self-bootstrap standalone bundled entries without needing `node_modules` inside the app bundle.
+
+## AOT compilation for Electrobun
+
+Electrobun 2.x bundles Bun 1.4+, which supports ahead-of-time JavaScriptCore bytecode compilation (`--bytecode`) and single-executable compilation (`--compile --bytecode --format=esm`). Every Sewed package ships `"aot"` TypeScript source exports in `package.json`, and `@sewed/core` uses a built-in pure-TypeScript canonical MessagePack codec with zero external runtime dependencies, no `new Function`, and no native addons, preparing bundles for both Bun 1.4 bytecode AOT and Bun's native machine-code AOT (`--aot` / `--trim`).
+
+`@sewed/electrobun/aot` compiles your Electrobun bundle with its own shipped Bun binary so bytecode ABI always matches, and disables runtime `.env`/`bunfig.toml` autoloading and deprecated namespace setters by default:
+
+```ts
+import { buildAot, checkAot, recordBytecodeOrder } from "@sewed/electrobun/aot";
+
+// Mode "compile" (default): compiles launcher + Sewed main into one native executable
+// with embedded ESM bytecode and removes bin/bun, Resources/main.js, and bun/index.js.
+const initial = buildAot({
+  appDir: "build/dev-linux-x64/MyApp-dev",
+  entrypoint: "src/main/app.ts",
+  workers: { "worker.cjs": "src/worker/clock.ts" },
+  utilities: { "utility.cjs": "src/utility/indexer.ts" },
+  pruneUpdaterTools: true, // Optional: strips ~26 MB of updater binaries if you distribute externally
+});
+
+// Optional PGO bytecode layout + startup JIT deferral:
+// recordBytecodeOrder samples hot startup functions headless without hitting Electrobun's C++ _exit(0),
+// and Electrobun.run automatically restores Bun.unsafe.setJITPolicy(1) once the driver boots.
+const profile = recordBytecodeOrder({
+  binaryPath: initial.outputPath,
+  outputPath: ".sewed/startup.order",
+});
+buildAot({
+  appDir: "build/dev-linux-x64/MyApp-dev",
+  entrypoint: "src/main/app.ts",
+  bytecodeOrder: [profile.outputPath],
+  jitPolicy: 8,
+  // Optional: set bytecodeDepth: 1 to shrink binary size by ~1.5 MB at a small startup parse cost.
+});
+
+// Mode "bytecode": keeps Electrobun's launcher and compiles main + workers/utilities
+// to precompiled .jsc bytecode in Resources/app/bun/.
+buildAot({
+  mode: "bytecode",
+  appDir: "build/dev-linux-x64/MyApp-dev",
+  entrypoint: "src/main/app.ts",
+});
+
+// Mode "native" (Bun releases with --aot): native machine-code AOT + runtime trimming + bun check --aot.
+const check = checkAot({ entrypoint: "src/main/app.ts" });
+if (check.supported && check.ok) {
+  buildAot({
+    mode: "native",
+    appDir: "build/dev-linux-x64/MyApp-dev",
+    entrypoint: "src/main/app.ts",
+    trim: { locales: "en" },
+    disallowCodeGenerationFromStrings: "strict",
+  });
+}
+```
 
 ## Testing portable programs without a native host
 

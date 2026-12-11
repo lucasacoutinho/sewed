@@ -17,6 +17,7 @@ import type * as SessionStorage from "./SessionStorage.ts";
 import type { SewedError } from "./SewedError.ts";
 import type * as Tray from "./Tray.ts";
 import type * as Utility from "./Utility.ts";
+import type * as WebContents from "./WebContents.ts";
 import type * as ClipboardPolicy from "./internal/ClipboardPolicy.ts";
 import type * as CookiePolicy from "./internal/CookiePolicy.ts";
 import type * as NotificationPolicy from "./internal/NotificationPolicy.ts";
@@ -52,6 +53,32 @@ export interface WindowOptions {
   readonly session?: SessionHandle;
 }
 
+/** Portable download progress and completion event emitted by a window's web contents. */
+export type DownloadEvent =
+  | {
+      readonly kind: "started";
+      readonly url: string;
+      readonly filename?: string;
+      readonly totalBytes?: number;
+    }
+  | {
+      readonly kind: "progress";
+      readonly url: string;
+      readonly receivedBytes: number;
+      readonly totalBytes?: number;
+    }
+  | {
+      readonly kind: "completed";
+      readonly url: string;
+      readonly path?: string;
+      readonly totalBytes?: number;
+    }
+  | {
+      readonly kind: "failed";
+      readonly url: string;
+      readonly error: string;
+    };
+
 /** Portable web contents surface attached to a `WindowHandle`. */
 export interface WebContentsHandle extends WindowControlsCore.Contents<MainContext> {
   readonly load: <Keys extends string, const B extends readonly Bound<Keys>[] = []>(
@@ -60,6 +87,10 @@ export interface WebContentsHandle extends WindowControlsCore.Contents<MainConte
   ) => Effect.Effect<void, SewedError, MainContext>;
   readonly reload: Effect.Effect<void, SewedError, MainContext>;
   readonly url: Effect.Effect<string, SewedError, MainContext>;
+  readonly capture: (
+    options?: WebContents.CaptureOptions,
+  ) => Effect.Effect<WebContents.Capture, SewedError, MainContext>;
+  readonly downloads: Stream.Stream<DownloadEvent, SewedError, MainContext>;
   readonly setNavigationRules: (
     rules: readonly string[],
   ) => Effect.Effect<void, SewedError, MainContext>;
@@ -166,6 +197,8 @@ export interface DockOperations {
 export interface AppDriver {
   readonly info: Effect.Effect<Application.Info, SewedError, MainContext>;
   readonly path: (name: Application.PathName) => Effect.Effect<string, SewedError, MainContext>;
+  readonly rendererUrl: (name?: string) => Effect.Effect<URL, SewedError, MainContext>;
+  readonly assetUrl: (assetPath: string) => Effect.Effect<URL, SewedError, MainContext>;
   readonly quit: Effect.Effect<void, SewedError, MainContext>;
   readonly exit: (code: number) => Effect.Effect<never, SewedError, MainContext>;
   readonly terminate: (code: number) => never;

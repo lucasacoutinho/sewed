@@ -42,6 +42,8 @@ export const forward = (bridge: Bridge, session: string) => {
         case "RuntimeSample":
         case "QueueSample":
         case "QueueClosed":
+        case "BlockingEvent":
+        case "MemorySample":
           if (pending.length < 256) pending.push(event);
           else dropped++;
           flush();

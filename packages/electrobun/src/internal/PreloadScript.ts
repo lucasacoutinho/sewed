@@ -62,6 +62,21 @@ export const createWebSocketBridge = (
   const pending = new Map<number, PendingRequest>();
   const channels = new Map<number, ChannelEntry>();
   const channelById = new Map<string, number>();
+  let lastChan = -1;
+  let lastEntry: ChannelEntry | undefined;
+  let txScratch = new Uint8Array(16 * 1024 + 3);
+  const maxScratchBytes = 256 * 1024 + 3;
+
+  const lookupChannel = (chan: number): ChannelEntry | undefined => {
+    if (chan === lastChan && lastEntry !== undefined && !lastEntry.closed) return lastEntry;
+    const entry = channels.get(chan);
+    if (entry !== undefined && !entry.closed) {
+      lastChan = chan;
+      lastEntry = entry;
+      return entry;
+    }
+    return undefined;
+  };
 
   const failAll = (reason: SewedError) => {
     for (const waiter of pending.values()) waiter.reject(reason);
@@ -74,6 +89,8 @@ export const createWebSocketBridge = (
     }
     channels.clear();
     channelById.clear();
+    lastChan = -1;
+    lastEntry = undefined;
     session = undefined;
   };
 
@@ -94,12 +111,20 @@ export const createWebSocketBridge = (
       ws.addEventListener("message", (event) => {
         const data = event.data;
         if (typeof data === "string") {
-          if (data.startsWith("D:")) {
-            const sep = data.indexOf(":", 2);
-            if (sep < 3) return;
-            const chan = Number(data.slice(2, sep));
-            const entry = channels.get(chan);
-            if (entry === undefined || entry.closed) return;
+          if (data.length > 3 && data.charCodeAt(0) === 68 && data.charCodeAt(1) === 58) {
+            let sep = 2;
+            let chan = 0;
+            const len = data.length;
+            while (sep < len) {
+              const code = data.charCodeAt(sep);
+              if (code === 58) break;
+              if (code < 48 || code > 57) return;
+              chan = chan * 10 + (code - 48);
+              sep++;
+            }
+            if (sep < 3 || sep >= len) return;
+            const entry = lookupChannel(chan);
+            if (entry === undefined) return;
             const payload = data.slice(sep + 1);
             if (entry.receive !== undefined) entry.receive(payload);
             else entry.pending.push(payload);
@@ -158,8 +183,8 @@ export const createWebSocketBridge = (
           const bytes = new Uint8Array(data);
           if (bytes.byteLength < 3 || bytes[0] !== BINARY_DATA_TAG) return;
           const chan = (bytes[1] ?? 0) | ((bytes[2] ?? 0) << 8);
-          const entry = channels.get(chan);
-          if (entry === undefined || entry.closed) return;
+          const entry = lookupChannel(chan);
+          if (entry === undefined) return;
           const payload = bytes.subarray(3);
           if (entry.receive !== undefined) entry.receive(payload);
           else entry.pending.push(new Uint8Array(payload));
@@ -249,19 +274,48 @@ export const createWebSocketBridge = (
         entry.onClose?.(new SewedError({ code: "Closed", message: "Binding connection closed" }));
       };
 
+      const textPrefix = `D:${chan}:`;
+      const chanLo = chan & 0xff;
+      const chanHi = (chan >> 8) & 0xff;
+
       const connection: Connection = {
+        binaryHeadroom: 3,
         send(wire) {
           if (entry.closed || socket === undefined || socket.readyState !== WS.OPEN)
             throw new SewedError({ code: "Closed", message: "Binding connection closed" });
           if (typeof wire === "string") {
-            socket.send(`D:${chan}:${wire}`);
+            socket.send(`${textPrefix}${wire}`);
           } else {
-            const frame = new Uint8Array(3 + wire.byteLength);
-            frame[0] = BINARY_DATA_TAG;
-            frame[1] = chan & 0xff;
-            frame[2] = (chan >> 8) & 0xff;
-            frame.set(wire, 3);
-            socket.send(frame);
+            if (
+              wire.byteOffset === 3 &&
+              wire.buffer instanceof ArrayBuffer &&
+              wire.buffer.byteLength === wire.byteLength + 3
+            ) {
+              const framed = new Uint8Array(wire.buffer, 0, wire.byteLength + 3);
+              if (framed[0] === 0 && framed[1] === 0 && framed[2] === 0) {
+                framed[0] = BINARY_DATA_TAG;
+                framed[1] = chanLo;
+                framed[2] = chanHi;
+                socket.send(framed);
+                return;
+              }
+            }
+            const total = 3 + wire.byteLength;
+            if (total <= maxScratchBytes) {
+              if (txScratch.byteLength < total) txScratch = new Uint8Array(total);
+              txScratch[0] = BINARY_DATA_TAG;
+              txScratch[1] = chanLo;
+              txScratch[2] = chanHi;
+              txScratch.set(wire, 3);
+              socket.send(txScratch.subarray(0, total));
+            } else {
+              const frame = new Uint8Array(total);
+              frame[0] = BINARY_DATA_TAG;
+              frame[1] = chanLo;
+              frame[2] = chanHi;
+              frame.set(wire, 3);
+              socket.send(frame);
+            }
           }
         },
         subscribe(receive, onClose) {
@@ -334,9 +388,20 @@ export const generatePreloadScript = (port: number, token: string): string =>
   let nextId = 1;
   let session;
   let observing = false;
+  let prefetchedHello;
+  let helloCalled = false;
   const pending = new Map();
   const channels = new Map();
   const channelById = new Map();
+  let lastChan = -1;
+  let lastCh;
+  let txScratch = new Uint8Array(16387);
+  const lookup = (chan) => {
+    if (chan === lastChan && lastCh && !lastCh.closed) return lastCh;
+    const ch = channels.get(chan);
+    if (ch && !ch.closed) { lastChan = chan; lastCh = ch; return ch; }
+    return undefined;
+  };
   const makeError = (code, message) => {
     const err = new Error(message);
     err._tag = "SewedError";
@@ -344,6 +409,7 @@ export const generatePreloadScript = (port: number, token: string): string =>
     return err;
   };
   const failAll = (err) => {
+    prefetchedHello = undefined;
     for (const w of pending.values()) w.reject(err);
     pending.clear();
     for (const c of channels.values()) {
@@ -354,7 +420,17 @@ export const generatePreloadScript = (port: number, token: string): string =>
     }
     channels.clear();
     channelById.clear();
+    lastChan = -1;
+    lastCh = undefined;
     session = undefined;
+  };
+  const sendControl = (s, payload) => {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      try { s.send("C:" + JSON.stringify({ ...payload, id })); }
+      catch { pending.delete(id); reject(makeError("Closed", "Renderer socket closed")); }
+    });
   };
   const ensure = () => {
     if (ws && ws.readyState === 1) return Promise.resolve(ws);
@@ -364,15 +440,33 @@ export const generatePreloadScript = (port: number, token: string): string =>
       s.binaryType = "arraybuffer";
       ws = s;
       let settled = false;
-      s.addEventListener("open", () => { settled = true; resolve(s); });
+      s.addEventListener("open", () => {
+        settled = true;
+        resolve(s);
+        if (!helloCalled && !session && typeof location === "object" && location.href !== "about:blank") {
+          const href = location.href;
+          const promise = sendControl(s, { t: "hello", pageUrl: href });
+          promise.catch(() => {});
+          prefetchedHello = { href, promise };
+        }
+      });
       s.addEventListener("message", (ev) => {
         const d = ev.data;
         if (typeof d === "string") {
-          if (d.startsWith("D:")) {
-            const sep = d.indexOf(":", 2);
-            if (sep < 3) return;
-            const ch = channels.get(Number(d.slice(2, sep)));
-            if (!ch || ch.closed) return;
+          if (d.length > 3 && d.charCodeAt(0) === 68 && d.charCodeAt(1) === 58) {
+            let sep = 2;
+            let chan = 0;
+            const len = d.length;
+            while (sep < len) {
+              const code = d.charCodeAt(sep);
+              if (code === 58) break;
+              if (code < 48 || code > 57) return;
+              chan = chan * 10 + (code - 48);
+              sep++;
+            }
+            if (sep < 3 || sep >= len) return;
+            const ch = lookup(chan);
+            if (!ch) return;
             const body = d.slice(sep + 1);
             if (ch.receive) ch.receive(body); else ch.pending.push(body);
             return;
@@ -405,8 +499,8 @@ export const generatePreloadScript = (port: number, token: string): string =>
         if (d instanceof ArrayBuffer) {
           const bytes = new Uint8Array(d);
           if (bytes.byteLength < 3 || bytes[0] !== 1) return;
-          const ch = channels.get(bytes[1] | (bytes[2] << 8));
-          if (!ch || ch.closed) return;
+          const ch = lookup(bytes[1] | (bytes[2] << 8));
+          if (!ch) return;
           const view = bytes.subarray(3);
           if (ch.receive) ch.receive(view); else ch.pending.push(new Uint8Array(view));
         }
@@ -423,18 +517,18 @@ export const generatePreloadScript = (port: number, token: string): string =>
     });
     return opening;
   };
-  const req = async (payload) => {
-    const s = await ensure();
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      try { s.send("C:" + JSON.stringify(Object.assign({}, payload, { id }))); }
-      catch { pending.delete(id); reject(makeError("Closed", "Renderer socket closed")); }
-    });
-  };
+  const req = async (payload) => sendControl(await ensure(), payload);
   const bridge = Object.freeze({
     kind: "connection",
     async hello() {
+      helloCalled = true;
+      const prefetched = prefetchedHello;
+      prefetchedHello = undefined;
+      if (prefetched && prefetched.href === location.href && ws && ws.readyState === 1) {
+        const reply = await prefetched.promise;
+        if (reply.result && typeof reply.result.session === "string") session = reply.result.session;
+        return reply.result;
+      }
       failAll(makeError("Closed", "Renderer reconnecting"));
       const reply = await req({ t: "hello", pageUrl: location.href });
       if (reply.result && typeof reply.result.session === "string") session = reply.result.session;
@@ -459,17 +553,41 @@ export const generatePreloadScript = (port: number, token: string): string =>
         }
         if (entry.onClose) entry.onClose(makeError("Closed", "Binding closed"));
       };
+      const textPrefix = "D:" + chan + ":";
+      const chanLo = chan & 255;
+      const chanHi = (chan >> 8) & 255;
       return {
+        binaryHeadroom: 3,
         send(wire) {
           if (entry.closed || !ws || ws.readyState !== 1) throw makeError("Closed", "Binding closed");
-          if (typeof wire === "string") { ws.send("D:" + chan + ":" + wire); }
+          if (typeof wire === "string") { ws.send(textPrefix + wire); }
           else {
-            const frame = new Uint8Array(3 + wire.byteLength);
-            frame[0] = 1;
-            frame[1] = chan & 255;
-            frame[2] = (chan >> 8) & 255;
-            frame.set(wire, 3);
-            ws.send(frame);
+            if (wire.byteOffset === 3 && wire.buffer instanceof ArrayBuffer && wire.buffer.byteLength === wire.byteLength + 3) {
+              const framed = new Uint8Array(wire.buffer, 0, wire.byteLength + 3);
+              if (framed[0] === 0 && framed[1] === 0 && framed[2] === 0) {
+                framed[0] = 1;
+                framed[1] = chanLo;
+                framed[2] = chanHi;
+                ws.send(framed);
+                return;
+              }
+            }
+            const total = 3 + wire.byteLength;
+            if (total <= 262147) {
+              if (txScratch.byteLength < total) txScratch = new Uint8Array(total);
+              txScratch[0] = 1;
+              txScratch[1] = chanLo;
+              txScratch[2] = chanHi;
+              txScratch.set(wire, 3);
+              ws.send(txScratch.subarray(0, total));
+            } else {
+              const frame = new Uint8Array(total);
+              frame[0] = 1;
+              frame[1] = chanLo;
+              frame[2] = chanHi;
+              frame.set(wire, 3);
+              ws.send(frame);
+            }
           }
         },
         subscribe(receive, onClose) {
@@ -501,4 +619,7 @@ export const generatePreloadScript = (port: number, token: string): string =>
     },
   });
   Object.defineProperty(window, "sewed", { value: bridge, configurable: false, writable: false });
+  if (typeof location === "object" && location.href !== "about:blank") {
+    ensure().catch(() => {});
+  }
 })();`;

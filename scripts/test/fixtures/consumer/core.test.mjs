@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { test } from "node:test";
 import { threadId } from "node:worker_threads";
 import { Effect } from "effect";
@@ -9,12 +8,14 @@ import "@sewed/core/utility";
 import { absent } from "./absent.mjs";
 import { Protocol } from "./protocol.mjs";
 
-test("dependency isolation sees private package dependencies", () => {
-  assert.throws(() => import.meta.resolve("msgpackr"), { code: "ERR_MODULE_NOT_FOUND" });
-  assert.ok(createRequire(import.meta.resolve("@sewed/core")).resolve("msgpackr"));
-  assert.throws(() => absent({ packages: ["msgpackr"], entries: ["@sewed/core"] }), {
+test("core has no private runtime dependencies and absent detects installed peers", () => {
+  assert.throws(() => absent({ packages: ["effect"], entries: ["@sewed/core"] }), {
     code: "ERR_ASSERTION",
-    message: /Missing expected exception: msgpackr/,
+    message: /Missing expected exception: effect/,
+  });
+  absent({
+    packages: ["msgpackr", "electron", "react", "react-dom", "@sewed/react"],
+    entries: ["@sewed/core"],
   });
 });
 

@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Cause, Deferred, Effect, Exit, Queue, Schema, Scope, Stream } from "effect";
 import {
   Application,
@@ -9,6 +12,7 @@ import {
   GlobalShortcut,
   Menu,
   Notification,
+  Renderer,
   Screen,
   SessionStorage,
   SewedError,
@@ -20,6 +24,7 @@ import type { Image, Launch, WebContents } from "@sewed/core";
 import {
   DesktopBridge,
   type DesktopDriver,
+  type DownloadEvent,
   type MenuHandle,
   type SessionHandle,
   type TrayHandle,
@@ -36,7 +41,11 @@ import type {
   ElectrobunSessionInstance,
   ElectrobunStorageType,
 } from "../RuntimeTypes.ts";
-import { startLoopbackServer, type LoopbackServer } from "./LoopbackServer.ts";
+import {
+  startLoopbackServer,
+  startLoopbackServerSync,
+  type LoopbackServer,
+} from "./LoopbackServer.ts";
 import {
   applyItemUpdate,
   readItemState,
@@ -46,25 +55,52 @@ import {
 } from "./MenuTranslate.ts";
 import { generatePreloadScript } from "./PreloadScript.ts";
 
-const decodeOpenOptions = Schema.decodeUnknownSync(Dialog.OpenOptions);
-const decodeSaveOptions = Schema.decodeUnknownSync(Dialog.SaveOptions);
-const decodeMessageOptions = Schema.decodeUnknownSync(Dialog.MessageOptions);
-const decodePathName = Schema.decodeUnknownSync(Application.PathName);
-const decodeExitCode = Schema.decodeUnknownSync(Application.ExitCode);
-const decodeClipboardFormat = Schema.decodeUnknownSync(Clipboard.Format);
-const decodeClipboardContent = Schema.decodeUnknownSync(Clipboard.Content);
-const decodeCookieFilter = Schema.decodeUnknownSync(Cookies.Filter);
-const decodeCookieDetails = Schema.decodeUnknownSync(Cookies.Details);
-const decodeClearOptions = Schema.decodeUnknownSync(SessionStorage.ClearOptions);
-const decodeClearData = Schema.decodeUnknownSync(SessionStorage.ClearData);
-const decodeAccelerator = Schema.decodeUnknownSync(GlobalShortcut.Accelerator);
-const decodeAppMenuOptions = Schema.decodeUnknownSync(Menu.ApplicationOptions);
-const decodeDockMenuOptions = Schema.decodeUnknownSync(Menu.DockOptions);
-const decodePopupMenuOptions = Schema.decodeUnknownSync(Menu.PopupOptions);
-const decodeTrayOptions = Schema.decodeUnknownSync(Tray.Options);
-const decodeTrayMenuOptions = Schema.decodeUnknownSync(Tray.MenuOptions);
-const decodeBoundsUpdate = Schema.decodeUnknownSync(WindowControls.BoundsUpdate);
-const decodeNotificationOptions = Schema.decodeUnknownSync(Notification.Options);
+const lazyDecode = <S extends Schema.Codec<unknown, unknown>>(
+  schema: S,
+): ((input: unknown) => S["Type"]) => {
+  let decode: ((input: unknown) => S["Type"]) | undefined;
+  return (input) => {
+    if (decode === undefined) decode = Schema.decodeUnknownSync(schema);
+    return decode(input);
+  };
+};
+
+const decodeOpenOptions = lazyDecode(Dialog.OpenOptions);
+const decodeSaveOptions = lazyDecode(Dialog.SaveOptions);
+const decodeMessageOptions = lazyDecode(Dialog.MessageOptions);
+const decodePathName = lazyDecode(Application.PathName);
+const decodeExitCode = lazyDecode(Application.ExitCode);
+const decodeClipboardFormat = lazyDecode(Clipboard.Format);
+const decodeClipboardContent = lazyDecode(Clipboard.Content);
+const decodeCookieFilter = lazyDecode(Cookies.Filter);
+const decodeCookieDetails = lazyDecode(Cookies.Details);
+const decodeClearOptions = lazyDecode(SessionStorage.ClearOptions);
+const decodeClearData = lazyDecode(SessionStorage.ClearData);
+const decodeAccelerator = lazyDecode(GlobalShortcut.Accelerator);
+const decodeAppMenuOptions = lazyDecode(Menu.ApplicationOptions);
+const decodeDockMenuOptions = lazyDecode(Menu.DockOptions);
+const decodePopupMenuOptions = lazyDecode(Menu.PopupOptions);
+const decodeTrayOptions = lazyDecode(Tray.Options);
+const decodeTrayMenuOptions = lazyDecode(Tray.MenuOptions);
+const decodeBoundsUpdate = lazyDecode(WindowControls.BoundsUpdate);
+const decodeNotificationOptions = lazyDecode(Notification.Options);
+
+const readPngDimensions = (
+  bytes: Uint8Array,
+): { readonly width: number; readonly height: number } | undefined => {
+  if (
+    bytes.byteLength < 24 ||
+    bytes[0] !== 0x89 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x4e ||
+    bytes[3] !== 0x47
+  )
+    return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const width = view.getUint32(16, false);
+  const height = view.getUint32(20, false);
+  return width > 0 && height > 0 ? { width, height } : undefined;
+};
 
 const protocolError = (message: string, cause?: unknown) =>
   new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
@@ -122,8 +158,11 @@ const makeBroadcaster = <A>(label: string) => {
   const limitError = () =>
     new SewedError({ code: "Limit", message: `${label} observer queue is full` });
   return {
+    hasObservers() {
+      return !closed && queues.size > 0;
+    },
     publish(value: A) {
-      if (closed) return;
+      if (closed || queues.size === 0) return;
       for (const queue of queues) {
         if (!Queue.offerUnsafe(queue, value))
           Queue.failCauseUnsafe(queue, Cause.fail(limitError()));
@@ -155,6 +194,10 @@ const makeBroadcaster = <A>(label: string) => {
 export interface ElectrobunDriverOptions {
   /** Override `renderer` ("native" or "cef") passed to `new BrowserWindow(...)`. */
   readonly renderer?: "native" | "cef";
+  /** Optional explicit renderer URL overrides keyed by surface name (e.g. `"main"`). */
+  readonly renderers?: Readonly<Record<string, URL | string>>;
+  /** Optional base directory for `App.asset(...)` worker/utility resolution (defaults to `Resources/app/bun/`). */
+  readonly assetsDir?: string;
   /** Optional custom `saveFileDialog` implementation when the Electrobun runtime omits one. */
   readonly dialogs?: {
     readonly save?: (options: Dialog.SaveOptions) => Promise<Dialog.SaveResult>;
@@ -185,6 +228,7 @@ export const makeDriver = (
   Effect.gen(function* () {
     const driverScope = yield* Effect.scope;
     const emitter = emitterOf(runtime);
+    let readyServer: LoopbackServer | undefined;
     let serverPromise: Promise<LoopbackServer> | undefined;
     let shuttingDown = false;
     let appMenuHeld = false;
@@ -210,8 +254,26 @@ export const makeDriver = (
     >();
     const sessions = new Map<string, SessionHandle>();
 
+    const ensureServerSync = (): LoopbackServer | undefined => {
+      if (readyServer !== undefined) return readyServer;
+      if (serverPromise !== undefined) return undefined;
+      const started = startLoopbackServerSync();
+      if (started !== undefined) {
+        readyServer = started;
+        serverPromise = Promise.resolve(started);
+      }
+      return started;
+    };
+
     const ensureServer = (): Promise<LoopbackServer> => {
-      if (serverPromise === undefined) serverPromise = startLoopbackServer();
+      const syncServer = ensureServerSync();
+      if (syncServer !== undefined) return Promise.resolve(syncServer);
+      if (serverPromise === undefined) {
+        serverPromise = startLoopbackServer().then((started) => {
+          readyServer = started;
+          return started;
+        });
+      }
       return serverPromise;
     };
 
@@ -246,6 +308,7 @@ export const makeDriver = (
     };
 
     const onReopen = () => {
+      if (!activations.hasObservers()) return;
       activations.publish({
         hasVisibleWindows: [...liveWindows.values()].some(({ native }) => native.isVisible()),
       });
@@ -266,7 +329,9 @@ export const makeDriver = (
         activations.finish();
         windowsCreated.finish();
         willQuit.finish();
-        if (serverPromise !== undefined) {
+        if (readyServer !== undefined) {
+          yield* Effect.promise(() => readyServer!.close());
+        } else if (serverPromise !== undefined) {
           const activeServer = yield* Effect.promise(() => serverPromise!.catch(() => undefined));
           if (activeServer !== undefined) yield* Effect.promise(() => activeServer.close());
         }
@@ -720,13 +785,19 @@ export const makeDriver = (
           Effect.try({
             try: () => {
               const cfg = runtime.BuildConfig?.getSync();
+              let locale = "en-US";
+              try {
+                locale = Intl.DateTimeFormat().resolvedOptions().locale;
+              } catch {
+                // Trimmed ICU/locale builds may omit Intl locale data.
+              }
               return {
                 name: options.appInfo?.name ?? "Electrobun",
                 version: options.appInfo?.version ?? "0.0.0",
-                locale: Intl.DateTimeFormat().resolvedOptions().locale,
+                locale,
                 localeCountryCode: "",
-                systemLocale: Intl.DateTimeFormat().resolvedOptions().locale,
-                preferredLanguages: [Intl.DateTimeFormat().resolvedOptions().locale],
+                systemLocale: locale,
+                preferredLanguages: [locale],
                 packaged: cfg?.isPackaged ?? false,
                 appPath: process.cwd(),
                 hardwareAcceleration: true,
@@ -742,6 +813,95 @@ export const makeDriver = (
               try: () => resolvePath(decodePathName(name)),
               catch: (cause) =>
                 cause instanceof SewedError ? cause : protocolError("Invalid path name", cause),
+            }),
+          ),
+        rendererUrl: (name = "main") =>
+          Effect.andThen(
+            MainContext,
+            Effect.try({
+              try: () => {
+                if (
+                  name === "" ||
+                  isAbsolute(name) ||
+                  name.includes("\\") ||
+                  name.includes("\0") ||
+                  name
+                    .split("/")
+                    .some((segment) => segment === "" || segment === "." || segment === "..")
+                ) {
+                  throw protocolError(`Invalid renderer surface name: ${name}`);
+                }
+                const override = options.renderers?.[name];
+                if (override !== undefined) {
+                  return typeof override === "string" ? new URL(override) : override;
+                }
+                const envUrl = process.env["SEWED_RENDERER_URL"];
+                if (typeof envUrl === "string" && envUrl.length > 0) {
+                  const base = new URL(envUrl);
+                  if (name === "main" || name === "mainview" || name === "mainview/index.html")
+                    return base;
+                  return new URL(name.endsWith(".html") ? name : `${name}/index.html`, base);
+                }
+                const viewPath =
+                  name === "main"
+                    ? "mainview/index.html"
+                    : name.includes("/")
+                      ? name
+                      : `${name}/index.html`;
+                return Renderer.view(viewPath).url;
+              },
+              catch: (cause) =>
+                cause instanceof SewedError
+                  ? cause
+                  : protocolError("Could not resolve Electrobun renderer URL", cause),
+            }),
+          ),
+        assetUrl: (assetPath) =>
+          Effect.andThen(
+            MainContext,
+            Effect.try({
+              try: () => {
+                if (
+                  assetPath === "" ||
+                  isAbsolute(assetPath) ||
+                  assetPath.includes("\\") ||
+                  assetPath.includes("\0") ||
+                  assetPath
+                    .split("/")
+                    .some((segment) => segment === "" || segment === "." || segment === "..")
+                ) {
+                  throw protocolError(`Invalid Electrobun asset path: ${assetPath}`);
+                }
+                const bunDir = resolve(
+                  options.assetsDir ??
+                    resolve(dirname(process.execPath), "..", "Resources", "app", "bun"),
+                );
+                const bases = [bunDir, process.cwd()];
+                const hasExt = /\.[a-z0-9]+$/i.test(assetPath);
+                const candidates = hasExt
+                  ? [assetPath]
+                  : [assetPath, `${assetPath}.cjs`, `${assetPath}.mjs`, `${assetPath}.js`];
+                for (const base of bases) {
+                  for (const rel of candidates) {
+                    const target = resolve(base, rel);
+                    const check = relative(base, target);
+                    if (
+                      check !== ".." &&
+                      !check.startsWith(`..${sep}`) &&
+                      !isAbsolute(check) &&
+                      existsSync(target)
+                    ) {
+                      return pathToFileURL(target);
+                    }
+                  }
+                }
+                const target = resolve(bunDir, hasExt ? assetPath : `${assetPath}.cjs`);
+                return pathToFileURL(target);
+              },
+              catch: (cause) =>
+                cause instanceof SewedError
+                  ? cause
+                  : protocolError("Could not resolve Electrobun asset URL", cause),
             }),
           ),
         quit: Effect.andThen(
@@ -895,8 +1055,8 @@ export const makeDriver = (
             const id = `win_${randomUUID()}`;
             const parentScope = yield* Effect.scope;
             const lifetime = yield* Scope.fork(parentScope);
-            const server = yield* Effect.tryPromise({
-              try: () => ensureServer(),
+            const syncServer = yield* Effect.try({
+              try: () => ensureServerSync(),
               catch: (cause) =>
                 new SewedError({
                   code: "Startup",
@@ -904,6 +1064,17 @@ export const makeDriver = (
                   cause,
                 }),
             });
+            const server =
+              syncServer ??
+              (yield* Effect.tryPromise({
+                try: () => ensureServer(),
+                catch: (cause) =>
+                  new SewedError({
+                    code: "Startup",
+                    message: "Could not start Sewed Electrobun loopback bridge",
+                    cause,
+                  }),
+              }));
 
             let sendPacket: ((connection: string, error: string) => void) | undefined;
             const bridge = yield* DesktopBridge.make({
@@ -923,6 +1094,7 @@ export const makeDriver = (
             const zoomObservers = makeBroadcaster<WebContents.Zoom>("Electrobun zoom");
             const audioObservers = makeBroadcaster<WebContents.Audio>("Electrobun audio");
             const historyObservers = makeBroadcaster<WebContents.History>("Electrobun history");
+            const downloadObservers = makeBroadcaster<DownloadEvent>("Electrobun downloads");
             const windowRegistry = DesktopBridge.DecisionRegistry.make({
               owner: "window" as const,
             });
@@ -935,6 +1107,7 @@ export const makeDriver = (
             let focused = winOptions.show !== false;
             let currentUrl = "about:blank";
             let title = winOptions.title ?? "";
+            let lastFind: { readonly text: string; readonly matchCase: boolean } | undefined;
 
             const titleBarStyle =
               winOptions.titleBarStyle ?? (winOptions.frame === false ? "hidden" : "default");
@@ -997,7 +1170,8 @@ export const makeDriver = (
             };
 
             const publishState = () => {
-              if (!isClosed) stateObservers.publish(snapshotState());
+              if (!isClosed && stateObservers.hasObservers())
+                stateObservers.publish(snapshotState());
             };
 
             const windowCloseGate = DesktopBridge.CloseGate.make(
@@ -1024,6 +1198,7 @@ export const makeDriver = (
               zoomObservers.finish();
               audioObservers.finish();
               historyObservers.finish();
+              downloadObservers.finish();
               Effect.runForkWith(surrounding)(
                 windowCloseGate.close().pipe(Effect.andThen(Scope.close(lifetime, Exit.void))),
               );
@@ -1093,6 +1268,72 @@ export const makeDriver = (
                 currentUrl = detail;
                 bridge.navigated(true, detail);
               }
+            });
+            const downloadPayloadOf = (raw: unknown): Record<string, unknown> => {
+              const eventData = (raw as { readonly data?: unknown })?.data;
+              return isRecord(eventData) ? eventData : isRecord(raw) ? raw : {};
+            };
+            webview.on("download-started", (raw) => {
+              const d = downloadPayloadOf(raw);
+              const url = typeof d.url === "string" ? d.url : currentUrl;
+              const filename = typeof d.filename === "string" ? d.filename : undefined;
+              const totalBytes =
+                typeof d.totalBytes === "number" && Number.isFinite(d.totalBytes)
+                  ? d.totalBytes
+                  : undefined;
+              downloadObservers.publish({
+                kind: "started",
+                url,
+                ...(filename === undefined ? {} : { filename }),
+                ...(totalBytes === undefined ? {} : { totalBytes }),
+              });
+            });
+            webview.on("download-progress", (raw) => {
+              const d = downloadPayloadOf(raw);
+              const url = typeof d.url === "string" ? d.url : currentUrl;
+              const receivedBytes =
+                typeof d.receivedBytes === "number" && Number.isFinite(d.receivedBytes)
+                  ? d.receivedBytes
+                  : typeof d.progress === "number" && Number.isFinite(d.progress)
+                    ? d.progress
+                    : 0;
+              const totalBytes =
+                typeof d.totalBytes === "number" && Number.isFinite(d.totalBytes)
+                  ? d.totalBytes
+                  : undefined;
+              downloadObservers.publish({
+                kind: "progress",
+                url,
+                receivedBytes,
+                ...(totalBytes === undefined ? {} : { totalBytes }),
+              });
+            });
+            webview.on("download-completed", (raw) => {
+              const d = downloadPayloadOf(raw);
+              const url = typeof d.url === "string" ? d.url : currentUrl;
+              const path =
+                typeof d.path === "string"
+                  ? d.path
+                  : typeof d.savePath === "string"
+                    ? d.savePath
+                    : undefined;
+              const totalBytes =
+                typeof d.totalBytes === "number" && Number.isFinite(d.totalBytes)
+                  ? d.totalBytes
+                  : undefined;
+              downloadObservers.publish({
+                kind: "completed",
+                url,
+                ...(path === undefined ? {} : { path }),
+                ...(totalBytes === undefined ? {} : { totalBytes }),
+              });
+            });
+            webview.on("download-failed", (raw) => {
+              const d = downloadPayloadOf(raw);
+              const url = typeof d.url === "string" ? d.url : currentUrl;
+              const error =
+                typeof d.error === "string" && d.error.length > 0 ? d.error : "Download failed";
+              downloadObservers.publish({ kind: "failed", url, error });
             });
 
             yield* Scope.addFinalizer(
@@ -1290,6 +1531,46 @@ export const makeDriver = (
                   if (currentUrl !== "about:blank") webview.loadURL(currentUrl);
                 }),
                 url: ensureOpen("Could not read webview URL", () => webview.url ?? currentUrl),
+                capture: (captureOptions) =>
+                  ensureOpen("Could not capture window contents", () => {
+                    const frame = native.getFrame();
+                    const rect =
+                      captureOptions?.rect === undefined
+                        ? {
+                            x: Math.round(frame.x),
+                            y: Math.round(frame.y),
+                            width: Math.max(1, Math.round(frame.width)),
+                            height: Math.max(1, Math.round(frame.height)),
+                          }
+                        : {
+                            x: Math.round(frame.x + captureOptions.rect.x),
+                            y: Math.round(frame.y + captureOptions.rect.y),
+                            width: Math.max(1, Math.round(captureOptions.rect.width)),
+                            height: Math.max(1, Math.round(captureOptions.rect.height)),
+                          };
+                    const bytes = runtime.Screen.captureRegion(rect);
+                    if (bytes === null || bytes.byteLength === 0) {
+                      throw nativeError("Screen region capture returned no image data");
+                    }
+                    const png = readPngDimensions(bytes);
+                    const scaleFactor = (() => {
+                      try {
+                        const primary = runtime.Screen.getPrimaryDisplay();
+                        return Number.isFinite(primary.scaleFactor) && primary.scaleFactor > 0
+                          ? primary.scaleFactor
+                          : 1;
+                      } catch {
+                        return 1;
+                      }
+                    })();
+                    return {
+                      bytes,
+                      width: png?.width ?? rect.width,
+                      height: png?.height ?? rect.height,
+                      scaleFactor,
+                    };
+                  }),
+                downloads: downloadObservers.stream,
                 setNavigationRules: (rules) =>
                   ensureOpen("Could not set navigation rules", () => {
                     webview.setNavigationRules([...rules]);
@@ -1361,14 +1642,17 @@ export const makeDriver = (
                 }),
                 find: (text, findOptions) =>
                   Effect.gen(function* () {
+                    const matchCase = findOptions?.matchCase ?? false;
                     yield* ensureOpen("Could not search in page", () => {
+                      lastFind = { text, matchCase };
                       webview.findInPage(text, {
                         forward: findOptions?.forward ?? true,
-                        matchCase: findOptions?.matchCase ?? false,
+                        matchCase,
                       });
                     });
                     yield* Effect.addFinalizer(() =>
                       Effect.sync(() => {
+                        if (lastFind?.text === text) lastFind = undefined;
                         if (!isClosed) webview.stopFindInPage();
                       }),
                     );
@@ -1378,24 +1662,28 @@ export const makeDriver = (
                         ensureOpen("Could not step page search", () => {
                           webview.findInPage(text, {
                             forward,
-                            matchCase: findOptions?.matchCase ?? false,
+                            matchCase,
                           });
                         }),
                       stop: () =>
                         ensureOpen("Could not stop page search", () => {
+                          if (lastFind?.text === text) lastFind = undefined;
                           webview.stopFindInPage();
                         }),
                     };
                   }),
-                findNext: () =>
-                  Effect.andThen(
-                    MainContext,
-                    Effect.fail(
-                      nativeError("Use the Search handle returned by find() on Electrobun"),
-                    ),
-                  ),
+                findNext: (forward = true) =>
+                  ensureOpen("Could not step page search", () => {
+                    if (lastFind === undefined)
+                      throw protocolError("No active page search; call find() first");
+                    webview.findInPage(lastFind.text, {
+                      forward,
+                      matchCase: lastFind.matchCase,
+                    });
+                  }),
                 stopFind: () =>
                   ensureOpen("Could not stop page search", () => {
+                    lastFind = undefined;
                     webview.stopFindInPage();
                   }),
                 openDevTools: ensureOpen("Could not open DevTools", () => {
@@ -1414,7 +1702,7 @@ export const makeDriver = (
             const record = { handle, native, token: registered.token, preload, focused };
             liveWindows.set(id, record);
             if (focused) focusedWindowId = id;
-            windowsCreated.publish(windowEntryOf(id, record));
+            if (windowsCreated.hasObservers()) windowsCreated.publish(windowEntryOf(id, record));
             return handle;
           }),
       },
