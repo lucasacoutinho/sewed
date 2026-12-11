@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { resolveElectron, sewed } from "@sewed/vite";
+import { bundleElectron, resolveElectron, sewed } from "@sewed/vite";
 import { absent } from "./absent.mjs";
 
 test("the standalone Vite helper and plugin definition need no optional peers", () => {
   absent({
-    packages: ["electron", "vite", "typescript", "effect", "@sewed/core", "react"],
+    packages: ["electron", "esbuild", "vite", "typescript", "effect", "@sewed/core", "react"],
     entries: ["@sewed/vite"],
   });
   assert.equal(
@@ -17,4 +17,5 @@ test("the standalone Vite helper and plugin definition need no optional peers", 
   const plugin = sewed({ main: "src/main.mjs" });
   assert.equal(plugin.name, "sewed-vite");
   assert.equal(plugin.apply, "serve");
+  assert.equal(bundleElectron({ main: "src/main.mjs" }).apply, "build");
 });

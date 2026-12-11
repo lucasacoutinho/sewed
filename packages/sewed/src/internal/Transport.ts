@@ -408,9 +408,47 @@ const assembleBinaryChunkFrame = (
 const hasCustomToJson = (value: unknown): boolean =>
   typeof value === "bigint" ||
   typeof value === "function" ||
-  (typeof value === "object" &&
-    value !== null &&
-    typeof (value as { readonly toJSON?: unknown }).toJSON === "function");
+  (typeof value === "object" && value !== null && "toJSON" in value);
+
+// At most six bytes per escaped code unit, or 25 for a finite double.
+const scalarJsonBound = (value: unknown): number => {
+  switch (typeof value) {
+    case "string":
+      return 2 + 6 * value.length;
+    case "number":
+      return 25;
+    case "boolean":
+      return 5;
+    default:
+      return value === null ? 4 : Infinity;
+  }
+};
+
+// A single stringify is faster for small, flat records. Bound that attempt to two
+// frames even with worst-case escaping. Inspect descriptors so a retry can never
+// repeat an accessor or a nested value's custom serializer.
+const canTryWholeJson = (values: readonly unknown[], overhead: number): boolean => {
+  let budget = 2 * maxMessageBytes - overhead;
+  for (let index = 0; index < values.length; index++) {
+    const entry = Object.getOwnPropertyDescriptor(values, index);
+    if (!entry || !("value" in entry)) return false;
+    const value: unknown = entry.value;
+    if (value !== null && typeof value === "object") {
+      if ("toJSON" in value || Object.getPrototypeOf(value) !== Object.prototype) return false;
+      budget -= 3; // Braces and a comma.
+      for (const key in value) {
+        const field = Object.getOwnPropertyDescriptor(value, key);
+        if (!field || !("value" in field)) return false;
+        budget -= 4 + 6 * key.length + scalarJsonBound(field.value);
+        if (budget < 0) return false;
+      }
+    } else {
+      budget -= 1 + scalarJsonBound(value);
+    }
+    if (budget < 0) return false;
+  }
+  return true;
+};
 
 export function encodeChunks(
   chunk: ResponseChunkEncoded,
@@ -497,13 +535,15 @@ export function* encodeChunks(
     yield { message: encode({ ...chunk, values }, encoding), final: true };
     return;
   }
-  const whole = JSON.stringify(chunk);
-  if (whole !== undefined && !exceedsByteLimit(whole, maxMessageBytes)) {
-    yield { message: whole, final: true };
-    return;
-  }
   const prefix = `{"_tag":"Chunk","requestId":${JSON.stringify(chunk.requestId)},"values":[`;
   const overhead = sizeOf(prefix) + 2;
+  if (canTryWholeJson(chunk.values, overhead)) {
+    const whole = JSON.stringify(chunk);
+    if (!exceedsByteLimit(whole, maxMessageBytes)) {
+      yield { message: whole, final: true };
+      return;
+    }
+  }
   let values: string[] = [];
   let bytes = overhead;
   for (let index = 0; index < count; index++) {

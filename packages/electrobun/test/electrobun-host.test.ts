@@ -918,6 +918,45 @@ test("Electrobun subprocess Utility.spawn runs real out-of-process RPC and clean
   assert.equal(exitCode, 0);
 });
 
+test("Electrobun subprocess utilities round-trip binary slices in both serialization modes", async () => {
+  const protocol = Binary.protocol(
+    RpcGroup.make(
+      Rpc.make("pid", { success: Schema.Int }),
+      Rpc.make("echo", { payload: { data: Binary.Bytes }, success: Binary.Bytes }),
+    ),
+  );
+  const slot = Binding.slot("byte-utility", protocol);
+  const entry = Utility.entry(new URL("./fixtures/bytes-utility.mjs", import.meta.url), protocol);
+  const bytes = Uint8Array.from({ length: 192 * 1024 + 7 }, (_, i) => i % 251);
+  for (const utilitySerialization of ["json", "advanced"] as const) {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const created = yield* Electrobun.makeDriver(createFakeElectrobun().runtime, {
+            utilitySerialization,
+          });
+          yield* Effect.gen(function* () {
+            const handle = yield* Utility.spawn(entry);
+            yield* Effect.gen(function* () {
+              const client = yield* slot();
+              assert.equal(yield* client.pid(), handle.processId);
+              assert.notEqual(handle.processId, process.pid);
+              for (const data of [bytes.subarray(1, 4), bytes.subarray(5, -2)]) {
+                assert.deepEqual(yield* client.echo({ data }), data);
+              }
+            }).pipe(Effect.provide(Binding.layer([Binding.to(slot, handle)])));
+            yield* handle.shutdown;
+            assert.equal(yield* handle.awaitExit, 0);
+          }).pipe(
+            Effect.provideService(DesktopHost, created.driver),
+            Effect.provide(DesktopBridge.mainLayer),
+          );
+        }),
+      ),
+    );
+  }
+});
+
 test("Electrobun portable Worker.spawn runs real worker-thread RPC on Node and Bun", async () => {
   const WorkerMathProtocol = RpcGroup.make(
     Rpc.make("thread", { success: Schema.Int, error: SewedError }),

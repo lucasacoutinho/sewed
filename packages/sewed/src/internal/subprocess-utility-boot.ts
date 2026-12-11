@@ -1,52 +1,21 @@
+import {
+  isUtilityInit,
+  binaryData,
+  dataMessage,
+  isFromMain,
+  type FromChildMessage,
+} from "./SubprocessIpc.ts";
+import { subprocessBoot, unwrapDefault, type EntryModule } from "./OwnerEntry.ts";
 import { Cause, Context, Deferred, Effect } from "effect";
 import { makeBound, type Bound } from "../Binding.ts";
 import { UtilityContext, utilityIdentity, type ConnectionFactory } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import { hasDefinition, start } from "../Utility.ts";
+import { start } from "../Utility.ts";
 import { OwnerContext } from "./Diagnostics.ts";
 import * as Tracing from "./Tracing.ts";
 import type { Connection, Wire } from "./Transport.ts";
 
-export const SUBPROCESS_UTILITY_BOOT_SYMBOL = Symbol.for(
-  "sewed/internal/subprocess-utility-boot/v1",
-);
-
-export interface UtilityInitMessage {
-  readonly _tag: "Init";
-  readonly url: string;
-  readonly ownerId: string;
-  readonly bindings: readonly { readonly key: string; readonly ownerId: string }[];
-}
-
-type FromMainMessage =
-  | UtilityInitMessage
-  | { readonly _tag: "Shutdown" }
-  | { readonly _tag: "Connect"; readonly chan: number }
-  | { readonly _tag: "Opened"; readonly reqId: number; readonly chan: number }
-  | {
-      readonly _tag: "Rejected";
-      readonly reqId: number;
-      readonly code: string;
-      readonly message: string;
-    }
-  | { readonly _tag: "DataText"; readonly chan: number; readonly data: string }
-  | { readonly _tag: "DataBin"; readonly chan: number; readonly data: string }
-  | { readonly _tag: "Close"; readonly chan: number; readonly reason: string };
-
-type ToMainMessage =
-  | { readonly _tag: "Ready"; readonly processId: number }
-  | { readonly _tag: "Failed"; readonly message: string }
-  | { readonly _tag: "Open"; readonly reqId: number; readonly key: string }
-  | { readonly _tag: "DataText"; readonly chan: number; readonly data: string }
-  | { readonly _tag: "DataBin"; readonly chan: number; readonly data: string }
-  | { readonly _tag: "Close"; readonly chan: number; readonly reason: string };
-
-type UtilityBootFn = (
-  preloaded?: { readonly default?: unknown },
-  initialInit?: UtilityInitMessage,
-) => void;
-
-const send = (message: ToMainMessage) => {
+const send = (message: FromChildMessage) => {
   if (typeof process.send === "function") process.send(message);
 };
 
@@ -57,67 +26,21 @@ interface ChannelState {
   closed: boolean;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
-
-const unwrapDefault = (module: { readonly default?: unknown }): unknown => {
-  const value = module.default;
-  if (typeof value === "object" && value !== null && "default" in value && !("protocol" in value)) {
-    return (value as { readonly default?: unknown }).default;
-  }
-  return value;
-};
-
-const getRegisteredBoot = (): UtilityBootFn | undefined => {
-  const candidate = (globalThis as Record<PropertyKey, unknown>)[SUBPROCESS_UTILITY_BOOT_SYMBOL];
-  return typeof candidate === "function" ? (candidate as UtilityBootFn) : undefined;
-};
-
 /**
  * Registers this module's subprocess utility bootstrapper under a well-known symbol so bundled or
  * AOT-compiled utility entries run with their own Effect runtime and `Utility.define` registry
  * without requiring `node_modules` alongside the host bundle. Completely inert until invoked.
  */
 export const registerSubprocessUtilityBoot = (): void => {
-  (globalThis as Record<PropertyKey, unknown>)[SUBPROCESS_UTILITY_BOOT_SYMBOL] =
-    bootSubprocessUtility;
+  Reflect.set(globalThis, subprocessBoot, bootSubprocessUtility);
 };
 
 /**
  * Runs inside a forked/spawned utility subprocess to host a `Utility.define(...)` entry.
  */
-export const bootSubprocessUtility: UtilityBootFn = (preloaded, initialInit) => {
-  if (preloaded === undefined) {
-    const onInitial = (raw: unknown) => {
-      if (!isRecord(raw) || raw._tag !== "Init" || typeof raw.url !== "string") return;
-      process.off("message", onInitial);
-      const initMsg = raw as unknown as UtilityInitMessage;
-      void import(initMsg.url).then(
-        (loaded: { readonly default?: unknown }) => {
-          const exported = unwrapDefault(loaded);
-          if (!hasDefinition(exported)) {
-            const registered = getRegisteredBoot();
-            if (registered !== undefined && registered !== bootSubprocessUtility) {
-              registered(loaded, initMsg);
-              return;
-            }
-          }
-          bootSubprocessUtility(loaded, initMsg);
-        },
-        (cause) => {
-          send({
-            _tag: "Failed",
-            message: cause instanceof Error ? cause.message : String(cause),
-          });
-          process.exitCode = 1;
-          process.disconnect?.();
-        },
-      );
-    };
-    process.on("message", onInitial);
-    return;
-  }
-
+export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => {
+  if (!isUtilityInit(data)) throw new Error("Invalid utility initialization message");
+  const binaryIpc = data.binaryIpc === true;
   const channels = new Map<number, ChannelState>();
   const pendingOpens = new Map<
     number,
@@ -132,15 +55,7 @@ export const bootSubprocessUtility: UtilityBootFn = (preloaded, initialInit) => 
       send(wire) {
         if (state.closed)
           throw new SewedError({ code: "Closed", message: "Utility channel closed" });
-        if (typeof wire === "string") {
-          send({ _tag: "DataText", chan, data: wire });
-        } else {
-          send({
-            _tag: "DataBin",
-            chan,
-            data: Buffer.from(wire.buffer, wire.byteOffset, wire.byteLength).toString("base64"),
-          });
-        }
+        send(dataMessage(chan, wire, binaryIpc));
       },
       subscribe(receive, onClose) {
         if (state.closed) {
@@ -172,18 +87,20 @@ export const bootSubprocessUtility: UtilityBootFn = (preloaded, initialInit) => 
   Effect.runFork(
     Effect.scoped(
       Effect.gen(function* () {
-        const init = yield* Deferred.make<UtilityInitMessage, SewedError>();
-        if (initialInit !== undefined) Deferred.doneUnsafe(init, Effect.succeed(initialInit));
         const shutdown = yield* Deferred.make<void, SewedError>();
         let runningHost: Effect.Success<ReturnType<typeof start>> | undefined;
 
-        const onMessage = (raw: unknown) => {
-          if (!isRecord(raw) || typeof raw._tag !== "string") return;
-          const message = raw as FromMainMessage;
+        const onMessage = (message: unknown) => {
+          if (!isFromMain(message, binaryIpc) || message._tag === "Init") {
+            Deferred.doneUnsafe(
+              shutdown,
+              Effect.fail(
+                new SewedError({ code: "Protocol", message: "Invalid utility control message" }),
+              ),
+            );
+            return;
+          }
           switch (message._tag) {
-            case "Init":
-              Deferred.doneUnsafe(init, Effect.succeed(message));
-              return;
             case "Shutdown":
               Deferred.doneUnsafe(shutdown, Effect.void);
               return;
@@ -231,8 +148,7 @@ export const bootSubprocessUtility: UtilityBootFn = (preloaded, initialInit) => 
             case "DataBin": {
               const ch = channels.get(message.chan);
               if (ch === undefined || ch.closed) return;
-              const buf = Buffer.from(message.data, "base64");
-              const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+              const bytes = binaryData(message.data);
               if (ch.receive !== undefined) ch.receive(bytes);
               else ch.pending.push(bytes);
               return;
@@ -273,7 +189,6 @@ export const bootSubprocessUtility: UtilityBootFn = (preloaded, initialInit) => 
           }),
         );
 
-        const data = yield* Deferred.await(init);
         const remoteBindings: Bound[] = data.bindings.map(({ key, ownerId }) =>
           makeBound(
             Context.Service<Context.Service.Identifier<Bound["slot"]>, ConnectionFactory>(key),
@@ -310,7 +225,7 @@ export const bootSubprocessUtility: UtilityBootFn = (preloaded, initialInit) => 
           Effect.provideService(OwnerContext, { id: data.ownerId }),
         );
         runningHost = host;
-        send({ _tag: "Ready", processId: process.pid });
+        send({ _tag: "Ready", processId: process.pid, binaryIpc });
         yield* Deferred.await(shutdown);
       }),
     ).pipe(

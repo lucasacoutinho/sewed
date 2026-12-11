@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { sewed } from "@sewed/vite";
+import { bundleElectron, sewed } from "@sewed/vite";
 
 const renderer = fileURLToPath(new URL("./src/renderer", import.meta.url));
 
@@ -11,6 +11,11 @@ export default defineConfig({
   server: { host: "127.0.0.1" },
   plugins: [
     sewed({ main: "src/main/app.ts", tsconfig: "tsconfig.electron.json" }),
+    bundleElectron({
+      main: "src/main/app.ts",
+      entries: ["src/worker/clock.ts"],
+      tsconfig: "tsconfig.electron.json",
+    }),
     react(),
     {
       name: "development-csp",

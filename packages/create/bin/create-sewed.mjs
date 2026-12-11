@@ -107,6 +107,7 @@ const applyElectrobunRuntime = (staging, packageName, version, localPackages) =>
   const devDeps = isRecord(raw.devDependencies) ? raw.devDependencies : {};
   deps["@sewed/electrobun"] = version;
   delete devDeps.electron;
+  delete devDeps.esbuild;
   devDeps.electrobun = "^2.0.8";
   raw.dependencies = deps;
   raw.devDependencies = devDeps;

@@ -198,6 +198,8 @@ export interface ElectrobunDriverOptions {
   readonly renderers?: Readonly<Record<string, URL | string>>;
   /** Optional base directory for `App.asset(...)` worker/utility resolution (defaults to `Resources/app/bun/`). */
   readonly assetsDir?: string;
+  /** Opt into structured-clone IPC for utilities carrying large binary messages. */
+  readonly utilitySerialization?: "json" | "advanced";
   /** Optional custom `saveFileDialog` implementation when the Electrobun runtime omits one. */
   readonly dialogs?: {
     readonly save?: (options: Dialog.SaveOptions) => Promise<Dialog.SaveResult>;
@@ -2063,7 +2065,8 @@ export const makeDriver = (
           ),
       },
       utility: {
-        spawn: DesktopBridge.spawnSubprocess,
+        spawn: (entry, bindings) =>
+          DesktopBridge.spawnSubprocess(entry, bindings, options.utilitySerialization),
       },
     };
 

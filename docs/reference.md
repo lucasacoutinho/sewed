@@ -9544,7 +9544,7 @@ Runs identically under Bun (Electrobun) and Node without Electron's `utilityProc
 ```ts
 const spawnSubprocess: <Rpcs extends Rpc.Any, Keys extends string, const B extends readonly Bound<Keys>[] = []>(entry: Entry<Rpcs, Keys> & Complete<Keys, B>, options?: {
     readonly bindings: B;
-}) => Effect.Effect<UtilityHandle<Rpcs>, SewedError, MainContext | Scope.Scope>;
+}, serialization?: "json" | "advanced") => Effect.Effect<UtilityHandle<Rpcs>, SewedError, MainContext | Scope.Scope>;
 ```
 
 #### `DesktopBridge.Wire`
@@ -17134,6 +17134,8 @@ interface ElectrobunDriverOptions {
   readonly renderers?: Readonly<Record<string, URL | string>>;
   /** Optional base directory for `App.asset(...)` worker/utility resolution (defaults to `Resources/app/bun/`). */
   readonly assetsDir?: string;
+  /** Opt into structured-clone IPC for utilities carrying large binary messages. */
+  readonly utilitySerialization?: "json" | "advanced";
   /** Optional custom `saveFileDialog` implementation when the Electrobun runtime omits one. */
   readonly dialogs?: {
     readonly save?: (options: Dialog.SaveOptions) => Promise<Dialog.SaveResult>;
@@ -18211,6 +18213,33 @@ const store: (bindings: readonly Binding.Bound[]) => Connection.RuntimeStore;
 ```
 
 ## `@sewed/vite`
+
+### `bundleElectron`
+
+Bundles Electron's Node entries for production and places the sandbox preload beside main.
+
+```ts
+function bundleElectron(options: ElectronBundleOptions): Plugin;
+```
+
+### `ElectronBundleOptions`
+
+```ts
+interface ElectronBundleOptions {
+  /** Main process source, relative to the Vite config directory. */
+  readonly main: string;
+  /** Independently loaded worker and utility sources. */
+  readonly entries?: readonly string[];
+  /** Source tree whose relative paths are preserved in the output. Defaults to src. */
+  readonly rootDir?: string;
+  /** ESM output directory. Defaults to dist. */
+  readonly outDir?: string;
+  /** Additional dependencies to load at runtime, such as native Node modules. */
+  readonly external?: readonly string[];
+  readonly tsconfig?: string;
+  readonly cwd?: string;
+}
+```
 
 ### `resolveElectrobun`
 

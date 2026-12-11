@@ -22,4 +22,4 @@ If this project was created with `--local-packages`, its Sewed dependencies refe
 
 `pnpm install` patches TypeScript with the Effect language service, so `pnpm typecheck` and `pnpm build` report Effect mistakes, such as an Effect that is built and never run, beside type errors. The plugin options are in the two `tsconfig` files.
 
-`pnpm build` emits `dist/main`, `dist/worker`, and `dist/renderer`; `pnpm start` builds and runs the packaged layout with Electron.
+`pnpm build` emits `dist/main`, `dist/worker`, and `dist/renderer`. In the Electron starter, the `bundleElectron` plugin bundles main and the clock worker separately and copies `preload.cjs` beside main. Add new worker and utility sources to its `entries` list in `vite.config.ts`. Run `pnpm start` to build and launch the app.

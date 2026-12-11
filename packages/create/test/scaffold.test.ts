@@ -58,6 +58,8 @@ test("create-sewed writes a complete project named after its directory", () => {
     assert.equal(manifest.dependencies["@sewed/core"], own.version);
     assert.equal(manifest.dependencies["@sewed/react"], own.version);
     assert.equal(manifest.devDependencies["@sewed/vite"], own.version);
+    assert.equal(typeof manifest.devDependencies.esbuild, "string");
+    assert.match(readFileSync(join(target, "vite.config.ts"), "utf8"), /bundleElectron\(/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -281,6 +283,8 @@ test("create-sewed --runtime electrobun scaffolds an Electrobun app and rejects 
     };
     assert.equal(manifest.dependencies["@sewed/electrobun"], own.version);
     assert.equal(manifest.devDependencies.electron, undefined);
+    assert.equal(manifest.devDependencies.esbuild, undefined);
+    assert.doesNotMatch(readFileSync(join(target, "vite.config.ts"), "utf8"), /bundleElectron\(/);
     assert.ok(typeof manifest.devDependencies.electrobun === "string");
     const mainApp = readFileSync(join(target, "src/main/app.ts"), "utf8");
     assert.ok(mainApp.includes("@sewed/core/desktop"));

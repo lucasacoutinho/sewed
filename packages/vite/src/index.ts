@@ -17,6 +17,7 @@ import {
 import type { SewedViteEvent } from "./events.js";
 
 export type { SewedViteEvent };
+export { bundleElectron, type ElectronBundleOptions } from "./bundleElectron.js";
 
 export type SewedViteRuntime = "electron" | "electrobun";
 

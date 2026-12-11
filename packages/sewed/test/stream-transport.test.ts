@@ -150,6 +150,69 @@ test("stream framing counts UTF-8 bytes, JSON escaping and the complete envelope
   }
 });
 
+test("flat JSON chunks split at the byte limit even when most characters need escaping", () => {
+  const item = { text: "\u0000".repeat(24_000) };
+  const values = [item, item] as const;
+  const frames = [...encodeChunks({ _tag: "Chunk", requestId: "1", values })];
+  assert.equal(frames.length, 2);
+  for (const frame of frames) {
+    assert.ok(Buffer.byteLength(frame.message) <= maxMessageBytes);
+    assert.deepEqual(JSON.parse(frame.message).values, [item]);
+  }
+});
+
+test("checking a JSON chunk does not evaluate accessors or nested serializers", () => {
+  const calls: string[] = [];
+  const item = {
+    get text() {
+      calls.push("getter");
+      return "x".repeat(140_000);
+    },
+  };
+  const nested = {
+    value: {
+      toJSON() {
+        calls.push("nested");
+        return 1;
+      },
+    },
+  };
+  const values = [item, nested, item] as const;
+  const frames = [...encodeChunks({ _tag: "Chunk", requestId: 1, values })];
+  assert.deepEqual(calls, ["getter", "nested", "getter"]);
+  assert.equal(frames.length, 2);
+  assert.deepEqual(JSON.parse(frames[0]!.message).values[1], { value: 1 });
+});
+
+test("split JSON chunks visit each value once, keeping its original index and backpressure", () => {
+  const calls: string[] = [];
+  const getters: number[] = [];
+  const values = Array.from({ length: 5 }, (_, i) => ({
+    get toJSON() {
+      getters.push(i);
+      return (index: string) => {
+        calls.push(index);
+        return { index, text: "😀".repeat(35_000) };
+      };
+    },
+  }));
+  const [first, ...rest] = values;
+  assert.ok(first);
+  const frames = encodeChunks({ _tag: "Chunk", requestId: "1", values: [first, ...rest] });
+  const initial = frames.next();
+  assert.ok(!initial.done);
+  assert.deepEqual(calls, ["0", "1"]);
+  const all = [initial.value, ...frames];
+  assert.deepEqual(calls, ["0", "1", "2", "3", "4"]);
+  assert.deepEqual(getters, [0, 1, 2, 3, 4]);
+  assert.equal(all.length, values.length);
+  for (const [index, frame] of all.entries()) {
+    assert.ok(Buffer.byteLength(frame.message) <= maxMessageBytes);
+    assert.equal(frame.final, index === values.length - 1);
+    assert.equal(JSON.parse(frame.message).values[0].index, String(index));
+  }
+});
+
 test(
   "split chunks wait for each acknowledgment and retain the final RPC acknowledgment",
   { timeout: 5000 },

@@ -1,7 +1,8 @@
+import { isRecord, utilityBoot, unwrapDefault, type EntryModule } from "./OwnerEntry.ts";
 import { Cause, Deferred, Effect, Match, Schema } from "effect";
 import { UtilityContext, utilityIdentity } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import { hasDefinition, start } from "../Utility.ts";
+import { start } from "../Utility.ts";
 import { OwnerContext, Sink } from "./Diagnostics.ts";
 import * as Tracing from "./Tracing.ts";
 import { forwardDiagnostics, type DiagnosticsControlMessage } from "./WorkerBindings.ts";
@@ -13,16 +14,6 @@ import {
   type RemoteBindings,
 } from "./UtilityBindings.ts";
 import { electronPort, isElectronPort } from "./ElectronPort.ts";
-
-export const ELECTRON_UTILITY_BOOT_SYMBOL = Symbol.for("sewed/internal/utility-boot/v1");
-
-type ElectronUtilityBootFn = (
-  preloaded?: { readonly default?: unknown },
-  initialData?: typeof UtilityData.Type,
-) => void;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
 
 const eventData = (value: unknown): unknown => (isRecord(value) ? value.data : undefined);
 
@@ -48,19 +39,6 @@ const closePorts = (ports: readonly unknown[]) => {
   }
 };
 
-const unwrapDefault = (module: { readonly default?: unknown }): unknown => {
-  const value = module.default;
-  if (typeof value === "object" && value !== null && "default" in value && !("protocol" in value)) {
-    return (value as { readonly default?: unknown }).default;
-  }
-  return value;
-};
-
-const getRegisteredBoot = (): ElectronUtilityBootFn | undefined => {
-  const candidate = (globalThis as Record<PropertyKey, unknown>)[ELECTRON_UTILITY_BOOT_SYMBOL];
-  return typeof candidate === "function" ? (candidate as ElectronUtilityBootFn) : undefined;
-};
-
 const bounded = (message: string) => message.slice(0, 256);
 const closedError = (message: string) => new SewedError({ code: "Closed", message });
 
@@ -70,70 +48,12 @@ const closedError = (message: string) => new SewedError({ code: "Closed", messag
  * Completely inert until invoked by Electron's utility bootstrap.
  */
 export const registerElectronUtilityBoot = (): void => {
-  (globalThis as Record<PropertyKey, unknown>)[ELECTRON_UTILITY_BOOT_SYMBOL] = bootElectronUtility;
+  Reflect.set(globalThis, utilityBoot, bootElectronUtility);
 };
 
-export const bootElectronUtility: ElectronUtilityBootFn = (preloaded, initialData) => {
+export const bootElectronUtility = (preloaded: EntryModule, initialData: unknown) => {
   const parent = process.parentPort;
   if (!parent) throw new Error("Invalid Sewed utility bootstrap");
-
-  if (preloaded === undefined) {
-    const onInitial = (event: unknown) => {
-      const ports = eventPorts(event);
-      try {
-        const message = Schema.decodeUnknownSync(ToUtility)(eventData(event));
-        if (message._tag !== "Initialize") {
-          closePorts(ports);
-          if (message._tag === "Shutdown") {
-            parent.off("message", onInitial);
-            process.exit(0);
-          }
-          return;
-        }
-        if (ports.length > 0) {
-          closePorts(ports);
-          parent.off("message", onInitial);
-          parent.postMessage({
-            _tag: "Failed",
-            message: "Utility control message must not transfer ports",
-          } satisfies typeof FromUtility.Type);
-          process.exit(1);
-          return;
-        }
-        parent.off("message", onInitial);
-        void import(message.url).then(
-          (loaded: { readonly default?: unknown }) => {
-            const exported = unwrapDefault(loaded);
-            if (!hasDefinition(exported)) {
-              const registered = getRegisteredBoot();
-              if (registered !== undefined && registered !== bootElectronUtility) {
-                registered(loaded, message);
-                return;
-              }
-            }
-            bootElectronUtility(loaded, message);
-          },
-          (cause) => {
-            parent.postMessage({
-              _tag: "Failed",
-              message: bounded(cause instanceof Error ? cause.message : String(cause)),
-            } satisfies typeof FromUtility.Type);
-            process.exit(1);
-          },
-        );
-      } catch (cause) {
-        closePorts(ports);
-        parent.off("message", onInitial);
-        parent.postMessage({
-          _tag: "Failed",
-          message: bounded(cause instanceof Error ? cause.message : String(cause)),
-        } satisfies typeof FromUtility.Type);
-        process.exit(1);
-      }
-    };
-    parent.on("message", onInitial);
-    return;
-  }
 
   Effect.runFork(
     Effect.scoped(
@@ -141,12 +61,7 @@ export const bootElectronUtility: ElectronUtilityBootFn = (preloaded, initialDat
         const diagnostics = forwardDiagnostics({
           postMessage: (message: DiagnosticsControlMessage) => parent.postMessage(message),
         });
-        const initialization = yield* Deferred.make<typeof UtilityData.Type, SewedError>();
-        if (initialData !== undefined)
-          Deferred.doneUnsafe(initialization, Effect.succeed(initialData));
         const shutdown = yield* Deferred.make<void, SewedError>();
-        let initialized = initialData !== undefined;
-        let shutdownRequested = false;
         let remote: RemoteBindings | undefined;
         let state:
           | { readonly status: "starting" }
@@ -156,13 +71,10 @@ export const bootElectronUtility: ElectronUtilityBootFn = (preloaded, initialDat
             } = { status: "starting" };
 
         const fail = (error: SewedError) => {
-          Deferred.doneUnsafe(initialization, Effect.fail(error));
           Deferred.doneUnsafe(shutdown, Effect.fail(error));
         };
         const close = () => {
-          shutdownRequested = true;
-          if (!initialized) fail(closedError("Utility process closed before initialization"));
-          else Deferred.doneUnsafe(shutdown, Effect.void);
+          Deferred.doneUnsafe(shutdown, Effect.void);
         };
         const protocolFailure = (cause: unknown) => {
           fail(
@@ -184,14 +96,9 @@ export const bootElectronUtility: ElectronUtilityBootFn = (preloaded, initialDat
           try {
             const message = Schema.decodeUnknownSync(ToUtility)(eventData(event));
             Match.value(message).pipe(
-              Match.tag("Initialize", (value) => {
-                if (!requireNoPorts(ports)) return;
-                if (initialized) {
-                  protocolFailure(new Error("Utility was initialized more than once"));
-                  return;
-                }
-                initialized = true;
-                Deferred.doneUnsafe(initialization, Effect.succeed(value));
+              Match.tag("Initialize", () => {
+                closePorts(ports);
+                protocolFailure(new Error("Utility was initialized more than once"));
               }),
               Match.tag("Shutdown", () => {
                 if (requireNoPorts(ports)) close();
@@ -233,8 +140,7 @@ export const bootElectronUtility: ElectronUtilityBootFn = (preloaded, initialDat
         );
 
         const run = Effect.gen(function* () {
-          const data = yield* Deferred.await(initialization);
-          if (shutdownRequested) return;
+          const data = yield* Schema.decodeUnknownEffect(UtilityData)(initialData);
           remote = remoteBindings(parent, data.bindings);
           const bindings = remote.bindings;
           const program = Effect.gen(function* () {

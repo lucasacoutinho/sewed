@@ -4,7 +4,7 @@ import type * as ContentsWebviews from "./internal/ContentsWebviews.ts";
 import { BrowserWindow as NativeWindow, session as nativeSession } from "electron";
 import { Deferred, Effect, Schema } from "effect";
 import type { Scope } from "effect";
-import { fileURLToPath } from "node:url";
+import { preloadPath } from "./PreloadPath.ts";
 import * as Automation from "./Automation.ts";
 import * as ContentsAutomation from "./internal/ContentsAutomation.ts";
 import * as Session from "./internal/Session.ts";
@@ -80,7 +80,7 @@ const create = <const A extends Automation.Declaration>(options: Options<A>) =>
         new NativeWindow({
           ...Window.nativeOptions(settings, parent),
           webPreferences: {
-            preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
+            preload: preloadPath(),
             contextIsolation: true,
             sandbox: true,
             nodeIntegration: false,

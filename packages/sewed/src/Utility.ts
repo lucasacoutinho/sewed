@@ -83,9 +83,6 @@ export function entry<Rpcs extends Rpc.Any, Keys extends string>(
   return { url, protocol, bindings: options.bindings };
 }
 
-export const hasDefinition = (definition: unknown): boolean =>
-  typeof definition === "object" && definition !== null && definitions.has(definition);
-
 export const start = (definition: unknown, bindings: readonly Bound[]) =>
   Effect.gen(function* () {
     const registered =

@@ -1,8 +1,9 @@
+import { workerBoot, unwrapDefault, type EntryModule } from "./OwnerEntry.ts";
 import { parentPort, threadId, workerData } from "node:worker_threads";
 import { Cause, Deferred, Effect, Match, Schema } from "effect";
 import { WorkerContext, workerIdentity } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import { hasDefinition, start } from "../Worker.ts";
+import { start } from "../Worker.ts";
 import { nodePort } from "./NodePort.ts";
 import { OwnerContext, Sink } from "./Diagnostics.ts";
 import * as Tracing from "./Tracing.ts";
@@ -14,23 +15,6 @@ import {
   WorkerData,
 } from "./WorkerBindings.ts";
 
-export const WORKER_BOOT_SYMBOL = Symbol.for("sewed/internal/worker-boot/v1");
-
-type WorkerBootFn = (preloaded?: { readonly default?: unknown }) => void;
-
-const unwrapDefault = (module: { readonly default?: unknown }): unknown => {
-  const value = module.default;
-  if (typeof value === "object" && value !== null && "default" in value && !("protocol" in value)) {
-    return (value as { readonly default?: unknown }).default;
-  }
-  return value;
-};
-
-const getRegisteredBoot = (): WorkerBootFn | undefined => {
-  const candidate = (globalThis as Record<PropertyKey, unknown>)[WORKER_BOOT_SYMBOL];
-  return typeof candidate === "function" ? (candidate as WorkerBootFn) : undefined;
-};
-
 /**
  * Registers this module's worker bootstrapper on `globalThis` under a well-known symbol so
  * bundled or AOT-compiled worker entries can boot with their own bundled Effect runtime and
@@ -38,54 +22,12 @@ const getRegisteredBoot = (): WorkerBootFn | undefined => {
  * Completely inert: creates no threads, ports, or fibers until invoked by a worker bootstrap.
  */
 export const registerWorkerBoot = (): void => {
-  (globalThis as Record<PropertyKey, unknown>)[WORKER_BOOT_SYMBOL] = bootWorker;
+  Reflect.set(globalThis, workerBoot, bootWorker);
 };
 
-/**
- * Runs inside a worker thread to host a `Worker.define(...)` entry. When `preloaded` is omitted,
- * dynamically imports `workerData.url` and delegates to the entry's own bundled bootstrapper if
- * the entry was bundled separately from the host's `@sewed/core`.
- */
-export const bootWorker: WorkerBootFn = (preloaded) => {
+export const bootWorker = (preloaded: EntryModule) => {
   const port = parentPort;
   if (!port) throw new Error("Invalid Sewed worker bootstrap");
-
-  if (preloaded === undefined) {
-    let url: string;
-    try {
-      url = Schema.decodeUnknownSync(WorkerData)(workerData).url;
-    } catch (cause) {
-      port.postMessage({
-        _tag: "Failed",
-        message: cause instanceof Error ? cause.message : String(cause),
-      } satisfies typeof FromWorker.Type);
-      process.exitCode = 1;
-      port.close();
-      return;
-    }
-    void import(url).then(
-      (loaded: { readonly default?: unknown }) => {
-        const exported = unwrapDefault(loaded);
-        if (!hasDefinition(exported)) {
-          const registered = getRegisteredBoot();
-          if (registered !== undefined && registered !== bootWorker) {
-            registered(loaded);
-            return;
-          }
-        }
-        bootWorker(loaded);
-      },
-      (cause) => {
-        port.postMessage({
-          _tag: "Failed",
-          message: cause instanceof Error ? cause.message : String(cause),
-        } satisfies typeof FromWorker.Type);
-        process.exitCode = 1;
-        port.close();
-      },
-    );
-    return;
-  }
 
   Effect.runFork(
     Effect.scoped(

@@ -56,9 +56,37 @@ run(program);
 Both `run` functions accept optional host options in the second argument:
 
 - On `@sewed/electron`: `run(program, { declarations, renderers, assetsDir })` (Electron's existing `App.run` in `@sewed/core/main` also provides `DesktopHost` and `ElectronContext` with zero hot-path overhead).
-- On `@sewed/electrobun`: `run(program, { renderers, assetsDir, renderer, dialogs, appInfo, runtime })`. `@sewed/electrobun` auto-loads `"electrobun/main"` from `.hutch/devkit` lazily when `run` starts, injects a preload script that connects over a per-window authenticated binary and text loopback WebSocket (`127.0.0.1`), and carries Sewed's `Binary.protocol` MessagePack frames without base64 overhead.
+- On `@sewed/electrobun`: `run(program, { renderers, assetsDir, renderer, dialogs, appInfo, runtime, utilitySerialization })`. `@sewed/electrobun` auto-loads `"electrobun/main"` from `.hutch/devkit` lazily when `run` starts, injects a preload script that connects over a per-window authenticated binary and text loopback WebSocket (`127.0.0.1`), and carries Sewed's `Binary.protocol` MessagePack frames without base64 overhead.
 
 Sewed's `Worker.spawn` and `Utility.spawn` self-bootstrap standalone bundled entries without needing `node_modules` inside the app bundle.
+
+## Electron production bundles
+
+The Electron starter uses `bundleElectron` from `@sewed/vite` during `vite build`. In an existing ESM project, install the optional build dependency with `pnpm add -D esbuild@^0.28.2`. Add the plugin to your Vite config and list each worker and utility entry that main loads by URL.
+
+```ts
+import { bundleElectron } from "@sewed/vite";
+
+export default {
+  plugins: [
+    bundleElectron({
+      main: "src/main/app.ts",
+      entries: ["src/worker/clock.ts", "src/utility/indexer.ts"],
+      tsconfig: "tsconfig.electron.json",
+    }),
+  ],
+};
+```
+
+Each entry gets an independent JavaScript bundle in `dist`, preserving the directory structure under `src`. Point Electron's `main` at `dist/main/app.js` and keep `preload.cjs` next to it. The plugin copies that file from the installed core package. For native dependencies, list their package names in `external` and ship them alongside the app. Run TypeScript checks before bundling. The `sewed` development plugin continues to run only during `vite serve`.
+
+Bundled workers and utilities register their own runtime when their entry calls `define`. The launcher can then start the owner without loading another copy of Effect. A worker or utility must still default-export its definition.
+
+## Choosing IPC for utilities
+
+For Electrobun apps that move large `Binary.Bytes` payloads through utility processes, try `run(program, { utilitySerialization: "advanced" })`. This enables structured cloning and lets compatible utility processes exchange byte arrays directly. The default `"json"` mode keeps base64 encoding for compatibility and can be faster for small messages. This option applies to subprocess IPC only. Renderer WebSocket frames and Electron utility ports use their own transports.
+
+For independent reads, `Effect.forEach(rows, row => client.read(row), { concurrency: 8 })` lets several calls travel at once. Measure with your workload and keep dependent operations sequential.
 
 ## AOT compilation for Electrobun
 

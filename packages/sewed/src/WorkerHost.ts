@@ -28,7 +28,12 @@ const fail = (message) => {
   }
   process.exitCode = 1;
 };
+const stopDuringImport = (message) => {
+  if (message?._tag === "Shutdown") process.exit(0);
+};
+parentPort.on("message", stopDuringImport);
 const start = (loaded) => {
+  parentPort.off("message", stopDuringImport);
   const boot = globalThis[Symbol.for("sewed/internal/worker-boot/v1")];
   if (typeof boot !== "function") {
     fail("Worker entry must default-export Worker.define(...)");

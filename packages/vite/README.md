@@ -1,7 +1,7 @@
 # @sewed/vite
 
-Development integration for a Sewed Electron application using Vite for its
-renderer. The plugin runs only for `vite serve`, compiles the Electron main,
+Sewed integrates Electron development and production bundling with Vite.
+The `sewed` plugin runs only for `vite serve`, compiles the Electron main,
 worker and shared TypeScript sources with the consumer's TypeScript compiler,
 and restarts Electron when those sources change.
 
@@ -63,3 +63,25 @@ It infers an omitted `rootDir` from the full source graph. Staging writes under
 remains watched so fixing it can start Electron without restarting Vite.
 
 `env` supplies additional strings to the managed Electron child without changing the host process environment. Sewed's renderer URL and generation remain controlled by the plugin. The optional `@sewed/devtools/vite` wrapper uses this seam to enable scoped headless diagnostics in development.
+
+## Production builds
+
+The Electron starter includes esbuild. In an existing ESM application, run `pnpm add -D esbuild@^0.28.2`. Add `bundleElectron` to the plugins in your Vite config to bundle main, workers, and utilities during `vite build`. Development with `sewed` alone requires no esbuild installation.
+
+```ts
+import { bundleElectron } from "@sewed/vite";
+
+export default {
+  plugins: [
+    bundleElectron({
+      main: "src/main/app.ts",
+      entries: ["src/worker/clock.ts"],
+      tsconfig: "tsconfig.electron.json",
+    }),
+  ],
+};
+```
+
+Paths resolve from the config directory or the explicit `cwd`. Each entry produces a separate ESM `.js` file. Paths under `rootDir` (default `src`) carry over to `outDir` (default `dist`). The plugin copies `@sewed/core/preload` to `preload.cjs` beside the main bundle. Keep it there when packaging. Electron stays external. Use `external` to list additional packages such as native Node modules and ship those packages with your app.
+
+Run TypeScript checks separately. Configure Vite's renderer output in its own subdirectory, such as `dist/renderer`. The plugin leaves other files in `outDir` intact.

@@ -1,7 +1,7 @@
 {
   "name": "@sewed/vite",
   "version": "2.0.0-rc.0",
-  "description": "Vite development integration for Sewed Electron applications",
+  "description": "Vite development and production builds for Sewed desktop applications",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {
     "url": "https://github.com/lucasacoutinho/sewed/issues"
@@ -33,14 +33,19 @@
   },
   "devDependencies": {
     "electron": "45.5.0",
+    "esbuild": "^0.28.2",
     "vite": "8.3.8"
   },
   "peerDependencies": {
     "electron": ">=41 <46",
+    "esbuild": "^0.28.2",
     "vite": "^8.2.0"
   },
   "peerDependenciesMeta": {
     "electron": {
+      "optional": true
+    },
+    "esbuild": {
       "optional": true
     },
     "vite": {

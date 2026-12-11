@@ -12,15 +12,8 @@ import { SewedError } from "../SewedError.ts";
 import type { Entry } from "../Utility.ts";
 import { serveConnections } from "./BindingRelay.ts";
 import { sink } from "./Diagnostics.ts";
+import { binaryData, dataMessage, isFromChild, type FromMainMessage } from "./SubprocessIpc.ts";
 import type { Connection, Wire } from "./Transport.ts";
-
-type FromChildMessage =
-  | { readonly _tag: "Ready"; readonly processId: number }
-  | { readonly _tag: "Failed"; readonly message: string }
-  | { readonly _tag: "Open"; readonly reqId: number; readonly key: string }
-  | { readonly _tag: "DataText"; readonly chan: number; readonly data: string }
-  | { readonly _tag: "DataBin"; readonly chan: number; readonly data: string }
-  | { readonly _tag: "Close"; readonly chan: number; readonly reason: string };
 
 interface ChannelState {
   receive?: ((message: unknown) => void) | undefined;
@@ -29,9 +22,6 @@ interface ChannelState {
   closed: boolean;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
-
 const INLINE_UTILITY_BOOTSTRAP = `
 const fail = (message) => {
   if (typeof process.send === "function") process.send({ _tag: "Failed", message });
@@ -39,11 +29,17 @@ const fail = (message) => {
   if (typeof process.disconnect === "function") process.disconnect();
 };
 process.once("message", (msg) => {
-  if (!msg || msg._tag !== "Init" || typeof msg.url !== "string") {
+  if (msg?._tag === "Shutdown") process.exit(0);
+  if (!msg || msg._tag !== "Init" || typeof msg.url !== "string" || !msg.url.startsWith("file:")) {
     fail("Invalid utility initialization message");
     return;
   }
+  const stopDuringImport = (message) => {
+    if (message?._tag === "Shutdown") process.exit(0);
+  };
+  process.on("message", stopDuringImport);
   const start = (loaded) => {
+    process.off("message", stopDuringImport);
     const boot = globalThis[Symbol.for("sewed/internal/subprocess-utility-boot/v1")];
     if (typeof boot !== "function") {
       fail("Utility entry must default-export Utility.define(...)");
@@ -86,6 +82,7 @@ export const spawnSubprocess = <
 >(
   entry: Entry<Rpcs, Keys> & Complete<Keys, B>,
   options?: { readonly bindings: B },
+  serialization: "json" | "advanced" = "json",
 ): Effect.Effect<UtilityHandle<Rpcs>, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -111,9 +108,12 @@ export const spawnSubprocess = <
       const channels = new Map<number, ChannelState>();
 
       const entryPath = resolveSiblingUtilityEntry();
+      const advanced = serialization === "advanced";
+      // Child dependencies can open before Ready. Keep the legacy encoding until confirmed.
+      let binaryIpc = false;
       let child: ChildProcess;
 
-      const sendToChild = (message: Record<string, unknown>) => {
+      const sendToChild = (message: FromMainMessage) => {
         if (dead || !child.connected) return false;
         try {
           child.send(message);
@@ -130,16 +130,7 @@ export const spawnSubprocess = <
           send(wire) {
             if (state.closed || dead)
               throw new SewedError({ code: "Closed", message: "Utility connection closed" });
-            const ok =
-              typeof wire === "string"
-                ? sendToChild({ _tag: "DataText", chan, data: wire })
-                : sendToChild({
-                    _tag: "DataBin",
-                    chan,
-                    data: Buffer.from(wire.buffer, wire.byteOffset, wire.byteLength).toString(
-                      "base64",
-                    ),
-                  });
+            const ok = sendToChild(dataMessage(chan, wire, binaryIpc));
             if (!ok) throw new SewedError({ code: "Closed", message: "Utility process closed" });
           },
           subscribe(receive, onClose) {
@@ -171,11 +162,20 @@ export const spawnSubprocess = <
         };
       };
 
-      const onMessage = (raw: unknown) => {
-        if (!isRecord(raw) || typeof raw._tag !== "string") return;
-        const message = raw as FromChildMessage;
+      const onMessage = (message: unknown) => {
+        if (!isFromChild(message, advanced)) {
+          Deferred.doneUnsafe(
+            ready,
+            Effect.fail(
+              new SewedError({ code: "Protocol", message: "Invalid utility control message" }),
+            ),
+          );
+          child.kill();
+          return;
+        }
         switch (message._tag) {
           case "Ready":
+            binaryIpc = advanced && message.binaryIpc === true;
             closeReason = "exited";
             Deferred.doneUnsafe(ready, Effect.succeed(message.processId));
             return;
@@ -218,8 +218,7 @@ export const spawnSubprocess = <
           case "DataBin": {
             const ch = channels.get(message.chan);
             if (ch === undefined || ch.closed) return;
-            const buf = Buffer.from(message.data, "base64");
-            const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+            const bytes = binaryData(message.data);
             if (ch.receive !== undefined) ch.receive(bytes);
             else ch.pending.push(bytes);
             return;
@@ -241,10 +240,15 @@ export const spawnSubprocess = <
           try: () => {
             const env = { ...process.env, BUN_BE_BUN: "1" };
             return entryPath !== undefined
-              ? fork(entryPath, [], { stdio: ["ignore", "inherit", "inherit", "ipc"], env })
+              ? fork(entryPath, [], {
+                  stdio: ["ignore", "inherit", "inherit", "ipc"],
+                  env,
+                  serialization,
+                })
               : spawn(process.execPath, ["-e", INLINE_UTILITY_BOOTSTRAP], {
                   stdio: ["ignore", "inherit", "inherit", "ipc"],
                   env,
+                  serialization,
                 });
           },
           catch: (cause) =>
@@ -312,6 +316,7 @@ export const spawnSubprocess = <
 
       sendToChild({
         _tag: "Init",
+        binaryIpc: advanced,
         url: entry.url.href,
         ownerId: id,
         bindings: bindings.map(({ slot, ownerId }) => ({ key: slot.key, ownerId })),

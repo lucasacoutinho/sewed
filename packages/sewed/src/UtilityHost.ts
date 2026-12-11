@@ -54,13 +54,21 @@ const resolveUtilityLauncher = (): {
   const scriptPath = join(dir, "boot.mjs");
   const bootScript = `const parent = process.parentPort;
 if (!parent) process.exit(1);
-parent.once("message", async (event) => {
+let loading = false;
+const initialize = async (event) => {
   try {
     const data = event && typeof event === "object" ? event.data : undefined;
-    if (!data || data._tag !== "Initialize" || typeof data.url !== "string") {
+    if (event?.ports?.length) {
+      for (const port of event.ports) port.close();
+      throw new Error("Utility control message must not transfer ports");
+    }
+    if (data?._tag === "Shutdown") process.exit(0);
+    if (loading || !data || data._tag !== "Initialize" || typeof data.url !== "string" || !data.url.startsWith("file:")) {
       throw new Error("Invalid utility Initialize message");
     }
+    loading = true;
     const mod = await import(data.url);
+    parent.off("message", initialize);
     const boot = globalThis[Symbol.for("sewed/internal/utility-boot/v1")];
     if (typeof boot !== "function") {
       throw new Error("Utility module did not call Utility.define from @sewed/core/utility");
@@ -73,7 +81,8 @@ parent.once("message", async (event) => {
       process.exit(1);
     }
   }
-});
+};
+parent.on("message", initialize);
 `;
   writeFileSync(scriptPath, bootScript);
   return {

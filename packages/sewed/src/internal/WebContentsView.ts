@@ -1,7 +1,7 @@
 import * as Handles from "./Handles.ts";
 import { WebContentsView as NativeWebContentsView, session as nativeSession } from "electron";
 import { Deferred, Effect, Exit, Schema, Scope } from "effect";
-import { fileURLToPath } from "node:url";
+import { preloadPath } from "../PreloadPath.ts";
 import { generateInstanceId } from "../InstanceId.ts";
 import type * as Public from "../WebContentsView.ts";
 import { MainContext } from "../RuntimeContext.ts";
@@ -62,7 +62,7 @@ export const make = (
             : options.session;
         return new NativeWebContentsView({
           webPreferences: {
-            preload: fileURLToPath(new URL("../preload.cjs", import.meta.url)),
+            preload: preloadPath(),
             contextIsolation: true,
             sandbox: true,
             nodeIntegration: false,
