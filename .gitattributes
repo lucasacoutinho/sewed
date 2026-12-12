@@ -1,1 +1,2 @@
 *.md text eol=lf
+packages/*/bin/*.mjs text eol=lf
