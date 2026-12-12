@@ -105,6 +105,9 @@ const applyElectrobunRuntime = (staging, packageName, version, localPackages) =>
   if (!isRecord(raw)) throw new Error("Scaffold package.json must contain an object");
   const deps = isRecord(raw.dependencies) ? raw.dependencies : {};
   const devDeps = isRecord(raw.devDependencies) ? raw.devDependencies : {};
+  if (!isRecord(raw.scripts)) throw new Error("Scaffold package.json requires scripts");
+  raw.description = "An Electrobun application built with Sewed.";
+  raw.scripts.start = "pnpm dev";
   deps["@sewed/electrobun"] = version;
   delete devDeps.electron;
   delete devDeps.esbuild;
@@ -126,8 +129,13 @@ const applyElectrobunRuntime = (staging, packageName, version, localPackages) =>
   },
   build: {
     mainProcess: "bun",
-    bun: { entrypoint: "dist/main/app.js" },
+    bun: { entrypoint: "src/main/app.ts" },
+    copy: {
+      "dist/bun-worker/clock.js": "bun/worker/clock.js",
+      ...(process.env.SEWED_RENDERER_URL ? {} : { "dist/renderer": "views/mainview" }),
+    },
   },
+  scripts: { preBuild: "scripts/bundle-worker.ts" },
 };
 `,
   );
@@ -155,24 +163,6 @@ const program = Effect.gen(function* () {
 });
 
 run(program);
-`,
-  );
-  writeFileSync(
-    join(staging, "vite.config.ts"),
-    `import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
-import { sewed } from "@sewed/vite";
-
-export default defineConfig({
-  plugins: [
-    react(),
-    sewed({
-      main: "src/main/app.ts",
-      runtime: "electrobun",
-      tsconfig: "tsconfig.electron.json",
-    }),
-  ],
-});
 `,
   );
 };
@@ -209,6 +199,9 @@ export const scaffold = ({ directory, name, runtime = "electron", localPackages 
   let removedEmpty = false;
   try {
     cpSync(template, staging, { recursive: true });
+    if (runtime === "electrobun") {
+      cpSync(join(packageRoot, "template-electrobun"), staging, { recursive: true });
+    }
     renameSync(join(staging, "_gitignore"), join(staging, ".gitignore"));
     for (const file of ["package.json", "README.md"]) {
       const path = join(staging, file);

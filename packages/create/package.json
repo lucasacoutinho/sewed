@@ -18,6 +18,7 @@
   "files": [
     "bin",
     "template",
+    "template-electrobun",
     "README.md",
     "LICENSE",
     "NOTICE",

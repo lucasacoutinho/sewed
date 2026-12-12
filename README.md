@@ -74,7 +74,7 @@ pnpm --dir ../my-app install
 pnpm --dir ../my-app dev
 ```
 
-When npm has all matching 1.0.0 packages, use `npx @sewed/create@1.0.0 my-app` for registry dependencies. Add `--runtime electrobun` for the Electrobun starter. The [installation guide](docs/installation.md) also covers using the GitHub release without a clone.
+When npm has all matching 1.0.0 packages, use `npx @sewed/create@1.0.0 my-app` for registry dependencies. For Electrobun, use the corrected CLI from this branch with `--runtime electrobun`. The [installation guide](https://lucasacoutinho.github.io/sewed/installation/) covers both starters.
 
 `--local-packages` wires the scaffold to the `.tgz` files in `.artifacts` using absolute `file:` paths, so keep `.artifacts` in place for later installs. See [the application walkthrough](docs/getting-started.md) for a file-by-file tour of the generated app.
 

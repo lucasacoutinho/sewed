@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.sewed/
+.hutch/
+build/
+artifacts/

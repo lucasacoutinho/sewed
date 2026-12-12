@@ -60,6 +60,7 @@ test("create-sewed writes a complete project named after its directory", () => {
     assert.equal(manifest.devDependencies["@sewed/vite"], own.version);
     assert.equal(typeof manifest.devDependencies.esbuild, "string");
     assert.match(readFileSync(join(target, "vite.config.ts"), "utf8"), /bundleElectron\(/);
+    assert.match(readFileSync(join(target, "src/shared/bindings.ts"), "utf8"), /NativeTheme/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -277,6 +278,7 @@ test("create-sewed --runtime electrobun scaffolds an Electrobun app and rejects 
     const target = join(root, "eb-app");
     run(target, "--runtime", "electrobun");
     assert.ok(existsSync(join(target, "electrobun.config.ts")));
+    assert.ok(existsSync(join(target, "scripts/bundle-worker.ts")));
     const manifest = JSON.parse(readFileSync(join(target, "package.json"), "utf8")) as {
       readonly dependencies: Record<string, string>;
       readonly devDependencies: Record<string, string>;
@@ -289,6 +291,14 @@ test("create-sewed --runtime electrobun scaffolds an Electrobun app and rejects 
     const mainApp = readFileSync(join(target, "src/main/app.ts"), "utf8");
     assert.ok(mainApp.includes("@sewed/core/desktop"));
     assert.ok(mainApp.includes("@sewed/electrobun"));
+    for (const file of ["src/shared/bindings.ts", "src/renderer/App.tsx"]) {
+      const source = readFileSync(join(target, file), "utf8");
+      assert.doesNotMatch(source, /Theme/);
+      assert.match(source, /Clock/);
+      assert.match(source, /Controls/);
+    }
+    assert.doesNotMatch(readFileSync(join(target, "package.json"), "utf8"), /electron \./);
+    assert.match(readFileSync(join(target, "README.md"), "utf8"), /Electrobun/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

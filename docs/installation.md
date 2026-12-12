@@ -19,9 +19,22 @@ pnpm --dir my-app typecheck
 pnpm --dir my-app dev
 ```
 
-For Electrobun, add `--runtime electrobun` to the end of the first command. The [desktop hosts guide](desktop-hosts.md) explains which APIs work on both hosts.
-
 Choose a new or empty destination. The generated manifest uses absolute `file:` paths. Keep the archives in place for reinstalls. If you move the project to a different machine, regenerate these paths or switch to matching registry versions.
+
+## Start an Electrobun project
+
+The original v1.0.0 CLI archive generates an Electrobun app that expects an Electron theme service and uses the wrong Vite entry directory. Use the corrected scaffolder from the release branch with the same v1.0.0 runtime archives. From the directory containing `sewed-packages`, run
+
+```sh
+git clone --depth 1 --branch release/1.0.0 https://github.com/lucasacoutinho/sewed.git sewed-source
+node sewed-source/packages/create/bin/create-sewed.mjs my-bun-app --runtime electrobun --local-packages ./sewed-packages
+pnpm --dir my-bun-app install
+pnpm --dir my-bun-app typecheck
+pnpm --dir my-bun-app build
+pnpm --dir my-bun-app dev
+```
+
+This starter shares the worker clock and window controls with the renderer. The [desktop hosts guide](desktop-hosts.md) describes which APIs work on both hosts.
 
 ## Use the npm registry
 

@@ -92,6 +92,19 @@ try {
     tarballsDirectory,
   ]);
 
+  const electrobunDirectory = join(temporaryDirectory, "electrobun-starter");
+  run(process.execPath, [
+    join(toolsDirectory, "package", "bin", "create-sewed.mjs"),
+    electrobunDirectory,
+    "--runtime",
+    "electrobun",
+    "--local-packages",
+    tarballsDirectory,
+  ]);
+  run("pnpm", ["install", "--prefer-offline"], electrobunDirectory);
+  run("pnpm", ["typecheck"], electrobunDirectory);
+  run("pnpm", ["build"], electrobunDirectory);
+
   const manifestPath = join(consumerDirectory, "package.json");
   const manifest = readManifest(manifestPath);
   const dependencies = (manifest.dependencies ??= {});
