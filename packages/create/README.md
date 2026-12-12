@@ -4,8 +4,6 @@ Create an app with a React window, a worker and Vite.
 
 Use Node.js 24 or later. Choose your package manager to create an Electron app, or follow the [Electrobun instructions](https://lucasacoutinho.github.io/sewed/installation/#start-an-electrobun-project) to use Bun and a native webview.
 
-Check that npm has this release with `npm view @sewed/create@1.1.0 version`. The commands below pin the version to avoid installing an older prototype.
-
 ### npm
 
 ```sh

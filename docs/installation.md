@@ -16,10 +16,6 @@ Already have a project? [Add Sewed to an existing app](#add-sewed-to-an-existing
 - Install Node.js 24 or later. Electrobun also needs Bun.
 - Choose npm, pnpm 11 or 12, or Bun and an empty project directory.
 
-## Use the npm registry
-
-Run `npm view @sewed/create@1.1.0 version` to check whether npm has this release. If it returns `E404`, wait for publication. Removing the version pin can install an older prototype.
-
 ## Start an Electron project
 
 The starter creates `my-app` in the current directory.

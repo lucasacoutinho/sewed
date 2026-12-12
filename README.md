@@ -8,8 +8,6 @@ Build Electron and Electrobun apps with TypeScript and [Effect](https://effect.w
 
 Use Node.js 24 or later. Choose your package manager to create an Electron app, or follow the [Electrobun instructions](docs/installation.md#start-an-electrobun-project) to use Bun and a native webview.
 
-Check that npm has this release with `npm view @sewed/create@1.1.0 version`. The commands below pin the version to avoid installing an older prototype.
-
 ### npm
 
 ```sh
@@ -149,7 +147,11 @@ node scripts/release.mjs effect <semver>
 pnpm release:pack
 ```
 
-Pushing a `v<version>` tag runs CI and attaches the packed tarballs to a GitHub release. See [AGENTS.md](AGENTS.md) for architecture rules.
+The [Sewed workflow](.github/workflows/release.yml) checks pull requests and pushes to `main` on Linux, macOS and Windows. Each push to `main` also [deploys the documentation](website/README.md#deployment).
+
+Push a `v<version>` tag that matches the package manifests to release. After the checks pass, the workflow attaches the archives to a GitHub release and publishes them to npm with provenance. Configure npm trusted publishing for `release.yml` on each package or supply the `NPM_TOKEN` repository secret. To retry a release, run the workflow with the existing tag. It skips versions already on npm.
+
+See [AGENTS.md](AGENTS.md) for architecture rules.
 
 ## Limits
 
