@@ -5,5 +5,7 @@ allowBuilds:
   electron: true
   esbuild: true
 overrides:
+  # SVGO 4 and css-select 6 still request css-what 7.
+  css-what@^7: 8.1.0
   postcss-selector-parser@<7.1.6: ^7.1.6
   "@napi-rs/wasm-runtime@1.2.4>@emnapi/runtime": "1.11.3"

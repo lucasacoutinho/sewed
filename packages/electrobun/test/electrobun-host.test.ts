@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   copyFileSync,
@@ -586,6 +586,40 @@ test("A rejected tray image is removed without invalidating the installed one", 
   }
 });
 
+test("concurrent loopback requests share one server and scope closure is terminal", async () => {
+  const getPort = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { serverPort } = yield* Electrobun.makeDriver(createFakeElectrobun().runtime);
+        const [first, second] = yield* Effect.promise(() =>
+          Promise.all([serverPort(), serverPort()]),
+        );
+        assert.equal(first, second);
+        return serverPort;
+      }),
+    ),
+  );
+  await assert.rejects(getPort(), { code: "Closed" });
+});
+
+test("scope closure during loopback startup cannot return a stale port", async () => {
+  const { result } = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { serverPort } = yield* Electrobun.makeDriver(createFakeElectrobun().runtime);
+        // Bun binds synchronously. Node first finishes binding after this scope closes.
+        const port = serverPort();
+        return {
+          result: process.versions.bun
+            ? assert.doesNotReject(port)
+            : assert.rejects(port, { code: "Closed" }),
+        };
+      }),
+    ),
+  );
+  await result;
+});
+
 test("Portable tray owns byte and scaled images and dispatches menu commands", async () => {
   const fake = createFakeElectrobun();
   await Effect.runPromise(
@@ -618,6 +652,14 @@ test("Portable tray owns byte and scaled images and dispatches menu commands", a
           assert.deepEqual(native.menu[1], { type: "divider" });
           const command = native.menu[2];
           assert.ok(command && "action" in command && command.action);
+          const setMenu = native.setMenu;
+          native.setMenu = () => {
+            throw new Error("menu rejected");
+          };
+          const rejected = yield* Effect.flip(tray.setMenu(null));
+          assert.equal(rejected.code, "Native");
+          native.setMenu = setMenu;
+          // A rejected menu replacement leaves the installed actions live.
           const clicks = yield* tray.events.pipe(
             Stream.take(1),
             Stream.runCollect,
@@ -1331,6 +1373,12 @@ test("AOT helpers resolve Linux/macOS bundle layouts, generate FFI launcher, and
   }
 });
 
+// Node runs the fixture files named "check" and "build". Bun treats those names as subcommands.
+const fixtureNode = () =>
+  process.versions.bun
+    ? execFileSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).trim()
+    : process.execPath;
+
 test("AOT checks and builds use the bundle's compiler and starter entrypoint", () => {
   const cwd = mkdtempSync(join(tmpdir(), "sewed-eb-aot-"));
   try {
@@ -1343,9 +1391,9 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     writeFileSync(entrypoint, "");
     assert.throws(() => checkAot("My App", { cwd }), /Bun binary not found/);
 
-    // Run the check and build fixtures as Node scripts through the bundle's executable.
-    if (process.platform === "win32") copyFileSync(process.execPath, layout.bundledBun);
-    else symlinkSync(process.execPath, layout.bundledBun);
+    const node = fixtureNode();
+    if (process.platform === "win32") copyFileSync(node, layout.bundledBun);
+    else symlinkSync(node, layout.bundledBun);
     writeFileSync(join(cwd, "check"), "console.log(JSON.stringify(process.argv.slice(2)))");
     writeFileSync(
       join(cwd, "build"),
@@ -1363,7 +1411,7 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     assert.equal(result.outputPath, join(layout.bunDir, "index.js"));
     assert.equal(readFileSync(result.outputPath, "utf8"), entrypoint);
 
-    const custom = { cwd, entrypoint: "other.ts", bunPath: process.execPath };
+    const custom = { cwd, entrypoint: "other.ts", bunPath: node };
     writeFileSync(join(cwd, custom.entrypoint), "");
     rmSync(layout.bundledBun);
     assert.equal(
@@ -1380,7 +1428,7 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
 test("AOT checks distinguish an unsupported compiler from a failed native check", () => {
   const cwd = mkdtempSync(join(tmpdir(), "sewed-eb-aot-check-"));
   try {
-    const options = { cwd, bunPath: process.execPath, entrypoint: "main.ts" };
+    const options = { cwd, bunPath: fixtureNode(), entrypoint: "main.ts" };
     writeFileSync(join(cwd, "main.ts"), "");
     const failCheck = (message: string) => {
       writeFileSync(

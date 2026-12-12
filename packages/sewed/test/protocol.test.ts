@@ -3,7 +3,8 @@ import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import type { Session } from "electron";
-import { Effect, Exit, Scope } from "effect";
+import { Context, Effect, Exit, Scope } from "effect";
+import { HttpServerResponse } from "effect/http";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import * as Testing from "../src/Testing.ts";
 import * as Native from "../src/internal/Session.ts";
@@ -43,6 +44,7 @@ const fakeSession = () => {
       return installed(request);
     },
     isInstalled: () => installed !== undefined,
+    handler: () => installed,
   };
 };
 
@@ -66,6 +68,69 @@ const withHandle = <A, E>(
       }),
     ).pipe(Effect.provide(Testing.main)),
   );
+
+test("an Effect protocol keeps its registration context and closes in-flight requests", async () => {
+  class Body extends Context.Service<Body, string>()("test/Body") {}
+  await withHandle((fake, session, parent) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.fork(parent);
+      let released = 0;
+      yield* Protocol.handle(session, scheme, (request) =>
+        Effect.gen(function* () {
+          const text = yield* Body;
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              released++;
+            }),
+          );
+          if (request.method === "POST") return yield* Effect.never;
+          return HttpServerResponse.text(text);
+        }),
+      ).pipe(Effect.provideService(Body, "registered"), Scope.provide(scope));
+      const call = fake.handler();
+      assert.ok(call);
+      const url = "sewed-test://host/";
+      const response = yield* Effect.promise(() => call(new Request(url)));
+      assert.equal(yield* Effect.promise(() => response.text()), "registered");
+      const pending = call(new Request(url, { method: "POST" }));
+      yield* Scope.close(scope, Exit.void);
+      assert.equal((yield* Effect.promise(() => pending)).status, 500);
+      assert.equal(fake.isInstalled(), false);
+      assert.equal((yield* Effect.promise(() => call(new Request(url)))).status, 500);
+      assert.equal(released, 2);
+    }),
+  );
+});
+
+test("the web protocol admits 128 active requests and rejects stale callbacks after release", async () => {
+  await withHandle((fake, session, parent) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.fork(parent);
+      let aborted = 0;
+      yield* Protocol.handleWeb(
+        session,
+        scheme,
+        (request) =>
+          new Promise<Response>((resolve) =>
+            request.signal.addEventListener("abort", () => {
+              aborted++;
+              resolve(new Response(null, { status: 499 }));
+            }),
+          ),
+      ).pipe(Scope.provide(scope));
+      const call = fake.handler();
+      assert.ok(call);
+      const send = () => call(new Request("sewed-test://host/"));
+      const requests = Array.from({ length: 128 }, send);
+      assert.equal((yield* Effect.promise(send)).status, 503);
+      yield* Scope.close(scope, Exit.void);
+      const replies = yield* Effect.promise(() => Promise.all(requests));
+      assert.ok(replies.every((reply) => reply.status === 499));
+      assert.equal(aborted, 128);
+      assert.equal((yield* Effect.promise(send)).status, 500);
+    }),
+  );
+});
 
 test("handleWeb serves a Response its handler returns directly", async () => {
   await withHandle((fake, session) =>

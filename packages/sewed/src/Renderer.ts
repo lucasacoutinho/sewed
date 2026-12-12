@@ -425,35 +425,32 @@ const makeBrowserScheduler = (): {
   readonly close: () => void;
 } => {
   const channel = new MessageChannel();
-  const queue: Array<() => void> = [];
+  const queue: Array<(() => void) | undefined> = [];
   let head = 0;
-  let scheduled = false;
-  let closed = false;
+  let phase: "Idle" | "Scheduled" | "Closed" = "Idle";
   channel.port1.onmessage = () => {
-    scheduled = false;
+    if (phase !== "Scheduled") return;
+    // Reentrant scheduling posts a new turn, never extending the current flush.
+    phase = "Idle";
     const end = queue.length;
     while (head < end) {
       const task = queue[head]!;
-      queue[head++] = undefined!;
+      queue[head++] = undefined;
       task();
     }
-    if (head < queue.length) {
-      if (!closed && !scheduled) {
-        scheduled = true;
-        channel.port2.postMessage(undefined);
-      }
-    } else {
+    if (head === queue.length) {
       queue.length = 0;
       head = 0;
     }
   };
   const scheduler = new Scheduler.MixedScheduler("async", (task) => {
+    if (phase === "Closed") return () => {};
     let cancelled = false;
     queue.push(() => {
       if (!cancelled) task();
     });
-    if (!scheduled && !closed) {
-      scheduled = true;
+    if (phase === "Idle") {
+      phase = "Scheduled";
       channel.port2.postMessage(undefined);
     }
     return () => {
@@ -463,7 +460,7 @@ const makeBrowserScheduler = (): {
   return {
     scheduler,
     close: () => {
-      closed = true;
+      phase = "Closed";
       channel.port1.onmessage = null;
       channel.port1.close();
       channel.port2.close();

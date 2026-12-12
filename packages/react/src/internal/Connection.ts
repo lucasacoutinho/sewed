@@ -52,20 +52,19 @@ export const watchUnavailable = (
   store: Pick<RuntimeStore, "subscribe" | "getSnapshot">,
   onUnavailable: (cause: Cause.Cause<unknown>) => void,
 ): (() => void) => {
-  let active = true;
-  let notified = false;
+  let phase: "Watching" | "Notified" | "Stopped" = "Watching";
   const check = (): void => {
-    if (!active || notified) return;
+    if (phase !== "Watching") return;
     const state = store.getSnapshot();
     if (state.status !== "unavailable") return;
-    notified = true;
+    phase = "Notified";
     onUnavailable(state.cause);
   };
   const unsubscribe = store.subscribe(check);
   check();
   return () => {
-    if (!active) return;
-    active = false;
+    if (phase === "Stopped") return;
+    phase = "Stopped";
     unsubscribe();
   };
 };
@@ -92,20 +91,21 @@ export const forkWith = <A, E, R>(
   work: (context: Context.Context<R>) => Effect.Effect<A, E>,
   onLost: (cause: Cause.Cause<unknown>) => void,
 ) => {
-  let lost = false;
-  let fiber: Fiber.Fiber<A, E | SewedError> | undefined;
+  let state: "Starting" | "Lost" | Fiber.Fiber<A, E | SewedError> = "Starting";
+  const lost = () => state === "Lost";
   const stop = watchUnavailable(source, (cause) => {
-    lost = true;
-    // Told first: interrupting can settle the fiber, and its observer reads what `onLost` records.
+    const running = state;
+    state = "Lost";
+    // Observers read the loss cause when interruption settles the fiber.
     onLost(cause);
-    fiber?.interruptUnsafe();
+    if (typeof running !== "string") running.interruptUnsafe();
   });
   const forked = Effect.runFork(
-    Effect.suspend(() => (lost ? Effect.interrupt : Effect.flatMap(source.runtime, work))),
+    Effect.suspend(() => (lost() ? Effect.interrupt : Effect.flatMap(source.runtime, work))),
   );
-  fiber = forked;
-  // `work` runs synchronously up to its first suspension and may have lost the runtime already.
-  if (lost) forked.interruptUnsafe();
+  // Work can lose the runtime synchronously before runFork returns the fiber.
+  if (lost()) forked.interruptUnsafe();
+  else state = forked;
   return { fiber: forked, stop };
 };
 
@@ -232,42 +232,48 @@ export const standIn = (store: RuntimeStore): (() => void) => {
  * store, closing whatever `connect` had registered before it.
  */
 export const connect = (entry: Renderer.Entry): RuntimeStore => {
-  let state: RuntimeState = { status: "connecting" };
-  let context: Context.Context<Services> | undefined;
+  // The runtime context belongs only to a ready connection and stays out of UI snapshots.
+  type Resolved =
+    | { readonly snapshot: Extract<RuntimeState, { status: "unavailable" }> }
+    | {
+        readonly snapshot: { readonly status: "ready" };
+        readonly context: Context.Context<Services>;
+      };
+  let connection: Resolved | { readonly snapshot: { readonly status: "connecting" } } = {
+    snapshot: { status: "connecting" },
+  };
   const listeners = Store.subscribers();
   const settled = Deferred.makeUnsafe<void>();
-  const publish = (next: RuntimeState) => {
-    state = next;
-    if (next.status !== "connecting") Deferred.doneUnsafe(settled, Effect.void);
+  const publish = (next: Resolved) => {
+    connection = next;
+    Deferred.doneUnsafe(settled, Effect.void);
     listeners.notify();
   };
   const runtime: Effect.Effect<Context.Context<Services>, SewedError> = Effect.suspend(
     (): Effect.Effect<Context.Context<Services>, SewedError> => {
-      if (state.status === "unavailable") return Effect.fail(unavailable(state.cause));
-      if (state.status === "ready" && context !== undefined) return Effect.succeed(context);
+      if ("context" in connection) return Effect.succeed(connection.context);
+      if (connection.snapshot.status === "unavailable")
+        return Effect.fail(unavailable(connection.snapshot.cause));
       return Effect.andThen(Deferred.await(settled), runtime);
     },
   );
   const fiber = Renderer.run(
     entry,
-    Effect.gen(function* () {
-      const current = yield* Effect.context<Services>();
-      yield* Effect.sync(() => {
-        context = current;
-        publish({ status: "ready" });
-      });
-    }),
+    Effect.map(Effect.context<Services>(), (context) =>
+      publish({ snapshot: { status: "ready" }, context }),
+    ),
   );
   fiber.addObserver((exit) => {
-    context = undefined;
-    publish({ status: "unavailable", cause: Exit.isFailure(exit) ? exit.cause : Cause.empty });
+    publish({
+      snapshot: { status: "unavailable", cause: Exit.isFailure(exit) ? exit.cause : Cause.empty },
+    });
   });
   const close = () => {
     fiber.interruptUnsafe();
   };
   const store: RuntimeStore = {
     subscribe: listeners.subscribe,
-    getSnapshot: () => state,
+    getSnapshot: () => connection.snapshot,
     close,
     [Symbol.dispose]: close,
     runtime,

@@ -7,6 +7,7 @@ import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import * as Protocol from "../Protocol.ts";
 import { definition as schemeDefinition } from "./ProtocolStore.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export { Privileges, scheme } from "../Protocol.ts";
 export type {
@@ -57,8 +58,6 @@ const privilegeKeys = new Set([
 
 export const protocolError = (message: string, cause?: unknown) =>
   new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 /** Validates a scheme's own declared shape; `ProtocolSchemes.ts`'s `registerSchemes` shares it. */
 export const validateScheme = (value: Protocol.Scheme): Protocol.SchemeDefinition => {
@@ -106,12 +105,8 @@ const serve = <E, R>(
   registrationContext: Context.Context<R | MainContext>,
   handler: Protocol.Handler<E, R>,
   active: Set<ActiveRequest>,
-  isClosed: () => boolean,
   reportCleanupFailure: (cause: unknown) => void,
 ): Promise<globalThis.Response> => {
-  if (isClosed()) return Promise.resolve(internalServerError());
-  if (active.size >= maximumActiveRequests) return Promise.resolve(internalServiceUnavailable());
-
   const requestScope = Scope.makeUnsafe("parallel");
   const requestValue = HttpServerRequest.fromWeb(request);
   const requestContext = Context.add(
@@ -123,16 +118,14 @@ const serve = <E, R>(
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let readerCancellation: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
-  let settled = false;
   let resolveResponse: ((response: globalThis.Response) => void) | undefined;
   let removeAbortListener: (() => void) | undefined;
   const response = new Promise<globalThis.Response>((resolve) => {
     resolveResponse = resolve;
   });
   const resolveResponseOnce = (value: globalThis.Response) => {
-    if (settled) return;
-    settled = true;
     resolveResponse?.(value);
+    resolveResponse = undefined;
   };
   const cancelReader = (reason?: unknown): Promise<void> => {
     if (reader === undefined) return Promise.resolve();
@@ -165,7 +158,7 @@ const serve = <E, R>(
         }
       } finally {
         active.delete(resource);
-        resolveResponseOnce(internalServerError());
+        if (resolveResponse) resolveResponseOnce(internalServerError());
       }
       if (failures.length > 0) {
         throw nativeError("Could not clean up protocol request", failures);
@@ -202,7 +195,8 @@ const serve = <E, R>(
         await observeClose();
         return;
       }
-      reader = nativeResponse.body.getReader();
+      const currentReader = nativeResponse.body.getReader();
+      reader = currentReader;
       if (closing !== undefined) {
         await observeClose();
         return;
@@ -210,8 +204,6 @@ const serve = <E, R>(
       const wrapped = new globalThis.ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
-            const currentReader = reader;
-            if (currentReader === undefined) throw new Error("Protocol response reader is missing");
             const next = await currentReader.read();
             if (next.done) {
               controller.close();
@@ -268,58 +260,29 @@ const serve = <E, R>(
   return response;
 };
 
-/**
- * The web-shaped counterpart to `serve`: `handler` is a plain function over the native
- * `Request`/`Response` the platform already speaks, so there is no `HttpServerRequest`/
- * `HttpServerResponse` conversion, no Effect, and no per-request Fiber to interrupt. What still
- * matches `serve`: the same `active`-set bookkeeping (so the owning registration's teardown can
- * reach every in-flight call), the same `maximumActiveRequests` admission, and the same answer —
- * `internalServerError()` — for a handler that throws or rejects, exactly as a failed Effect
- * handler's fiber settles today.
- *
- * `request.signal` aborts on a native abort, on the registration's own teardown (its owning scope
- * closing while the call is still in flight), on a handler throw, or when the page cancels the
- * response body it was handed — never merely because the handler returned. A body-less response
- * finishes the request at once, with no abort. A response carrying a body is rebuilt around a
- * `ReadableStream` that pulls from the handler's own reader: it finishes, with no abort, once
- * that reader reports `done`; a read error on it errors the rebuilt body the same way, again with
- * no abort of its own. A handler that chains its own `fetch` onto `request.signal` — as the guide
- * recommends — therefore keeps its upstream call alive for exactly as long as the page keeps
- * reading the response it was handed, the same contract `serve`'s own request scope carries.
- */
+// A Web handler may pass the signal upstream to fetch. Keep it alive until the page
+// finishes reading. Only cancellation, failure or teardown should abort the request.
 const serveWeb = (
   request: globalThis.Request,
   handler: Protocol.WebHandler,
   active: Set<ActiveRequest>,
-  isClosed: () => boolean,
 ): Promise<globalThis.Response> => {
-  if (isClosed()) return Promise.resolve(internalServerError());
-  if (active.size >= maximumActiveRequests) return Promise.resolve(internalServiceUnavailable());
-
   const controller = new AbortController();
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let settled = false;
+  let body: "Pending" | ReadableStreamDefaultReader<Uint8Array> | "Settled" = "Pending";
   const onNativeAbort = () => close(request.signal.reason);
-  // Bookkeeping alone, shared by every way this request ends: stop listening for a native abort
-  // that can no longer matter and drop this request's own teardown handle. Never aborts the
-  // controller by itself — `close` below is what a genuine abort trigger calls first.
-  const settle = (): void => {
-    if (settled) return;
-    settled = true;
+  const settle = () => {
+    if (body === "Settled") return;
+    body = "Settled";
     request.signal.removeEventListener("abort", onNativeAbort);
     active.delete(resource);
   };
-  // The one path that aborts `controller`: a native abort, the registration's own teardown, or
-  // the page cancelling the response body all call this. A handler that already finished
-  // normally (body-less, or read to `done`) never reaches it — `settle` alone closes that out.
-  // `controller.abort` runs first, so a handler body chained on this same signal (the guide's
-  // own recommended shape) can already be erroring by the time `reader.cancel` below runs; that
-  // rejection is this teardown's own business; an uncaught listener must never see it.
-  const close = (reason?: unknown): void => {
-    if (settled) return;
-    controller.abort(reason);
-    void reader?.cancel(reason).catch(() => {});
+  const close = (reason?: unknown) => {
+    if (body === "Settled") return;
+    const reader = body;
     settle();
+    controller.abort(reason);
+    // Aborting an upstream fetch may already have errored its reader.
+    if (reader !== "Pending") void reader.cancel(reason).catch(() => {});
   };
   const resource: ActiveRequest = { close: (reason) => Promise.resolve(close(reason)) };
   active.add(resource);
@@ -345,17 +308,12 @@ const serveWeb = (
         settle();
         return result;
       }
-      reader = result.body.getReader();
+      const reader = result.body.getReader();
+      body = reader;
       const wrapped = new globalThis.ReadableStream<Uint8Array>({
         async pull(sink) {
-          const currentReader = reader;
-          if (currentReader === undefined) {
-            sink.error(new Error("Protocol response reader is missing"));
-            settle();
-            return;
-          }
           try {
-            const next = await currentReader.read();
+            const next = await reader.read();
             if (controller.signal.aborted) {
               sink.error(controller.signal.reason);
               return;
@@ -387,60 +345,14 @@ const serveWeb = (
   })();
 };
 
-export const handleWeb = (
-  session: SessionHandle,
-  value: Protocol.Scheme,
-  handler: Protocol.WebHandler,
-): Effect.Effect<void, SewedError, MainContext | Scope.Scope> =>
-  Effect.gen(function* () {
-    yield* MainContext;
-    const details = yield* Effect.try({
-      try: () => validateScheme(value),
-      catch: (cause) =>
-        cause instanceof SewedError
-          ? cause
-          : protocolError("Could not validate protocol scheme", cause),
-    });
-    const nativeSession = yield* Effect.try({
-      try: () => Session.resolve(session),
-      catch: (cause) => nativeError("Could not resolve protocol session", cause),
-    });
-    const active = new Set<ActiveRequest>();
-    let closed = false;
-    const nativeHandler = (request: globalThis.Request) =>
-      serveWeb(request, handler, active, () => closed);
-    yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => {
-          nativeSession.protocol.handle(details.name, nativeHandler);
-        },
-        catch: (cause) => nativeError("Could not install protocol handler", cause),
-      }),
-      () =>
-        Effect.promise(async () => {
-          closed = true;
-          let unhandleError: unknown;
-          try {
-            nativeSession.protocol.unhandle(details.name);
-          } catch (cause) {
-            unhandleError = cause;
-          }
-          const requests = await Promise.allSettled([...active].map((request) => request.close()));
-          const failures = requests.filter((result) => result.status === "rejected");
-          if (unhandleError !== undefined || failures.length > 0) {
-            throw nativeError("Could not clean up protocol registration", {
-              unhandleError,
-              failureCount: failures.length,
-            });
-          }
-        }),
-    );
-  });
+type Handler<E, R> =
+  | { readonly kind: "Web"; readonly run: Protocol.WebHandler }
+  | { readonly kind: "Effect"; readonly run: Protocol.Handler<E, R> };
 
-export const handle = <E, R>(
+const register = <E, R>(
   session: SessionHandle,
   value: Protocol.Scheme,
-  handler: Protocol.Handler<E, R>,
+  handler: Handler<E, R>,
 ): Effect.Effect<void, SewedError, MainContext | R | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -455,22 +367,25 @@ export const handle = <E, R>(
       try: () => Session.resolve(session),
       catch: (cause) => nativeError("Could not resolve protocol session", cause),
     });
-    const registrationContext = yield* Effect.context<R | MainContext>();
-    const active = new Set<ActiveRequest>();
+    const context = yield* Effect.context<R | MainContext>();
+    let active: Set<ActiveRequest> | "Closed" = new Set();
     let firstCleanupFailure: SewedError | undefined;
     let cleanupFailureCount = 0;
     const reportCleanupFailure = (cause: unknown) => {
-      cleanupFailureCount += 1;
-      if (firstCleanupFailure === undefined) {
-        firstCleanupFailure =
-          cause instanceof SewedError
-            ? cause
-            : nativeError("Could not clean up protocol request", cause);
-      }
+      cleanupFailureCount++;
+      firstCleanupFailure ??=
+        cause instanceof SewedError
+          ? cause
+          : nativeError("Could not clean up protocol request", cause);
     };
-    let closed = false;
-    const nativeHandler = (request: globalThis.Request) =>
-      serve(request, registrationContext, handler, active, () => closed, reportCleanupFailure);
+    const nativeHandler = (request: globalThis.Request) => {
+      if (active === "Closed") return Promise.resolve(internalServerError());
+      if (active.size >= maximumActiveRequests)
+        return Promise.resolve(internalServiceUnavailable());
+      return handler.kind === "Web"
+        ? serveWeb(request, handler.run, active)
+        : serve(request, context, handler.run, active, reportCleanupFailure);
+    };
     yield* Effect.acquireRelease(
       Effect.try({
         try: () => {
@@ -480,27 +395,44 @@ export const handle = <E, R>(
       }),
       () =>
         Effect.promise(async () => {
-          closed = true;
+          if (active === "Closed") return;
+          const pending = active;
+          active = "Closed";
           let unhandleError: unknown;
           try {
             nativeSession.protocol.unhandle(details.name);
           } catch (cause) {
             unhandleError = cause;
           }
-          const requests = await Promise.allSettled([...active].map((request) => request.close()));
+          const requests = await Promise.allSettled([...pending].map((request) => request.close()));
           for (const result of requests) {
             if (result.status === "rejected") reportCleanupFailure(result.reason);
           }
           if (unhandleError !== undefined || cleanupFailureCount > 0) {
-            throw nativeError("Could not clean up protocol registration", {
-              unhandleError,
-              firstCleanupFailure,
-              cleanupFailureCount,
-            });
+            throw nativeError(
+              "Could not clean up protocol registration",
+              handler.kind === "Web"
+                ? { unhandleError, failureCount: cleanupFailureCount }
+                : { unhandleError, firstCleanupFailure, cleanupFailureCount },
+            );
           }
         }),
     );
   });
+
+export const handleWeb = (
+  session: SessionHandle,
+  value: Protocol.Scheme,
+  handler: Protocol.WebHandler,
+): Effect.Effect<void, SewedError, MainContext | Scope.Scope> =>
+  register<never, never>(session, value, { kind: "Web", run: handler });
+
+export const handle = <E, R>(
+  session: SessionHandle,
+  value: Protocol.Scheme,
+  handler: Protocol.Handler<E, R>,
+): Effect.Effect<void, SewedError, MainContext | R | Scope.Scope> =>
+  register(session, value, { kind: "Effect", run: handler });
 
 const decodeRoutes = Schema.decodeUnknownSync(Schema.NonEmptyArray(Protocol.Route));
 

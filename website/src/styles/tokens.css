@@ -6,6 +6,11 @@
   --sw-font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
   --sw-ease: cubic-bezier(0.2, 0, 0, 1);
   --sw-dur: 160ms;
+  --sl-nav-height: 4rem;
+  --sl-nav-pad-x: clamp(1rem, 2vw, 2.5rem);
+  --sl-nav-pad-y: 0;
+  --sl-nav-gap: 0.75rem;
+  --sl-menu-button-size: 2rem;
   --sw-bg: #fff;
   --sw-bg-nav: #fafafa;
   --sw-bg-elev-1: #f2f2f5;
@@ -23,6 +28,7 @@
   --sw-accent-40: color-mix(in srgb, var(--sw-accent) 55%, transparent);
   --sw-accent-soft: color-mix(in srgb, var(--sw-accent) 18%, transparent);
   color-scheme: light;
+  scrollbar-gutter: stable;
 }
 :root[data-theme="dark"] {
   --sw-bg: #0b0b0e;

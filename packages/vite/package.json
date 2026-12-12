@@ -32,9 +32,9 @@
     "access": "public"
   },
   "devDependencies": {
-    "electron": "45.5.0",
+    "electron": "45.7.0",
     "esbuild": "^0.28.2",
-    "vite": "8.3.8"
+    "vite": "8.4.2"
   },
   "peerDependencies": {
     "electron": ">=41 <46",

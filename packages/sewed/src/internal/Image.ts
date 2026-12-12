@@ -6,6 +6,8 @@ import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { nativeImageOf } from "./ImageSource.ts";
 import { only } from "./Platform.ts";
+import { protocolError } from "./ProtocolError.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export { Bitmap, Layer, Scaled, Source, aspectRatio, compose, crop } from "../Image.ts";
 
@@ -24,11 +26,6 @@ export const EncodeOptions = Schema.Struct({
 });
 export type EncodeOptions = typeof EncodeOptions.Type;
 const decodeEncodeOptions = Schema.decodeUnknownSync(EncodeOptions);
-
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 /** Runs `decode`, wrapping a schema failure as `Protocol` naming `message`; a `SewedError` passes through. */
 const validated = <A>(decode: () => A, message: string): A => {

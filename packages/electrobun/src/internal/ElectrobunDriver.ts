@@ -40,6 +40,7 @@ import type {
   ElectrobunModule,
   ElectrobunSessionInstance,
   ElectrobunStorageType,
+  ElectrobunTray,
 } from "../RuntimeTypes.ts";
 import {
   startLoopbackServer,
@@ -213,10 +214,12 @@ export const makeDriver = (
   options: ElectrobunDriverOptions = {},
 ): Effect.Effect<CreatedElectrobunDriver, SewedError, Scope.Scope> =>
   Effect.gen(function* () {
-    const driverScope = yield* Effect.scope;
     const emitter = emitterOf(runtime);
-    let readyServer: LoopbackServer | undefined;
-    let serverPromise: Promise<LoopbackServer> | undefined;
+    let loopback:
+      | { readonly _tag: "Idle" }
+      | { readonly _tag: "Starting"; readonly pending: Promise<LoopbackServer> }
+      | { readonly _tag: "Ready"; readonly server: LoopbackServer }
+      | { readonly _tag: "Closed" } = { _tag: "Idle" };
     let shuttingDown = false;
     let appMenuHeld = false;
     let dockMenuHeld = false;
@@ -252,28 +255,44 @@ export const makeDriver = (
     };
     const sessions = new Map<string, SessionHandle>();
 
-    const ensureServerSync = (): LoopbackServer | undefined => {
-      if (readyServer !== undefined) return readyServer;
-      if (serverPromise !== undefined) return undefined;
-      const started = startLoopbackServerSync();
-      if (started !== undefined) {
-        readyServer = started;
-        serverPromise = Promise.resolve(started);
-      }
-      return started;
+    const driverClosed = () =>
+      new SewedError({ code: "Closed", message: "Electrobun driver is closed" });
+
+    // Shutdown owns the raw startup promise. A caller must never use the server after that point.
+    const awaitServer = async (pending: Promise<LoopbackServer>) => {
+      const server = await pending;
+      if (loopback._tag === "Closed") throw driverClosed();
+      if (loopback._tag === "Starting") loopback = { _tag: "Ready", server };
+      return server;
     };
 
-    const ensureServer = (): Promise<LoopbackServer> => {
-      const syncServer = ensureServerSync();
-      if (syncServer !== undefined) return Promise.resolve(syncServer);
-      if (serverPromise === undefined) {
-        serverPromise = startLoopbackServer().then((started) => {
-          readyServer = started;
-          return started;
-        });
+    const ensureServer = () => {
+      switch (loopback._tag) {
+        case "Closed":
+          throw driverClosed();
+        case "Ready":
+        case "Starting":
+          return loopback;
+        case "Idle": {
+          const server = startLoopbackServerSync();
+          if (server !== undefined) {
+            loopback = { _tag: "Ready", server };
+            return loopback;
+          }
+          loopback = { _tag: "Starting", pending: startLoopbackServer() };
+          return loopback;
+        }
       }
-      return serverPromise;
     };
+
+    const startupFailure = (cause: unknown) =>
+      cause instanceof SewedError && cause.code === "Closed"
+        ? cause
+        : new SewedError({
+            code: "Startup",
+            message: "Could not start Sewed Electrobun loopback bridge",
+            cause,
+          });
 
     const approveQuit = (code?: number): boolean => {
       if (shuttingDown) return false;
@@ -319,6 +338,8 @@ export const makeDriver = (
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         shuttingDown = true;
+        const current = loopback;
+        loopback = { _tag: "Closed" };
         emitter?.off("before-quit", onBeforeQuit);
         emitter?.off("open-url", onOpenUrl);
         emitter?.off("reopen", onReopen);
@@ -327,11 +348,11 @@ export const makeDriver = (
         activations.finish();
         windowsCreated.finish();
         willQuit.finish();
-        if (readyServer !== undefined) {
-          yield* Effect.promise(() => readyServer!.close());
-        } else if (serverPromise !== undefined) {
-          const activeServer = yield* Effect.promise(() => serverPromise!.catch(() => undefined));
-          if (activeServer !== undefined) yield* Effect.promise(() => activeServer.close());
+        if (current._tag === "Ready") {
+          yield* Effect.promise(() => current.server.close());
+        } else if (current._tag === "Starting") {
+          const started = yield* Effect.promise(() => current.pending.catch(() => undefined));
+          if (started !== undefined) yield* Effect.promise(() => started.close());
         }
       }),
     );
@@ -1075,26 +1096,14 @@ export const makeDriver = (
             const id = `win_${randomUUID()}`;
             const parentScope = yield* Effect.scope;
             const lifetime = yield* Scope.fork(parentScope);
-            const syncServer = yield* Effect.try({
-              try: () => ensureServerSync(),
-              catch: (cause) =>
-                new SewedError({
-                  code: "Startup",
-                  message: "Could not start Sewed Electrobun loopback bridge",
-                  cause,
-                }),
-            });
+            const start = yield* Effect.try({ try: ensureServer, catch: startupFailure });
             const server =
-              syncServer ??
-              (yield* Effect.tryPromise({
-                try: () => ensureServer(),
-                catch: (cause) =>
-                  new SewedError({
-                    code: "Startup",
-                    message: "Could not start Sewed Electrobun loopback bridge",
-                    cause,
-                  }),
-              }));
+              start._tag === "Starting"
+                ? yield* Effect.tryPromise({
+                    try: () => awaitServer(start.pending),
+                    catch: startupFailure,
+                  })
+                : start.server;
 
             let sendPacket: ((connection: string, error: string) => void) | undefined;
             const bridge = yield* DesktopBridge.make({
@@ -1306,71 +1315,50 @@ export const makeDriver = (
                 bridge.navigated(true, detail);
               }
             });
-            const downloadPayloadOf = (raw: unknown): Record<string, unknown> => {
-              const eventData = (raw as { readonly data?: unknown })?.data;
-              return isRecord(eventData) ? eventData : isRecord(raw) ? raw : {};
+            const download = (raw: unknown) => {
+              const data =
+                isRecord(raw) && isRecord(raw.data) ? raw.data : isRecord(raw) ? raw : {};
+              const url = typeof data.url === "string" ? data.url : currentUrl;
+              const info =
+                typeof data.totalBytes === "number" && Number.isFinite(data.totalBytes)
+                  ? { url, totalBytes: data.totalBytes }
+                  : { url };
+              return { data, info };
             };
             webview.on("download-started", (raw) => {
-              const d = downloadPayloadOf(raw);
-              const url = typeof d.url === "string" ? d.url : currentUrl;
-              const filename = typeof d.filename === "string" ? d.filename : undefined;
-              const totalBytes =
-                typeof d.totalBytes === "number" && Number.isFinite(d.totalBytes)
-                  ? d.totalBytes
-                  : undefined;
+              const { data, info } = download(raw);
               downloadObservers.publish({
                 kind: "started",
-                url,
-                ...(filename === undefined ? {} : { filename }),
-                ...(totalBytes === undefined ? {} : { totalBytes }),
+                ...info,
+                ...(typeof data.filename === "string" ? { filename: data.filename } : {}),
               });
             });
             webview.on("download-progress", (raw) => {
-              const d = downloadPayloadOf(raw);
-              const url = typeof d.url === "string" ? d.url : currentUrl;
+              const { data, info } = download(raw);
               const receivedBytes =
-                typeof d.receivedBytes === "number" && Number.isFinite(d.receivedBytes)
-                  ? d.receivedBytes
-                  : typeof d.progress === "number" && Number.isFinite(d.progress)
-                    ? d.progress
+                typeof data.receivedBytes === "number" && Number.isFinite(data.receivedBytes)
+                  ? data.receivedBytes
+                  : typeof data.progress === "number" && Number.isFinite(data.progress)
+                    ? data.progress
                     : 0;
-              const totalBytes =
-                typeof d.totalBytes === "number" && Number.isFinite(d.totalBytes)
-                  ? d.totalBytes
-                  : undefined;
-              downloadObservers.publish({
-                kind: "progress",
-                url,
-                receivedBytes,
-                ...(totalBytes === undefined ? {} : { totalBytes }),
-              });
+              downloadObservers.publish({ kind: "progress", ...info, receivedBytes });
             });
             webview.on("download-completed", (raw) => {
-              const d = downloadPayloadOf(raw);
-              const url = typeof d.url === "string" ? d.url : currentUrl;
-              const path =
-                typeof d.path === "string"
-                  ? d.path
-                  : typeof d.savePath === "string"
-                    ? d.savePath
-                    : undefined;
-              const totalBytes =
-                typeof d.totalBytes === "number" && Number.isFinite(d.totalBytes)
-                  ? d.totalBytes
-                  : undefined;
+              const { data, info } = download(raw);
+              const path = typeof data.path === "string" ? data.path : data.savePath;
               downloadObservers.publish({
                 kind: "completed",
-                url,
-                ...(path === undefined ? {} : { path }),
-                ...(totalBytes === undefined ? {} : { totalBytes }),
+                ...info,
+                ...(typeof path === "string" ? { path } : {}),
               });
             });
             webview.on("download-failed", (raw) => {
-              const d = downloadPayloadOf(raw);
-              const url = typeof d.url === "string" ? d.url : currentUrl;
+              const { data, info } = download(raw);
               const error =
-                typeof d.error === "string" && d.error.length > 0 ? d.error : "Download failed";
-              downloadObservers.publish({ kind: "failed", url, error });
+                typeof data.error === "string" && data.error.length > 0
+                  ? data.error
+                  : "Download failed";
+              downloadObservers.publish({ kind: "failed", url: info.url, error });
             });
 
             yield* Scope.addFinalizer(
@@ -1749,237 +1737,159 @@ export const makeDriver = (
             });
             const image = makeTrayImage();
             const events = makeBroadcaster<Tray.Event>("Electrobun tray");
-            let closed = false;
+            type NativeTray = Pick<
+              ElectrobunTray,
+              "remove" | "setImage" | "setVisible" | "getBounds"
+            >;
+            let state: "Creating" | NativeTray | "Closed" = "Creating";
+            const dispose = () => {
+              if (typeof state === "string") return;
+              const tray = state;
+              state = "Closed";
+              activeWindowsTrays.delete(dispose);
+              events.finish();
+              try {
+                tray.remove();
+              } catch {
+                // Process shutdown may already have removed the native tray.
+              } finally {
+                image.dispose();
+              }
+            };
+            const acquire = <T extends NativeTray>(create: (path: string) => T) =>
+              Effect.acquireRelease(
+                Effect.try({
+                  try: () => {
+                    const tray = image.install(valid.icon, create);
+                    state = tray;
+                    return tray;
+                  },
+                  catch: (cause) => nativeError("Could not create tray", cause),
+                }),
+                () => Effect.sync(dispose),
+              );
+            const ensure = <A>(message: string, run: () => A) =>
+              Effect.andThen(
+                MainContext,
+                Effect.suspend(() =>
+                  state === "Closed"
+                    ? Effect.fail(new SewedError({ code: "Closed", message: "Tray is closed" }))
+                    : Effect.try({ try: run, catch: (cause) => nativeError(message, cause) }),
+                ),
+              );
+            const handle = (
+              tray: NativeTray,
+              title: (value: string) => void,
+              applyMenu: (menu: Tray.MenuOptions | null) => void,
+            ): TrayHandle => ({
+              setTooltip: (text) => ensure("Could not set tray tooltip", () => title(text)),
+              setTitle: (text) => ensure("Could not set tray title", () => title(text)),
+              setImage: (icon) =>
+                ensure("Could not set tray image", () => {
+                  image.install(icon, (path) => tray.setImage(path));
+                }),
+              setMenu: (menu) =>
+                ensure(
+                  menu === null ? "Could not clear tray menu" : "Could not set tray menu",
+                  () => {
+                    if (menu === null) return applyMenu(null);
+                    let decoded: Tray.MenuOptions;
+                    try {
+                      decoded = decodeTrayMenuOptions(menu);
+                    } catch (cause) {
+                      throw protocolError("Invalid tray menu", cause);
+                    }
+                    applyMenu(decoded);
+                  },
+                ),
+              setVisible: (visible) =>
+                ensure("Could not change tray visibility", () => tray.setVisible(visible)),
+              bounds: ensure("Could not read tray bounds", () => ({ ...tray.getBounds() })),
+              events: events.stream,
+            });
 
             if (canUseWindowsNativeTray(runtime.Tray)) {
               let windowsMenu: readonly WindowsMenuItem[] | null =
                 valid.menu === undefined ? null : toWindowsMenuItems(valid.menu.items);
-              let disposeWinTray: (() => void) | undefined;
-
-              const nativeWinTray = yield* Effect.acquireRelease(
-                Effect.try({
-                  try: () =>
-                    image.install(valid.icon, (path) => {
-                      const createdTray = createWindowsNativeTray({
-                        title: valid.tooltip ?? "",
-                        imagePath: path,
-                        menu: windowsMenu,
-                        onEvent: (ev) => {
-                          if (closed) return;
-                          if (ev.kind === "menu-selection") {
-                            if (windowsMenu === null) return;
-                            const updated = updateWindowsMenuSelection(windowsMenu, ev.id);
-                            if (updated === undefined) return;
-                            if (updated.items !== windowsMenu) {
-                              windowsMenu = updated.items;
-                              try {
-                                nativeWinTray.setMenu(windowsMenu);
-                              } catch {
-                                // Ignore refresh failures if the tray is already closing.
-                              }
-                            }
-                            events.publish({
-                              kind: "menu-selection",
-                              selection: updated.selection,
-                            });
-                            return;
-                          }
-                          events.publish({ kind: ev.kind });
-                        },
-                      });
-                      disposeWinTray = () => {
-                        if (closed) return;
-                        closed = true;
-                        events.finish();
-                        try {
-                          createdTray.remove();
-                        } catch {
-                          // The native runtime may already have shut down.
-                        } finally {
-                          image.dispose();
-                        }
-                      };
-                      activeWindowsTrays.add(disposeWinTray);
-                      return createdTray;
-                    }),
-                  catch: (cause) => nativeError("Could not create tray", cause),
+              const tray = yield* acquire((path) =>
+                createWindowsNativeTray({
+                  title: valid.tooltip ?? "",
+                  imagePath: path,
+                  menu: windowsMenu,
+                  onEvent: (event) => {
+                    if (state === "Closed") return;
+                    if (event.kind !== "menu-selection")
+                      return events.publish({ kind: event.kind });
+                    if (windowsMenu === null) return;
+                    const updated = updateWindowsMenuSelection(windowsMenu, event.id);
+                    if (updated === undefined) return;
+                    if (updated.items !== windowsMenu) {
+                      windowsMenu = updated.items;
+                      try {
+                        tray.setMenu(windowsMenu);
+                      } catch {
+                        // The tray may already be closing.
+                      }
+                    }
+                    events.publish({ kind: "menu-selection", selection: updated.selection });
+                  },
                 }),
-                () =>
-                  Effect.sync(() => {
-                    if (disposeWinTray !== undefined) {
-                      activeWindowsTrays.delete(disposeWinTray);
-                      disposeWinTray();
-                    }
-                  }),
               );
-
-              const ensureWin = <A>(message: string, run: () => A) =>
-                Effect.andThen(
-                  MainContext,
-                  Effect.suspend(() =>
-                    closed
-                      ? Effect.fail(new SewedError({ code: "Closed", message: "Tray is closed" }))
-                      : Effect.try({ try: run, catch: (cause) => nativeError(message, cause) }),
-                  ),
-                );
-
-              const winHandle: TrayHandle = {
-                setTooltip: (tooltip) =>
-                  ensureWin("Could not set tray tooltip", () => {
-                    nativeWinTray.setTooltip(tooltip);
-                  }),
-                setTitle: (nextTitle) =>
-                  ensureWin("Could not set tray title", () => {
-                    nativeWinTray.setTooltip(nextTitle);
-                  }),
-                setImage: (icon) =>
-                  ensureWin("Could not set tray image", () => {
-                    image.install(icon, (path) => nativeWinTray.setImage(path));
-                  }),
-                setMenu: (menu) =>
-                  Effect.gen(function* () {
-                    yield* MainContext;
-                    if (closed)
-                      return yield* new SewedError({ code: "Closed", message: "Tray is closed" });
-                    if (menu === null) {
-                      windowsMenu = null;
-                      yield* ensureWin("Could not clear tray menu", () => {
-                        nativeWinTray.setMenu(null);
-                      });
-                      return;
-                    }
-                    const decodedMenu = yield* Effect.try({
-                      try: () => decodeTrayMenuOptions(menu),
-                      catch: (cause) => protocolError("Invalid tray menu", cause),
-                    });
-                    windowsMenu = toWindowsMenuItems(decodedMenu.items);
-                    yield* ensureWin("Could not set tray menu", () => {
-                      nativeWinTray.setMenu(windowsMenu);
-                    });
-                  }),
-                setVisible: (visible) =>
-                  ensureWin("Could not change tray visibility", () => {
-                    nativeWinTray.setVisible(visible);
-                  }),
-                bounds: ensureWin("Could not read tray bounds", () => ({
-                  ...nativeWinTray.getBounds(),
-                })),
-                events: events.stream,
-              };
-              return winHandle;
+              activeWindowsTrays.add(dispose);
+              return handle(
+                tray,
+                (value) => tray.setTooltip(value),
+                (menu) => {
+                  const next = menu === null ? null : toWindowsMenuItems(menu.items);
+                  tray.setMenu(next);
+                  windowsMenu = next;
+                },
+              );
             }
 
-            let menuPrefix = `tray:${randomUUID()}`;
-            let trackedMenu = new Map<string, TrackedMenuItem>();
-
-            const nativeTray = yield* Effect.acquireRelease(
-              Effect.try({
-                try: () =>
-                  image.install(valid.icon, (path) => {
-                    const tray = new runtime.Tray({
-                      title: valid.tooltip ?? "",
-                      image: path,
-                      ...(valid.template === undefined ? {} : { template: valid.template }),
-                    });
-                    // Electrobun catches native creation errors and returns a tray with id zero.
-                    if (!tray.id) throw nativeError("Could not create tray");
-                    return tray;
-                  }),
-                catch: (cause) => nativeError("Could not create tray", cause),
-              }),
-              (tray) =>
-                Effect.sync(() => {
-                  closed = true;
-                  events.finish();
-                  try {
-                    tray.remove();
-                  } catch {
-                    // The native runtime may already have shut down.
-                  } finally {
-                    image.dispose();
-                  }
-                }),
-            );
-
+            const tray = yield* acquire((path) => {
+              const created = new runtime.Tray({
+                title: valid.tooltip ?? "",
+                image: path,
+                ...(valid.template === undefined ? {} : { template: valid.template }),
+              });
+              // Electrobun signals a native creation failure with id zero.
+              if (!created.id) throw nativeError("Could not create tray");
+              return created;
+            });
+            let menuState: { prefix: string; tracked: Map<string, TrackedMenuItem> } | undefined;
+            const applyMenu = (menu: Tray.MenuOptions | null) => {
+              if (menu === null) {
+                tray.setMenu([]);
+                menuState = undefined;
+                return;
+              }
+              const prefix = `tray:${randomUUID()}`;
+              const { config, tracked } = translateMenu(menu.items, prefix);
+              tray.setMenu(config);
+              menuState = { prefix, tracked };
+            };
             yield* Effect.try({
               try: () => {
-                if (valid.menu !== undefined) {
-                  const translated = translateMenu(valid.menu.items, menuPrefix);
-                  trackedMenu = translated.tracked;
-                  nativeTray.setMenu(translated.config);
-                }
-
-                nativeTray.on("tray-clicked", (raw) => {
-                  if (closed) return;
-                  const event = raw as ElectrobunEvent<{ readonly action?: string }> | undefined;
-                  const action = event?.data?.action;
-                  if (typeof action === "string" && action.length > 0) {
-                    const selection = selectionFromAction(action, menuPrefix, trackedMenu);
-                    if (selection !== undefined) {
-                      events.publish({ kind: "menu-selection", selection });
-                      return;
-                    }
+                if (valid.menu !== undefined) applyMenu(valid.menu);
+                tray.on("tray-clicked", (raw) => {
+                  if (state === "Closed") return;
+                  const action = isRecord(raw) && isRecord(raw.data) ? raw.data.action : undefined;
+                  if (menuState && typeof action === "string" && action.length > 0) {
+                    const selection = selectionFromAction(
+                      action,
+                      menuState.prefix,
+                      menuState.tracked,
+                    );
+                    if (selection !== undefined)
+                      return events.publish({ kind: "menu-selection", selection });
                   }
                   events.publish({ kind: "click" });
                 });
               },
               catch: (cause) => nativeError("Could not configure tray", cause),
             });
-
-            const ensure = <A>(message: string, run: () => A) =>
-              Effect.andThen(
-                MainContext,
-                Effect.suspend(() =>
-                  closed
-                    ? Effect.fail(new SewedError({ code: "Closed", message: "Tray is closed" }))
-                    : Effect.try({ try: run, catch: (cause) => nativeError(message, cause) }),
-                ),
-              );
-
-            const handle: TrayHandle = {
-              setTooltip: (tooltip) =>
-                ensure("Could not set tray tooltip", () => {
-                  nativeTray.setTitle(tooltip);
-                }),
-              setTitle: (nextTitle) =>
-                ensure("Could not set tray title", () => {
-                  nativeTray.setTitle(nextTitle);
-                }),
-              setImage: (icon) =>
-                ensure("Could not set tray image", () => {
-                  image.install(icon, (path) => nativeTray.setImage(path));
-                }),
-              setMenu: (menu) =>
-                Effect.gen(function* () {
-                  yield* MainContext;
-                  if (closed)
-                    return yield* new SewedError({ code: "Closed", message: "Tray is closed" });
-                  if (menu === null) {
-                    trackedMenu = new Map();
-                    yield* ensure("Could not clear tray menu", () => {
-                      nativeTray.setMenu([]);
-                    });
-                    return;
-                  }
-                  const decodedMenu = yield* Effect.try({
-                    try: () => decodeTrayMenuOptions(menu),
-                    catch: (cause) => protocolError("Invalid tray menu", cause),
-                  });
-                  menuPrefix = `tray:${randomUUID()}`;
-                  const translated = translateMenu(decodedMenu.items, menuPrefix);
-                  trackedMenu = translated.tracked;
-                  yield* ensure("Could not set tray menu", () => {
-                    nativeTray.setMenu(translated.config);
-                  });
-                }),
-              setVisible: (visible) =>
-                ensure("Could not change tray visibility", () => {
-                  nativeTray.setVisible(visible);
-                }),
-              bounds: ensure("Could not read tray bounds", () => ({ ...nativeTray.getBounds() })),
-              events: events.stream,
-            };
-            return handle;
+            return handle(tray, (value) => tray.setTitle(value), applyMenu);
           }),
       },
       screen: {
@@ -2227,11 +2137,12 @@ export const makeDriver = (
       },
     };
 
-    void driverScope;
-    void isRecord;
     return {
       driver,
-      serverPort: async () => (await ensureServer()).port,
+      serverPort: async () => {
+        const start = ensureServer();
+        return (start._tag === "Ready" ? start.server : await awaitServer(start.pending)).port;
+      },
       preloadForWindow: (windowId: string) => liveWindows.get(windowId)?.preload,
       tokenForWindow: (windowId: string) => liveWindows.get(windowId)?.token,
     };

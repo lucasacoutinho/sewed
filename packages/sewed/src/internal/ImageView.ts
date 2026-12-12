@@ -5,10 +5,9 @@ import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { Bytes } from "./Bytes.ts";
 import { type Attachable, lifecycle, register, viewIdentity } from "./View.ts";
+import { protocolError } from "./ProtocolError.ts";
 
 const decodePath = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
 const decodeBytes = Schema.decodeUnknownSync(Bytes);
 

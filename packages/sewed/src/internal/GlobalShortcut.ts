@@ -5,13 +5,12 @@ import * as GlobalShortcut from "../GlobalShortcut.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 export { Accelerator } from "../GlobalShortcut.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 const decodeAccelerator = Schema.decodeUnknownSync(GlobalShortcut.Accelerator);
 type Observer = Queue.Queue<void, SewedError | Cause.Done>;
 
 const closedError = () => new SewedError({ code: "Closed", message: "Global shortcut is closed" });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 const limitError = () =>
   new SewedError({ code: "Limit", message: "Global shortcut observer queue is full" });
 

@@ -24,16 +24,9 @@ import * as NativeAnswer from "./internal/NativeAnswer.ts";
 import * as Observation from "./internal/Observation.ts";
 import { idOf } from "./internal/Window.ts";
 import type * as Launch from "./Launch.ts";
+import { decoded, protocolError } from "./internal/ProtocolError.ts";
+import { asynchronous, nativeError, operation } from "./internal/NativeOperation.ts";
 
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
-const decoded = <A>(message: string, run: () => A): Effect.Effect<A, SewedError> =>
-  Effect.try({
-    try: run,
-    catch: (cause) => (cause instanceof SewedError ? cause : protocolError(message, cause)),
-  });
 // The decoded helper's shape, thrown directly: for the plain, non-Effect functions that must
 // answer before any Effect runs and before Electron is ready.
 const decodedSync = <A>(message: string, run: () => A): A => {
@@ -43,25 +36,6 @@ const decodedSync = <A>(message: string, run: () => A): A => {
     throw cause instanceof SewedError ? cause : protocolError(message, cause);
   }
 };
-const operation = <A>(message: string, run: () => A): Effect.Effect<A, SewedError, MainContext> =>
-  Effect.andThen(
-    MainContext,
-    Effect.try({
-      try: run,
-      catch: (cause) => (cause instanceof SewedError ? cause : nativeError(message, cause)),
-    }),
-  );
-const asynchronous = <A>(
-  message: string,
-  run: () => Promise<A>,
-): Effect.Effect<A, SewedError, MainContext> =>
-  Effect.andThen(
-    MainContext,
-    Effect.tryPromise({
-      try: run,
-      catch: (cause) => (cause instanceof SewedError ? cause : nativeError(message, cause)),
-    }),
-  );
 const decodePathName = Schema.decodeUnknownSync(Application.PathName);
 const decodeGpuKind = Schema.decodeUnknownSync(Application.GpuInfoKind);
 const decodeLoginItems = Schema.decodeUnknownSync(Application.LoginItemSettings);

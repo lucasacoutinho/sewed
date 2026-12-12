@@ -217,6 +217,34 @@ test("watchUnavailable checks after subscribing and reports a terminal snapshot 
   assert.equal(unsubscribed, 1);
 });
 
+test("runtime loss during subscribe cannot notify twice or reenter after stop", () => {
+  const cause = Cause.fail("lost");
+  let notify = () => {};
+  let calls = 0;
+  let stops = 0;
+  const stop = Connection.watchUnavailable(
+    {
+      getSnapshot: () => ({ status: "unavailable", cause }),
+      subscribe: (listener) => {
+        notify = listener;
+        listener();
+        return () => {
+          stops++;
+          listener();
+        };
+      },
+    },
+    () => {
+      calls++;
+      notify();
+    },
+  );
+  stop();
+  stop();
+  notify();
+  assert.deepEqual({ calls, stops }, { calls: 1, stops: 1 });
+});
+
 test("watchUnavailable observes a later transition and unsubscribes", () => {
   let state: Connection.RuntimeState = { status: "connecting" };
   let notify = () => {};

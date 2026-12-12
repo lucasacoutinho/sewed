@@ -18,7 +18,7 @@ export default defineConfig({
       customCss: ["./src/styles/global.css"],
       components: {
         ThemeProvider: "./src/components/ThemeProvider.astro",
-        Header: "./src/components/starlight/Header.astro",
+        Header: "./src/components/marketing/Nav.astro",
         Sidebar: "./src/components/starlight/Sidebar.astro",
         MobileMenuFooter: "./src/components/starlight/MobileMenuFooter.astro",
         PageTitle: "./src/components/starlight/PageTitle.astro",

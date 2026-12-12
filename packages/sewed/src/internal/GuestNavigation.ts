@@ -1,10 +1,8 @@
 import { Schema } from "effect";
-import { SewedError } from "../SewedError.ts";
 import * as Navigation from "../Navigation.ts";
+import { protocolError } from "./ProtocolError.ts";
 
 const decodeRules = Schema.decodeUnknownSync(Navigation.Rules);
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
 /** Validates and compiles a guest's navigation rules; `Protocol` on invalid input. */
 export const compile = (rules: Navigation.Rules): readonly ((url: URL) => boolean)[] => {

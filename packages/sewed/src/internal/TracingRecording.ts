@@ -2,6 +2,7 @@ import { Effect, Exit } from "effect";
 import type { Scope } from "effect";
 import type { contentTracing } from "electron";
 import { SewedError } from "../SewedError.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export type NativeOptions = Parameters<typeof contentTracing.startRecording>[0];
 
@@ -20,9 +21,6 @@ interface Reservation {
 export interface Handle {
   readonly stop: Effect.Effect<string, SewedError>;
 }
-
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 /** Owns one native tracing recorder for the lifetime of a scoped recording. */
 export const make = (native: Native) => {

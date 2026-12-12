@@ -8,6 +8,8 @@ import { SewedError } from "../SewedError.ts";
 import { detailsOf } from "./DownloadItem.ts";
 import type { Handle as SessionHandle } from "./Session.ts";
 import * as Session from "./Session.ts";
+import { protocolError } from "./ProtocolError.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export { Options, State, Outcome } from "../Download.ts";
 export type { Handle } from "../Download.ts";
@@ -31,10 +33,6 @@ const entriesBySession = new WeakMap<Electron.Session, SessionEntries>();
 const closedError = () => new SewedError({ code: "Closed", message: "Download is closed" });
 const limitError = () =>
   new SewedError({ code: "Limit", message: "The session has reached 128 active downloads" });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
 const reserve = (nativeSession: Electron.Session): Reservation => {
   let state = entriesBySession.get(nativeSession);

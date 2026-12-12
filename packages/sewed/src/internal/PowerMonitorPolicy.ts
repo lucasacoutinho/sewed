@@ -2,11 +2,9 @@ import { Effect, Schema } from "effect";
 import type { Stream } from "effect";
 import * as PowerMonitor from "../PowerMonitor.ts";
 import { SewedError } from "../SewedError.ts";
+import { protocolError } from "./ProtocolError.ts";
 
 const decodeThreshold = Schema.decodeUnknownSync(PowerMonitor.IdleThreshold);
-
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
 /**
  * The platform calls a power capability makes once its input has been checked. `native` supplies

@@ -37,6 +37,23 @@ const protocol = Binary.protocol(
 );
 const slot = Binding.slot("binary-test", protocol);
 
+test("binary strings, map keys and bytes round-trip across header widths", () => {
+  for (const size of [0, 31, 32, 255, 256, 65535, 65536]) {
+    const text = "x".repeat(size);
+    const value = { [text]: [text, new Uint8Array(size).fill(42), -1.25] };
+    const packet = encodeBinary(value);
+    assert.deepEqual(decodeBinary(packet), value);
+    assert.throws(() => decodeBinary(packet.subarray(0, -1)));
+  }
+  for (const bytes of [
+    [0xd9, 1, 120],
+    [0xda, 0, 1, 120],
+    [0xc5, 0, 1, 120],
+  ]) {
+    assert.throws(() => decodeBinary(new Uint8Array(bytes)), Noncanonical);
+  }
+});
+
 test("binary validation preserves word tails and rejects reordered numeric map keys", () => {
   for (let padding = 0; padding < 16; padding++) {
     const prefix = Array.from({ length: padding }, () => 0);

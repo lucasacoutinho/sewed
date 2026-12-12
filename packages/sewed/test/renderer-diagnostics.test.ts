@@ -60,6 +60,38 @@ test("renderer observations have one batch in flight and a bounded waiting buffe
   assert.equal(batches.length, 5);
 });
 
+test("the renderer reports an oversized observation and stops on a rejected batch", async () => {
+  const batches: unknown[] = [];
+  const sink = forward(
+    {
+      hello: async () => undefined,
+      open: async () => undefined,
+      close: () => {},
+      disconnect: () => {},
+      subscribe: () => () => {},
+      pathOf: () => "",
+      observe: async (_session, batch) => {
+        batches.push(JSON.parse(batch));
+        throw new Error("document gone");
+      },
+    },
+    "document",
+  );
+  const sample = {
+    _tag: "RuntimeSample",
+    runtime: "renderer",
+    runtimeId: "document",
+    threadId: 0,
+    intervalMs: 500,
+    delayMs: 0,
+  } as const;
+  sink.emit({ ...sample, runtimeId: "🧵".repeat(65536) });
+  sink.emit(sample);
+  await new Promise((resolve) => setImmediate(resolve));
+  sink.emit(sample);
+  assert.deepEqual(batches, [{ events: [], dropped: 1 }]);
+});
+
 test("startRendererBlockingMonitor captures sanitized LoAF scripts and rAF frame drops", () => {
   const originalPO = globalThis.PerformanceObserver;
   const originalRAF = globalThis.requestAnimationFrame;

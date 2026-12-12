@@ -14,7 +14,7 @@ Already have a project? [Add Sewed to an existing app](#add-sewed-to-an-existing
 ## Before you start
 
 - Install Node.js 24 or later. Electrobun also needs Bun.
-- Choose npm, pnpm 11 or Bun and an empty project directory.
+- Choose npm, pnpm 11 or 12, or Bun and an empty project directory.
 
 ## Use the npm registry
 
@@ -82,17 +82,17 @@ Install `@sewed/core`, one host and the matching version of Effect. Keep all `@s
 
 ```sh title="npm"
 npm install -E effect@4.1.7 @sewed/core@1.0.1 @sewed/electron@1.0.1
-npm install -D -E electron@45.5.0
+npm install -D -E electron@45.7.0
 ```
 
 ```sh title="pnpm"
 pnpm add -E effect@4.1.7 @sewed/core@1.0.1 @sewed/electron@1.0.1
-pnpm add -D -E electron@45.5.0
+pnpm add -D -E electron@45.7.0
 ```
 
 ```sh title="bun"
 bun add -E effect@4.1.7 @sewed/core@1.0.1 @sewed/electron@1.0.1
-bun add -D -E electron@45.5.0
+bun add -D -E electron@45.7.0
 ```
 
 ### Electrobun

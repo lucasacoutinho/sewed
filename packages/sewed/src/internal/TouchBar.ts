@@ -5,14 +5,12 @@ import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import * as TouchBar from "../TouchBar.ts";
 import * as Observers from "./Observers.ts";
+import { protocolError } from "./ProtocolError.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export { Interaction, Item, Options } from "../TouchBar.ts";
 
 const decodeOptions = Schema.decodeUnknownSync(TouchBar.Options);
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 type NativeItem = ConstructorParameters<typeof NativeTouchBar>[0]["items"] extends
   | Array<infer I>

@@ -1,5 +1,6 @@
 ---
 import Sidebar from "@astrojs/starlight/components/Sidebar.astro";
+import MobileMenuFooter from "./MobileMenuFooter.astro";
 import { getCollection } from "astro:content";
 import { href } from "../../paths.ts";
 import { entries, referenceTitle } from "../../reference.ts";
@@ -37,3 +38,4 @@ const modules = reference
     })}
   </nav>
 ) : <Sidebar />}
+{reference && <div class="md:sl-hidden"><MobileMenuFooter /></div>}

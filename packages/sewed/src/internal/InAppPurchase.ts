@@ -5,47 +5,21 @@ import * as InAppPurchase from "../InAppPurchase.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import * as Observation from "./Observation.ts";
+import { decoded } from "./ProtocolError.ts";
+import { asynchronous, nativeError, operation } from "./NativeOperation.ts";
 
 export { Product, Quantity, Transaction, TransactionState } from "../InAppPurchase.ts";
 
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 const store = () => {
   if (process.platform !== "darwin")
     throw nativeError("In-app purchase is unavailable on this platform", undefined);
   return inAppPurchase;
 };
-const operation = <A>(message: string, run: () => A): Effect.Effect<A, SewedError, MainContext> =>
-  Effect.andThen(
-    MainContext,
-    Effect.try({
-      try: run,
-      catch: (cause) => (cause instanceof SewedError ? cause : nativeError(message, cause)),
-    }),
-  );
-const asynchronous = <A>(
-  message: string,
-  run: () => Promise<A>,
-): Effect.Effect<A, SewedError, MainContext> =>
-  Effect.andThen(
-    MainContext,
-    Effect.tryPromise({
-      try: run,
-      catch: (cause) => (cause instanceof SewedError ? cause : nativeError(message, cause)),
-    }),
-  );
 const decodeIds = Schema.decodeUnknownSync(
   Schema.NonEmptyArray(Schema.String.check(Schema.isMinLength(1))),
 );
 const decodeId = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
 const decodeQuantity = Schema.decodeUnknownSync(InAppPurchase.Quantity);
-const decoded = <A>(message: string, run: () => A): Effect.Effect<A, SewedError> =>
-  Effect.try({
-    try: run,
-    catch: (cause) => (cause instanceof SewedError ? cause : protocolError(message, cause)),
-  });
 
 const project = (transaction: Electron.Transaction): InAppPurchase.Transaction => ({
   transactionIdentifier: transaction.transactionIdentifier,

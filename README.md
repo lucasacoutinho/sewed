@@ -128,11 +128,16 @@ Transport and native failures use `SewedError` codes `Startup`, `Protocol`, `Nat
 pnpm install          # installs dependencies and patches tsc with @effect/tsgo
 pnpm build            # builds all packages and bundles the preload
 pnpm test             # builds, runs release and API reference checks, typechecks, and runs tests
+pnpm test:affected    # runs the same checks and selects tests using a local Tiacore cache
 pnpm format:check     # checks formatting with oxfmt
 pnpm website:build    # builds the Astro and Starlight docs site
 pnpm check:consumer   # packs all tarballs and tests fresh and frozen scaffolded consumers
 pnpm check:packaging  # packages a scaffolded app with Electron Forge and boots it
 ```
+
+The workspace pins Effect 4.2.1. Keep the Effect version from your starter when using a published release.
+
+`pnpm test:affected` records a baseline under `.artifacts/tiacore` on the first run and reruns affected test files after edits. It falls back to the full suite if the native adapter is unavailable or a file exceeds Tiacore's 30-second limit. `pnpm test` always runs the full suite with a 60-second timeout per test.
 
 `pnpm install` patches TypeScript with `@effect/tsgo` so Effect diagnostics run alongside type errors. To see the same diagnostics in your editor, point your TypeScript server at `pnpm exec effect-tsgo get-exe-path`.
 

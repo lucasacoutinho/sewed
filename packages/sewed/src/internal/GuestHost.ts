@@ -6,6 +6,7 @@ import type { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import type * as WebContents from "../WebContents.ts";
 import * as CapabilityLifetime from "./CapabilityLifetime.ts";
+import { protocolError } from "./ProtocolError.ts";
 
 export { HostPolicy, capability, protocol } from "../GuestView.ts";
 
@@ -49,9 +50,6 @@ export interface Guest {
 export type Operations = HostCore & Pick<Guest, "navigate">;
 
 const decodePolicy = Schema.decodeUnknownSync(HostPolicy);
-
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
 // `navigate` and `capture` are the only gated operations and neither streams, so a denial is an
 // Effect failure. A streaming operation would have to deny on its own stream instead.

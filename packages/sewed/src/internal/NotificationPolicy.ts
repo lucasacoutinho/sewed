@@ -1,11 +1,9 @@
 import { Effect, Schema, Stream } from "effect";
 import * as Notification from "../Notification.ts";
 import { SewedError } from "../SewedError.ts";
+import { protocolError } from "./ProtocolError.ts";
 
 const decodeOptions = Schema.decodeUnknownSync(Notification.Options);
-
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
 /**
  * The platform call a notification capability makes once its options have been checked. `native`

@@ -65,6 +65,8 @@ for (const capacity of [256, 8192]) {
           const span = yield* Effect.currentSpan;
           for (let i = 0; i < eventCount; i++) span.event("progress", BigInt(i), {});
         }).pipe(Effect.withSpan("transfer")),
+        // Keep health samples and slow-turn reports out of the fixed-size trace history.
+        { intervalMs: 60_000, blockingThresholdMs: 60_000 },
       ).pipe(Effect.provide(collector.layer));
       const { events, complete } = yield* collector.snapshot;
       assert.equal(complete, true);

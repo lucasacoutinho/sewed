@@ -3,6 +3,8 @@ import { Declaration, EvaluateOptions, InputEvent, type Members, type Of } from 
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import type { Control } from "./WebContentsCore.ts";
+import { protocolError } from "./ProtocolError.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export interface DebuggerLike {
   attach(version?: string): void;
@@ -32,10 +34,6 @@ const decodeAutomation = Schema.decodeUnknownSync(Declaration);
 const decodeEvaluateOptions = Schema.decodeUnknownSync(EvaluateOptions);
 const decodeInput = Schema.decodeUnknownSync(InputEvent);
 const decodeJson = Schema.decodeUnknownSync(Schema.Json);
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 export const make = <A extends Declaration = {}>(
   declaration: A | undefined,

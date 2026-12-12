@@ -20,6 +20,8 @@ import { Options as OptionsSchema } from "./WindowOptions.ts";
 import * as WindowClose from "./WindowClose.ts";
 import * as WindowPlatform from "./WindowPlatform.ts";
 import * as WindowTitle from "./WindowTitle.ts";
+import { protocolError } from "./ProtocolError.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export type AttachOptions = View.AttachOptions;
 const decodeBounds = Schema.decodeUnknownSync(WindowControls.BoundsUpdate);
@@ -82,10 +84,6 @@ export const nativeOptions = (options: Options, parent: Parent | undefined) => {
 };
 
 const closedError = (message: string) => new SewedError({ code: "Closed", message });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 const operationError = (cause: unknown) =>
   cause instanceof SewedError ? cause : nativeError("Window operation failed", cause);
 const settingError = (cause: unknown) =>

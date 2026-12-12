@@ -540,76 +540,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function stripJsonComments(source: string): string {
-  let output = "";
-  let inString = false;
-  let escaped = false;
-  let lineComment = false;
-  let blockComment = false;
-  for (let index = 0; index < source.length; index += 1) {
-    const character = source[index];
-    const next = source[index + 1];
-    if (lineComment) {
-      if (character === "\n" || character === "\r") {
-        lineComment = false;
-        output += character;
-      } else output += " ";
+  // Preserve quoted literals and line breaks. A comma is trailing only if the
+  // next token after whitespace and comments closes the array or object.
+  const output = source.split("");
+  let mode: "Code" | "String" | "LineComment" | "BlockComment" = "Code";
+  let comma = -1;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
+    if (mode === "String") {
+      if (ch === "\\") i++;
+      else if (ch === '"') mode = "Code";
       continue;
     }
-    if (blockComment) {
-      if (character === "*" && next === "/") {
-        blockComment = false;
-        output += "  ";
-        index += 1;
-      } else output += character === "\n" || character === "\r" ? character : " ";
+    if (mode !== "Code") {
+      if (ch === "\n" || ch === "\r") {
+        if (mode === "LineComment") mode = "Code";
+      } else {
+        output[i] = " ";
+        if (mode === "BlockComment" && ch === "*" && source[i + 1] === "/") {
+          output[++i] = " ";
+          mode = "Code";
+        }
+      }
       continue;
     }
-    if (inString) {
-      output += character;
-      if (escaped) escaped = false;
-      else if (character === "\\") escaped = true;
-      else if (character === '"') inString = false;
+    if (ch === "/" && (source[i + 1] === "/" || source[i + 1] === "*")) {
+      mode = source[i + 1] === "/" ? "LineComment" : "BlockComment";
+      output[i] = " ";
+      output[++i] = " ";
       continue;
     }
-    if (character === '"') {
-      inString = true;
-      output += character;
-    } else if (character === "/" && next === "/") {
-      lineComment = true;
-      output += "  ";
-      index += 1;
-    } else if (character === "/" && next === "*") {
-      blockComment = true;
-      output += "  ";
-      index += 1;
-    } else output += character;
+    if (comma !== -1 && /\s/.test(ch)) continue;
+    if (comma !== -1 && (ch === "}" || ch === "]")) output[comma] = "";
+    comma = ch === "," ? i : -1;
+    if (ch === '"') mode = "String";
   }
-  return stripTrailingCommas(output);
-}
-
-function stripTrailingCommas(source: string): string {
-  let output = "";
-  let inString = false;
-  let escaped = false;
-  for (let index = 0; index < source.length; index += 1) {
-    const character = source[index];
-    if (inString) {
-      output += character;
-      if (escaped) escaped = false;
-      else if (character === "\\") escaped = true;
-      else if (character === '"') inString = false;
-      continue;
-    }
-    if (character === '"') {
-      inString = true;
-      output += character;
-      continue;
-    }
-    if (character === ",") {
-      let next = index + 1;
-      while (next < source.length && /\s/.test(source[next] ?? "")) next += 1;
-      if (source[next] === "}" || source[next] === "]") continue;
-    }
-    output += character;
-  }
-  return output;
+  return output.join("");
 }

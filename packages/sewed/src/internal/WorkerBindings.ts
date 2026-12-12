@@ -3,6 +3,7 @@ import { Context, Effect, Schema } from "effect";
 import { makeBound, type Bound } from "../Binding.ts";
 import { Event } from "../Diagnostics.ts";
 import { connectPort, nodePort } from "./NodePort.ts";
+import * as DiagnosticsQueue from "./DiagnosticsQueue.ts";
 import { serveConnections } from "./BindingRelay.ts";
 
 export const WorkerData = Schema.Struct({
@@ -39,39 +40,10 @@ export interface DiagnosticsParent {
   readonly postMessage: (message: DiagnosticsControlMessage) => void;
 }
 
-/** One batch in flight and a bounded waiting buffer keep diagnostics off the RPC critical path. */
-export const forwardDiagnostics = (parent: DiagnosticsParent) => {
-  const pending: Event[] = [];
-  let inFlight = false;
-  let dropped = 0;
-  let closed = false;
-  const flush = () => {
-    if (closed || inFlight || (pending.length === 0 && dropped === 0)) return;
-    inFlight = true;
-    parent.postMessage({
-      _tag: "Diagnostics",
-      events: pending.splice(0, 64),
-      dropped,
-    });
-    dropped = 0;
-  };
-  return {
-    emit(event: Event) {
-      if (closed) return;
-      if (pending.length < 256) pending.push(event);
-      else dropped++;
-      flush();
-    },
-    acknowledge() {
-      inFlight = false;
-      flush();
-    },
-    close() {
-      closed = true;
-      pending.length = 0;
-    },
-  };
-};
+export const forwardDiagnostics = (parent: DiagnosticsParent) =>
+  DiagnosticsQueue.make<Event>((events, dropped) => {
+    parent.postMessage({ _tag: "Diagnostics", events, dropped });
+  });
 
 export const remoteBindings = (
   parent: MessagePort,

@@ -6,6 +6,8 @@ import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { Bounds as BoundsSchema } from "./Geometry.ts";
 import * as Observation from "./Observation.ts";
+import { protocolError } from "./ProtocolError.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 type Bounds = BoundsSchema;
 
@@ -70,10 +72,6 @@ const decodeAttachOptions = Schema.decodeUnknownSync(
 
 const closedError = (message: string) => new SewedError({ code: "Closed", message });
 const limitError = (message: string) => new SewedError({ code: "Limit", message });
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 const stateOf = (handle: Attachable): State => {
   const state = states.get(handle);

@@ -3,19 +3,15 @@ import { Deferred, Effect, Exit, Scope } from "effect";
 import type { Stream } from "effect";
 import type { Context } from "effect";
 import * as Decidables from "../Decidables.ts";
-import { generateInstanceId } from "../InstanceId.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import type { SewedError } from "../SewedError.ts";
 import type { Blocked } from "../WebContents.ts";
-import * as ContentsDownloads from "./ContentsDownloads.ts";
-import * as ContentsInput from "./ContentsInput.ts";
-import * as ContentsPosture from "./ContentsPosture.ts";
 import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as Registry from "./DecisionRegistry.ts";
 import * as Handles from "./Handles.ts";
 import * as Observers from "./Observers.ts";
 import type { Handle as PopupHandle, Installed as Popups } from "./ContentsPopups.ts";
-import { core, type Core, type Owner } from "./WebContentsCore.ts";
+import * as GuestContents from "./GuestContents.ts";
+import type { Core, Owner } from "./WebContentsCore.ts";
 import * as WebRequest from "./WebRequest.ts";
 
 /**
@@ -65,28 +61,13 @@ export const install = (
   const attached = Observers.make<Handle>("Webview");
   const own = (guest: WebContents) =>
     Effect.gen(function* () {
-      const lifetime = yield* Scope.make();
-      const blocked = Observers.make<Blocked>("Blocked");
-      const registry = Registry.make({
-        owner: "contents",
-        fallbacks: ContentsPosture.guestFallbacks(undefined),
-      });
       const popups = native.popupsOf(guest);
-      const { contents, control } = yield* core(guest, {
-        registry,
-        blocked: (kind, url) => blocked.publish({ kind, url }),
-        imageOf: native.imageOf,
-        displayScaleFactor: native.displayScaleFactor,
-        popup: popups.create,
-      }).pipe(Scope.provide(lifetime));
-      const id = yield* generateInstanceId();
-      const unregister = ContentsRegistry.register(guest.id, id);
-      const uninstallDownloads = ContentsDownloads.install(guest.session, guest.id, {
-        sourceId: id,
-        onBlocked: (url) => blocked.publish({ kind: "download", url }),
-        decide: (offer) => registry.resolveSync(Decidables.WebContents.Download, offer),
-      });
-      const input = ContentsInput.install(guest, registry);
+      const { lifetime, blocked, registry, contents, control, id, release } =
+        yield* GuestContents.acquire(guest, {
+          imageOf: native.imageOf,
+          displayScaleFactor: native.displayScaleFactor,
+          popup: popups.create,
+        });
       // The host page can point the element somewhere else at any time (`src`, `loadURL`, history),
       // and such a load is the browser's own: no `will-navigate` precedes it and nothing can
       // prevent it at its start. It is asked of the same decidable a page's navigation is, and a
@@ -125,9 +106,7 @@ export const install = (
       yield* Scope.addFinalizer(
         lifetime,
         Effect.sync(() => {
-          uninstallDownloads();
-          unregister();
-          input.uninstall();
+          release();
           guest.off("did-start-navigation", onStarted);
           ungate();
           popups.release();

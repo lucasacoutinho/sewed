@@ -65,7 +65,7 @@ test("tracks JSONC array and package config extends without changing quoted lite
           "./configs/keep ,].json",
           "./configs/keep ,}.json",
           "./configs/base.json",
-          "shared-config",
+          "shared-config", /* trailing, ] */ // ]
         ],
         "compilerOptions": {
           "module": "NodeNext",
@@ -73,7 +73,9 @@ test("tracks JSONC array and package config extends without changing quoted lite
           "rootDir": "src"
         },
         "include": ["src/main/**/*.ts", "src/worker/**/*.ts"],
-        "literal": "keep ,] and ,}"
+        "literal": "keep \\" ,] and ,} /* string */ //", /*
+          ignored quote " and comma ,
+        */
       }\n`,
       "utf8",
     );

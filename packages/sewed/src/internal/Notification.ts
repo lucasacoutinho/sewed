@@ -9,6 +9,7 @@ import * as NotificationPolicy from "./NotificationPolicy.ts";
 import * as Observation from "./Observation.ts";
 import * as Observers from "./Observers.ts";
 import { only } from "./Platform.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export {
   Action,
@@ -25,8 +26,6 @@ export {
 const decodeOptions = Schema.decodeUnknownSync(Notification.Options);
 
 const closedError = () => new SewedError({ code: "Closed", message: "Notification is closed" });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 const operation = <A>(run: () => A): Effect.Effect<A, SewedError, MainContext> =>
   Effect.andThen(

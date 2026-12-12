@@ -1,11 +1,13 @@
 import path from "node:path";
 import { Effect, Schema } from "effect";
 import type { Scope } from "effect";
+import type { Implementation } from "../Capability.ts";
 import * as Shell from "../Shell.ts";
 import { SewedError } from "../SewedError.ts";
 import * as UrlRule from "../UrlRule.ts";
 import * as WebRequest from "../WebRequest.ts";
 import * as StandardSchemes from "./StandardSchemes.ts";
+import { protocolError } from "./ProtocolError.ts";
 
 const recipientParameters = new Set(["to", "cc", "bcc"]);
 
@@ -63,9 +65,6 @@ export const compile = (policy: Shell.Policy): ((url: URL) => boolean) => {
 
 const decodePolicy = Schema.decodeUnknownSync(Shell.Policy);
 
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-
 /**
  * The platform calls a shell capability makes once its policy has allowed them. `native` supplies
  * Electron's `shell`; a test supplies its own. `R` is whatever that implementation requires, so the
@@ -85,6 +84,18 @@ export interface Core<R> {
  * exactly. One declaration, so the two cannot drift.
  */
 export type Operations<R> = Core<R>;
+
+/** Both native and recorded clients dispatch through the same policy-checked operations. */
+export const handlers = <R>(operations: Operations<R>) => {
+  const implementation: Implementation<typeof Shell.capability, R> = {
+    openExternal: ({ url }) => operations.openExternal(url),
+    openPath: ({ path }) => operations.openPath(path),
+    showItemInFolder: ({ path }) => operations.showItemInFolder(path),
+    trashItem: ({ path }) => operations.trashItem(path),
+    beep: () => operations.beep,
+  };
+  return Shell.protocol.toLayer(Effect.succeed(implementation));
+};
 
 /**
  * What {@link operations} answers: the checked operations, plus `allow`, the same function

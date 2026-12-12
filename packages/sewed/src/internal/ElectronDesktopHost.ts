@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isSafeRelativePath, isWithin, rendererOverride } from "./DesktopPaths.ts";
 import { app, dialog, globalShortcut, shell } from "electron";
 import type { OpenDialogOptions, SaveDialogOptions } from "electron";
 import { Effect, Schema, Stream } from "effect";
@@ -360,33 +361,12 @@ export interface ElectronDriverOptions {
   readonly assetsDir?: string;
 }
 
-const isSafeRelativePath = (value: string): boolean => {
-  if (value === "" || isAbsolute(value) || value.includes("\\") || value.includes("\0"))
-    return false;
-  const segments = value.split("/");
-  return !segments.some((segment) => segment === "" || segment === "." || segment === "..");
-};
-
-const isWithin = (root: string, candidate: string): boolean => {
-  const rel = relative(root, candidate);
-  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-};
-
 const resolveElectronRendererUrl = (
   name: string,
   overrides?: Readonly<Record<string, URL | string>>,
 ): URL => {
-  if (!isSafeRelativePath(name)) {
-    throw new SewedError({ code: "Protocol", message: `Invalid renderer surface name: ${name}` });
-  }
-  const override = overrides?.[name];
-  if (override !== undefined) return typeof override === "string" ? new URL(override) : override;
-  const envUrl = process.env["SEWED_RENDERER_URL"];
-  if (typeof envUrl === "string" && envUrl.length > 0) {
-    const base = new URL(envUrl);
-    if (name === "main" || name === "mainview" || name === "mainview/index.html") return base;
-    return new URL(name.endsWith(".html") ? name : `${name}/index.html`, base);
-  }
+  const configured = rendererOverride(name, overrides);
+  if (configured !== undefined) return configured;
   const mainScriptDir =
     typeof process.argv[1] === "string" && process.argv[1].length > 0
       ? dirname(resolve(process.argv[1]))

@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
 import * as Application from "../Application.ts";
@@ -32,6 +32,7 @@ import * as AppRuntime from "./AppRuntime.ts";
 import * as BindingContract from "./BindingContract.ts";
 import * as CloseGate from "./CloseGate.ts";
 import * as Registry from "./DecisionRegistry.ts";
+import { isWithin, rendererOverride } from "./DesktopPaths.ts";
 import * as Observers from "./Observers.ts";
 
 const decodeOpenOptions = Schema.decodeUnknownSync(Dialog.OpenOptions);
@@ -111,14 +112,13 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
     onRelease: () => void,
   ): Effect.Effect<MenuHandle<O>, SewedError, Scope.Scope> =>
     Effect.gen(function* () {
-      let currentOptions = initial;
+      let currentOptions: O | undefined = initial;
       const selections = Observers.make<Menu.Selection>("Memory menu selections");
       const visibility = Observers.make<"will-show" | "will-close">("Memory menu visibility");
-      let closed = false;
       const closedError = () => new SewedError({ code: "Closed", message: "Menu owner is closed" });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          closed = true;
+          currentOptions = undefined;
           selections.finish();
           visibility.finish();
           onRelease();
@@ -127,14 +127,14 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
       return {
         replace: (next) =>
           Effect.suspend(() => {
-            if (closed) return Effect.fail(closedError());
+            if (currentOptions === undefined) return Effect.fail(closedError());
             currentOptions = next;
             return Effect.void;
           }),
         selections: selections.stream,
         item: (id) =>
           Effect.suspend(() => {
-            if (closed) return Effect.fail(closedError());
+            if (currentOptions === undefined) return Effect.fail(closedError());
             return Effect.fail(
               new SewedError({
                 code: "Protocol",
@@ -142,7 +142,10 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               }),
             );
           }),
-        update: () => Effect.suspend(() => (closed ? Effect.fail(closedError()) : Effect.void)),
+        update: () =>
+          Effect.suspend(() =>
+            currentOptions === undefined ? Effect.fail(closedError()) : Effect.void,
+          ),
         visibility: visibility.stream,
       };
     });
@@ -317,30 +320,8 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
           MainContext,
           Effect.try({
             try: () => {
-              if (
-                name === "" ||
-                isAbsolute(name) ||
-                name.includes("\\") ||
-                name.includes("\0") ||
-                name
-                  .split("/")
-                  .some((segment) => segment === "" || segment === "." || segment === "..")
-              ) {
-                throw new SewedError({
-                  code: "Protocol",
-                  message: `Invalid renderer surface name: ${name}`,
-                });
-              }
-              const override = options.renderers?.[name];
-              if (override !== undefined)
-                return typeof override === "string" ? new URL(override) : override;
-              const envUrl = process.env["SEWED_RENDERER_URL"];
-              if (typeof envUrl === "string" && envUrl.length > 0) {
-                const base = new URL(envUrl);
-                if (name === "main" || name === "mainview" || name === "mainview/index.html")
-                  return base;
-                return new URL(name.endsWith(".html") ? name : `${name}/index.html`, base);
-              }
+              const configured = rendererOverride(name, options.renderers);
+              if (configured !== undefined) return configured;
               return new URL(
                 name === "main"
                   ? "memory://renderer/index.html"
@@ -368,8 +349,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               }
               const root = resolve(options.assetsDir ?? process.cwd());
               const target = resolve(root, assetPath);
-              const rel = relative(root, target);
-              if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+              if (!isWithin(root, target)) {
                 throw new SewedError({
                   code: "Protocol",
                   message: `Asset path escapes assets directory: ${assetPath}`,
@@ -762,19 +742,13 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
         Effect.gen(function* () {
           yield* MainContext;
           const events = Observers.make<Tray.Event>("Memory tray");
-          let closed = false;
           let visible = true;
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              closed = true;
-              events.finish();
-            }),
-          );
+          yield* Effect.addFinalizer(() => Effect.sync(events.finish));
           const ensure = <A>(run: () => A) =>
             Effect.andThen(
               MainContext,
               Effect.suspend(() =>
-                closed
+                events.finished
                   ? Effect.fail(new SewedError({ code: "Closed", message: "Tray is closed" }))
                   : Effect.sync(run),
               ),

@@ -13,6 +13,7 @@ import { template } from "./Menu.ts";
 import { Point } from "./Geometry.ts";
 import { only } from "./Platform.ts";
 export { Balloon, Event, MenuOptions, Options } from "../Tray.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 const decodeOptions = Schema.decodeUnknownSync(Tray.Options);
 const decodeMenu = Schema.decodeUnknownSync(Tray.MenuOptions);
@@ -31,8 +32,6 @@ const checked = <A>(message: string, run: () => A): A => {
 type Observer = Queue.Queue<Tray.Event, SewedError | Cause.Done>;
 
 const closedError = () => new SewedError({ code: "Closed", message: "Tray owner is closed" });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 const limitError = () =>
   new SewedError({ code: "Limit", message: "Tray event observer queue is full" });
 

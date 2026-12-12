@@ -1101,6 +1101,19 @@ const decodeShortString = (
   }
 };
 
+// Callers check the packet boundary before reading. Reuse the scratch view for unaligned floats.
+const readFloat64 = (bytes: Uint8Array, offset: number): number => {
+  floatBytes[0] = bytes[offset]!;
+  floatBytes[1] = bytes[offset + 1]!;
+  floatBytes[2] = bytes[offset + 2]!;
+  floatBytes[3] = bytes[offset + 3]!;
+  floatBytes[4] = bytes[offset + 4]!;
+  floatBytes[5] = bytes[offset + 5]!;
+  floatBytes[6] = bytes[offset + 6]!;
+  floatBytes[7] = bytes[offset + 7]!;
+  return floatView.getFloat64(0, false);
+};
+
 /**
  * Single-pass canonical MessagePack decoder.
  *
@@ -1229,56 +1242,23 @@ const fastDecode = (bytes: Uint8Array): unknown => {
       }
       case 0xcb: {
         if (offset + 8 > end) return BAIL;
-        floatBytes[0] = bytes[offset]!;
-        floatBytes[1] = bytes[offset + 1]!;
-        floatBytes[2] = bytes[offset + 2]!;
-        floatBytes[3] = bytes[offset + 3]!;
-        floatBytes[4] = bytes[offset + 4]!;
-        floatBytes[5] = bytes[offset + 5]!;
-        floatBytes[6] = bytes[offset + 6]!;
-        floatBytes[7] = bytes[offset + 7]!;
+        const n = readFloat64(bytes, offset);
         offset += 8;
-        const n = floatView.getFloat64(0, false);
         if (!Number.isFinite(n) || n >>> 0 === n || n >> 0 === n) return BAIL;
         return n;
       }
       case 0xd9:
       case 0xda:
-      case 0xdb: {
-        let len: number;
-        if (tag === 0xd9) {
-          if (offset >= end) return BAIL;
-          len = bytes[offset++]!;
-          if (len < 0x20) return BAIL;
-        } else if (tag === 0xda) {
-          if (offset + 2 > end) return BAIL;
-          len = (bytes[offset]! << 8) | bytes[offset + 1]!;
-          offset += 2;
-          if (len < 0x100) return BAIL;
-        } else {
-          if (offset + 4 > end) return BAIL;
-          len =
-            ((bytes[offset]! << 24) |
-              (bytes[offset + 1]! << 16) |
-              (bytes[offset + 2]! << 8) |
-              bytes[offset + 3]!) >>>
-            0;
-          offset += 4;
-          if (len < 0x10000) return BAIL;
-        }
-        if (offset + len > end) return BAIL;
-        const str = decodeUtf8Fatal(bytes, offset, len);
-        offset += len;
-        return str;
-      }
+      case 0xdb:
       case 0xc4:
       case 0xc5:
       case 0xc6: {
         let len: number;
-        if (tag === 0xc4) {
+        if (tag === 0xd9 || tag === 0xc4) {
           if (offset >= end) return BAIL;
           len = bytes[offset++]!;
-        } else if (tag === 0xc5) {
+          if (tag === 0xd9 && len < 0x20) return BAIL;
+        } else if (tag === 0xda || tag === 0xc5) {
           if (offset + 2 > end) return BAIL;
           len = (bytes[offset]! << 8) | bytes[offset + 1]!;
           offset += 2;
@@ -1295,9 +1275,10 @@ const fastDecode = (bytes: Uint8Array): unknown => {
           if (len < 0x10000) return BAIL;
         }
         if (offset + len > end) return BAIL;
-        const slice = bytes.subarray(offset, offset + len);
+        const value =
+          tag >= 0xd9 ? decodeUtf8Fatal(bytes, offset, len) : bytes.subarray(offset, offset + len);
         offset += len;
-        return slice;
+        return value;
       }
       case 0xdc:
       case 0xdd: {
@@ -1508,16 +1489,9 @@ const decodeExactSlow = (bytes: Uint8Array): unknown => {
       }
       case 0xcb: {
         if (offset + 8 > end) throw new RangeError("Unexpected end of binary RPC packet");
-        floatBytes[0] = bytes[offset]!;
-        floatBytes[1] = bytes[offset + 1]!;
-        floatBytes[2] = bytes[offset + 2]!;
-        floatBytes[3] = bytes[offset + 3]!;
-        floatBytes[4] = bytes[offset + 4]!;
-        floatBytes[5] = bytes[offset + 5]!;
-        floatBytes[6] = bytes[offset + 6]!;
-        floatBytes[7] = bytes[offset + 7]!;
+        const n = readFloat64(bytes, offset);
         offset += 8;
-        return floatView.getFloat64(0, false);
+        return n;
       }
       case 0xcc: {
         if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");

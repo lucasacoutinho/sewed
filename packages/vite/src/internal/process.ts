@@ -53,48 +53,35 @@ export function runCommand(
     });
   }
 
-  let abortListener: (() => void) | undefined;
-  let spawnListener: (() => void) | undefined;
-  let forceTimer: NodeJS.Timeout | undefined;
-  let settled = false;
-  let abortRequested = false;
-  let commandPid: number | undefined;
-  const scheduleForce = (): void => {
-    if (forceTimer !== undefined) clearTimeout(forceTimer);
-    forceTimer = setTimeout(() => {
-      if (!settled && commandPid !== undefined) void terminateProcessTree(commandPid, "SIGKILL");
-    }, 500);
-  };
-  if (options.signal !== undefined) {
-    abortListener = () => {
-      abortRequested = true;
-      const pid = commandPid;
-      if (pid !== undefined) void terminateProcessTree(pid, "SIGTERM");
-      scheduleForce();
-    };
-    spawnListener = () => {
-      commandPid = child.pid ?? undefined;
-      if (abortRequested && commandPid !== undefined) {
-        void terminateProcessTree(commandPid, "SIGTERM");
-        scheduleForce();
-      }
-    };
-    child.once("spawn", spawnListener);
-    if (options.signal.aborted) abortListener();
-    else options.signal.addEventListener("abort", abortListener, { once: true });
-  }
-
   return new Promise((resolve) => {
+    // An abort before spawn is visible on the signal when the child first has a pid.
+    let state: "Active" | "Settled" | { readonly pid: number; readonly force: NodeJS.Timeout } =
+      "Active";
+    const abort = () => {
+      const pid = child.pid;
+      if (state !== "Active" || pid === undefined) return;
+      void terminateProcessTree(pid, "SIGTERM");
+      state = {
+        pid,
+        force: setTimeout(() => {
+          if (typeof state !== "string") void terminateProcessTree(pid, "SIGKILL");
+        }, 500),
+      };
+    };
+    const start = () => {
+      if (options.signal?.aborted) abort();
+      else options.signal?.addEventListener("abort", abort, { once: true });
+    };
+    if (options.signal) child.once("spawn", start);
     const finish = async (result: CommandResult): Promise<void> => {
-      if (settled) return;
-      settled = true;
-      if (forceTimer !== undefined) clearTimeout(forceTimer);
-      if (options.signal !== undefined && abortListener !== undefined) {
-        options.signal.removeEventListener("abort", abortListener);
-      }
-      if (spawnListener !== undefined) child.off("spawn", spawnListener);
-      if (abortRequested && commandPid !== undefined) {
-        await terminateProcessTree(commandPid, "SIGKILL");
+      if (state === "Settled") return;
+      const prior = state;
+      state = "Settled";
+      child.off("spawn", start);
+      options.signal?.removeEventListener("abort", abort);
+      if (prior !== "Active") {
+        clearTimeout(prior.force);
+        await terminateProcessTree(prior.pid, "SIGKILL");
       }
       resolve(result);
     };
@@ -186,16 +173,8 @@ function waitForSpawn(child: ChildProcess): Promise<void> {
 
 function waitForExit(child: ChildProcess): Promise<ProcessExit> {
   return new Promise((resolve) => {
-    let settled = false;
-    const finish = (exit: ProcessExit): void => {
-      if (settled) return;
-      settled = true;
-      resolve(exit);
-    };
-    child.once("error", () => finish({ code: null, signal: null }));
-    child.once("exit", (code: number | null, signal: NodeJS.Signals | null) => {
-      finish({ code, signal });
-    });
+    child.once("error", () => resolve({ code: null, signal: null }));
+    child.once("exit", (code, signal) => resolve({ code, signal }));
   });
 }
 

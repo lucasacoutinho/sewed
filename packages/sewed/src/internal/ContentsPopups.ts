@@ -1,20 +1,15 @@
 import { BrowserWindow, screen, type WebContents } from "electron";
 import { Deferred, Effect, Exit, Scope } from "effect";
 import type { Context, Stream } from "effect";
-import * as Decidables from "../Decidables.ts";
-import { generateInstanceId } from "../InstanceId.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import type { SewedError } from "../SewedError.ts";
 import type { Blocked } from "../WebContents.ts";
-import * as ContentsDownloads from "./ContentsDownloads.ts";
-import * as ContentsInput from "./ContentsInput.ts";
-import * as ContentsPosture from "./ContentsPosture.ts";
 import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as Registry from "./DecisionRegistry.ts";
 import * as Handles from "./Handles.ts";
 import { nativeImageOf } from "./ImageSource.ts";
 import * as Observers from "./Observers.ts";
-import { core, type Core } from "./WebContentsCore.ts";
+import * as GuestContents from "./GuestContents.ts";
+import type { Core } from "./WebContentsCore.ts";
 import * as Window from "./Window.ts";
 
 /**
@@ -65,32 +60,19 @@ export const install = (opener: WebContents, services: Context.Context<MainConte
       guest.once("did-navigate", () => {
         first = undefined;
       });
-      const lifetime = yield* Scope.make();
-      const blocked = Observers.make<Blocked>("Blocked");
-      const registry = Registry.make({
-        owner: "contents",
-        fallbacks: ContentsPosture.guestFallbacks(undefined),
-      });
       const nested = install(guest, services);
-      const { contents, control } = yield* core(guest, {
-        registry,
-        blocked: (kind, url) => blocked.publish({ kind, url }),
-        imageOf: nativeImageOf,
-        displayScaleFactor: () =>
-          window.isDestroyed()
-            ? screen.getPrimaryDisplay().scaleFactor
-            : screen.getDisplayMatching(window.getBounds()).scaleFactor,
-        popup: nested.create,
-        allows: (target) => first !== undefined && target.href === first,
-      }).pipe(Scope.provide(lifetime));
-      const id = yield* generateInstanceId();
-      const unregister = ContentsRegistry.register(guest.id, id);
-      const uninstallDownloads = ContentsDownloads.install(guest.session, guest.id, {
-        sourceId: id,
-        onBlocked: (url) => blocked.publish({ kind: "download", url }),
-        decide: (offer) => registry.resolveSync(Decidables.WebContents.Download, offer),
-      });
-      const input = ContentsInput.install(guest, registry);
+      const { lifetime, blocked, contents, control, id, release } = yield* GuestContents.acquire(
+        guest,
+        {
+          imageOf: nativeImageOf,
+          displayScaleFactor: () =>
+            window.isDestroyed()
+              ? screen.getPrimaryDisplay().scaleFactor
+              : screen.getDisplayMatching(window.getBounds()).scaleFactor,
+          popup: nested.create,
+          allows: (target) => first !== undefined && target.href === first,
+        },
+      );
       const handle: Handle = {
         id,
         openerId: ContentsRegistry.handleIdOf(opener.id) ?? null,
@@ -112,10 +94,7 @@ export const install = (opener: WebContents, services: Context.Context<MainConte
         Effect.sync(() => {
           live.delete(window);
           nested.release();
-          uninstallDownloads();
-          unregister();
-          unpublish();
-          input.uninstall();
+          release(unpublish);
           blocked.finish();
         }),
       );

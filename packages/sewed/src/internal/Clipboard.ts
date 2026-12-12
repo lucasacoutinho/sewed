@@ -6,14 +6,13 @@ import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import * as ClipboardPolicy from "./ClipboardPolicy.ts";
 import { only } from "./Platform.ts";
+import { protocolError } from "./ProtocolError.ts";
 
 export { Content, Format, Policy, capability, protocol } from "../Clipboard.ts";
 
 const decodeFormat = Schema.decodeUnknownSync(Clipboard.Format);
 const decodeContent = Schema.decodeUnknownSync(Clipboard.Content);
 
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 const nativeError = (cause: unknown) =>
   cause instanceof SewedError
     ? cause

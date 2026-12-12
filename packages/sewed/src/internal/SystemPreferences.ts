@@ -6,6 +6,8 @@ import { SewedError } from "../SewedError.ts";
 import * as SystemPreferences from "../SystemPreferences.ts";
 import * as Observation from "./Observation.ts";
 import { only } from "./Platform.ts";
+import { decoded, protocolError } from "./ProtocolError.ts";
+import { nativeError, operation } from "./NativeOperation.ts";
 
 export {
   Animation,
@@ -20,29 +22,12 @@ export {
   SystemColor,
 } from "../SystemPreferences.ts";
 
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
-const decoded = <A>(message: string, run: () => A): Effect.Effect<A, SewedError> =>
-  Effect.try({
-    try: run,
-    catch: (cause) => (cause instanceof SewedError ? cause : protocolError(message, cause)),
-  });
 /** Electron leaves platform-specific functions undefined elsewhere; report that as Native. */
 const supported = <K extends keyof typeof systemPreferences>(name: K) => {
   if (typeof systemPreferences[name] !== "function")
     throw nativeError(`${String(name)} is unavailable on this platform`, undefined);
   return systemPreferences;
 };
-const operation = <A>(message: string, run: () => A): Effect.Effect<A, SewedError, MainContext> =>
-  Effect.andThen(
-    MainContext,
-    Effect.try({
-      try: run,
-      catch: (cause) => (cause instanceof SewedError ? cause : nativeError(message, cause)),
-    }),
-  );
 
 const decodeMediaKind = Schema.decodeUnknownSync(SystemPreferences.MediaKind);
 const decodeColorName = Schema.decodeUnknownSync(SystemPreferences.ColorName);

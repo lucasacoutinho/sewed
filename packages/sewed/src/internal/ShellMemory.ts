@@ -29,17 +29,7 @@ export const memory = (
   Layer.unwrap(
     Effect.map(ShellPolicy.operations(options, core), ({ operations, allow }) =>
       Layer.mergeAll(
-        CapabilityMemory.memory(Shell.capability, (implement) =>
-          implement(
-            Effect.succeed({
-              openExternal: ({ url }) => operations.openExternal(url),
-              openPath: ({ path: target }) => operations.openPath(target),
-              showItemInFolder: ({ path: target }) => operations.showItemInFolder(target),
-              trashItem: ({ path: target }) => operations.trashItem(target),
-              beep: () => operations.beep,
-            }),
-          ),
-        ),
+        CapabilityMemory.memory(Shell.capability, ShellPolicy.handlers(operations)),
         Layer.succeed(Shell.Grants, { allow }),
       ),
     ),

@@ -6,13 +6,12 @@ import * as ContentTracing from "../ContentTracing.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import * as TracingRecording from "./TracingRecording.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 export { BufferUsage, Mode, NativeHeapProfiling, Options } from "../ContentTracing.ts";
 
 const decodeOptions = Schema.decodeUnknownSync(ContentTracing.Options);
 const recorder = TracingRecording.make(contentTracing);
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 export const categories: Effect.Effect<readonly string[], SewedError, MainContext> = Effect.andThen(
   MainContext,

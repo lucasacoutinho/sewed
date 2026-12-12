@@ -4,9 +4,8 @@ import type { Stream } from "effect";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import * as Observation from "./Observation.ts";
+import { nativeError } from "./NativeOperation.ts";
 
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 const service = () => {
   if (process.platform !== "darwin")
     throw nativeError("Push notifications are unavailable on this platform", undefined);

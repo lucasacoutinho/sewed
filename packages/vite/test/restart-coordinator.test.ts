@@ -4,10 +4,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { launchManagedProcess, stopManagedProcess } from "../src/internal/process.js";
+import { launchManagedProcess, runCommand, stopManagedProcess } from "../src/internal/process.js";
 import { RestartCoordinator, type RestartEvent } from "../src/internal/restart-coordinator.js";
 
 const processTreeFixture = fileURLToPath(new URL("./process-tree-fixture.mjs", import.meta.url));
+
+test(
+  "a command aborted before spawn stops as soon as it has a pid",
+  { timeout: 10000 },
+  async () => {
+    const controller = new AbortController();
+    const result = runCommand(process.execPath, ["-e", "setTimeout(() => process.exit(0), 5000)"], {
+      cwd: process.cwd(),
+      signal: controller.signal,
+    });
+    controller.abort();
+    const exit = await result;
+    assert.equal(exit.error, undefined);
+    assert.notEqual(exit.code, 0);
+  },
+);
 
 test("managed shutdown requests application cleanup over its parent IPC channel", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-managed-shutdown-")));

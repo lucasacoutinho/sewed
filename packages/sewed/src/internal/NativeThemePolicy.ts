@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import type { Stream } from "effect";
 import type * as NativeTheme from "../NativeTheme.ts";
 import { SewedError } from "../SewedError.ts";
+import { protocolError } from "./ProtocolError.ts";
 
 /**
  * The decoded form of `NativeTheme.Options`. That type is a plain interface, so nothing but a
@@ -10,9 +11,6 @@ import { SewedError } from "../SewedError.ts";
  */
 export const Options = Schema.Struct({ allowSetSource: Schema.optionalKey(Schema.Boolean) });
 const decodeOptions = Schema.decodeUnknownSync(Options);
-
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
 /**
  * The platform calls a theme capability makes once its options have allowed them. `native`

@@ -35,6 +35,19 @@ test("history and a stalled subscriber retain the newest records in order", asyn
   );
 });
 
+test("a late diagnostics acknowledgement cannot reopen a closed worker queue", () => {
+  const messages: unknown[] = [];
+  const queue = forwardDiagnostics({ postMessage: (message) => messages.push(message) });
+  const event = { _tag: "RuntimeClosed", runtimeId: "worker" } as const;
+  queue.emit(event);
+  queue.emit(event);
+  queue.close();
+  queue.acknowledge();
+  queue.emit(event);
+  queue.acknowledge();
+  assert.deepEqual(messages, [{ _tag: "Diagnostics", events: [event], dropped: 0 }]);
+});
+
 test(
   "a slow diagnostic receiver has bounded transport buffering and sees an explicit gap",
   { timeout: 5000 },

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import * as Binary from "./Binary.ts";
-import { SewedError } from "./SewedError.ts";
+import { protocolError } from "./internal/ProtocolError.ts";
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -21,9 +21,6 @@ export type Scaled = typeof Scaled.Type;
 
 export const Source = Schema.Union([Schema.String, Binary.Bytes, Scaled]);
 export type Source = typeof Source.Type;
-
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
 /**
  * A decoded bitmap: BGRA, 4 bytes per pixel, row-major, premultiplied by alpha, exactly as

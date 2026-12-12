@@ -5,21 +5,13 @@ import * as Cookie from "../Cookie.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import * as Observation from "./Observation.ts";
+import { decoded } from "./ProtocolError.ts";
+import { asynchronous } from "./NativeOperation.ts";
 
 const decodeFilter = Schema.decodeUnknownSync(Cookie.Filter);
 const decodeDetails = Schema.decodeUnknownSync(Cookie.Details);
 const decodeUrl = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
 const decodeName = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
-
-const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
-const decoded = <A>(message: string, run: () => A): Effect.Effect<A, SewedError> =>
-  Effect.try({
-    try: run,
-    catch: (cause) => (cause instanceof SewedError ? cause : protocolError(message, cause)),
-  });
 
 export interface Handle {
   readonly get: (
@@ -46,14 +38,6 @@ const project = (cookie: Electron.Cookie): Cookie.Cookie => ({
 });
 
 export const make = (native: Session): Handle => {
-  const asynchronous = <A>(message: string, run: () => Promise<A>) =>
-    Effect.andThen(
-      MainContext,
-      Effect.tryPromise({
-        try: run,
-        catch: (cause) => (cause instanceof SewedError ? cause : nativeError(message, cause)),
-      }),
-    );
   return {
     get: (filter = {}) =>
       Effect.andThen(

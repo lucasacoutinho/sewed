@@ -3,6 +3,7 @@ import type * as Download from "../Download.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import * as Observers from "./Observers.ts";
+import { nativeError } from "./NativeOperation.ts";
 
 type Phase = "progressing" | "interrupted";
 type Terminal = "completed" | "cancelled" | "interrupted";
@@ -32,8 +33,6 @@ export interface AdoptableItem {
 }
 
 const closedError = () => new SewedError({ code: "Closed", message: "Download is closed" });
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 
 const metrics = (item: AdoptableItem) => ({
   receivedBytes: item.getReceivedBytes(),

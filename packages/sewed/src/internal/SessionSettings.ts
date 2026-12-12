@@ -6,9 +6,8 @@ import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
 import { resolve, type SessionIdentity as Handle } from "./SessionRegistry.ts";
+import { nativeError } from "./NativeOperation.ts";
 
-const nativeError = (message: string, cause: unknown) =>
-  new SewedError({ code: "Native", message, cause });
 export const resolved = (
   handle: Handle,
 ): Effect.Effect<Electron.Session, SewedError, MainContext> =>
