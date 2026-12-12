@@ -1,10 +1,10 @@
 # Build an Electron app
 
-Connect an Electron window to a worker and display its counter in React. You will define a typed protocol, start the worker in main and give the renderer a client for that worker.
+Stream a counter from a worker to a React window in Electron.
 
 ## Run the starter
 
-[Create an Electron project](installation.md#start-an-electron-project) and open `my-app`. If you already installed the dependencies, start the app from that directory.
+[Create an Electron project](installation.md#start-an-electron-project) then run the app from `my-app`.
 
 ```sh title="npm"
 npm run dev
@@ -18,7 +18,16 @@ pnpm run dev
 bun run dev
 ```
 
-The counter should advance four times a second. The thread button asks the worker for its thread ID. Maximize the window to exercise a different owner, the main process.
+Click **Ask the worker for its thread id** to display the worker's ID. Then click **Maximize this window** to call the window controls in main.
+
+```mermaid
+flowchart TD
+    accDescr: The thread ID button calls the worker. The maximize button calls the window controls in main.
+    Renderer[React window] -->|thread| Worker[Clock worker]
+    Renderer -->|maximize| Main[Window controls in main]
+```
+
+The counter runs separately. In `src/worker/clock.ts`, `Stream.tick(250)` sets the interval for this example. Change it to `Stream.tick(1000)` to count once a second.
 
 ## Find the code for each runtime
 

@@ -1,6 +1,6 @@
 # API and lifecycle
 
-Choose an import based on where an operation runs. The types tell you which services an Effect needs. A scope controls how long its resources live. For an example that connects all three runtimes, [follow a clock tick](overview.md#follow-a-clock-tick).
+Choose an import based on where an operation runs. The types tell you which services an Effect needs. A scope controls how long its resources live. To see how the three runtimes work together, [follow a worker call](overview.md#follow-a-worker-call).
 
 ## Desktop entry points
 

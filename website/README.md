@@ -12,6 +12,8 @@ The same script builds `/llms.txt` from the sidebar and serves the guides as pla
 
 For commands that vary by package manager, write three consecutive `sh` code blocks with titles `title="npm"`, `title="pnpm"` and `title="bun"` in that order, separated by one blank line. See `docs/installation.md` for examples. The site remembers the reader’s choice across pages. The home page uses the same starter commands. GitHub and the Markdown downloads show all three versions.
 
+Write sequence diagrams, state diagrams, and flowcharts in fenced `mermaid` blocks. Put a one-line `accDescr:` description below the diagram type. The site renders each diagram at build time and uses the description as its accessible name. GitHub and the Markdown downloads keep the Mermaid source.
+
 ## Commands
 
 From the repository root:

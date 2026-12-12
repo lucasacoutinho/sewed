@@ -18,6 +18,7 @@ test("electrobun and @sewed/core/desktop import and run without Electron", async
   assert.equal(typeof Electrobun.createWebSocketBridge, "function");
   assert.equal(typeof Electrobun.bundleAssetUrl, "function");
   assert.equal(typeof ElectrobunAot.buildAot, "function");
+  assert.equal(typeof ElectrobunAot.checkAot, "function");
 
   const desktop = Testing.desktop({
     appName: "portable-consumer",

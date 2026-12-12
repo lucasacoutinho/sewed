@@ -68,6 +68,10 @@
   background: none;
   padding: 0;
 }
+.cmd-panel .cmd-flag {
+  display: inline-block;
+  max-width: 100%;
+}
 .cmd-panel .cmd-controls[hidden] ~ pre::before {
   content: attr(data-command);
   display: block;

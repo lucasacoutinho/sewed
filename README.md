@@ -2,22 +2,18 @@
 
 Build Electron and Electrobun apps with TypeScript and [Effect](https://effect.website). Write the window and worker code against [one desktop API](docs/desktop-hosts.md). Each window can call only the services you bind to it.
 
-[Documentation](https://lucasacoutinho.github.io/sewed/) · [API reference](https://lucasacoutinho.github.io/sewed/reference/) · [Markdown for agents](https://lucasacoutinho.github.io/sewed/llms.txt)
+[What is Sewed?](docs/introduction.md) · [Documentation](https://lucasacoutinho.github.io/sewed/) · [API reference](https://lucasacoutinho.github.io/sewed/reference/) · [Markdown for agents](https://lucasacoutinho.github.io/sewed/llms.txt)
 
 ## Quick start
 
-Use Node.js 24 or later and npm, pnpm 11 or Bun. Download the [1.0.1 release archives](https://github.com/lucasacoutinho/sewed/releases/tag/v1.0.1) into `sewed-packages` with the GitHub CLI or save them there manually.
+Use Node.js 24 or later. Choose your package manager to create an Electron app, or follow the [Electrobun instructions](docs/installation.md#start-an-electrobun-project) to use Bun and a native webview.
 
-```sh
-gh release download v1.0.1 -R lucasacoutinho/sewed -p '*.tgz' -D sewed-packages
-```
-
-Choose one set of commands to create an Electron app. For Electrobun, install Bun and add `--runtime electrobun` after `my-app` on the first line.
+Sewed 1.0.1 is pending publication on public npm. The version pin keeps these commands from installing the prototype.
 
 ### npm
 
 ```sh
-npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
+npm create @sewed@1.0.1 my-app
 cd my-app
 npm install
 npm run dev
@@ -26,7 +22,7 @@ npm run dev
 ### pnpm
 
 ```sh
-pnpm dlx "$PWD/sewed-packages/sewed-create-1.0.1.tgz" my-app --local-packages ./sewed-packages
+pnpm dlx @sewed/create@1.0.1 my-app
 cd my-app
 pnpm install
 pnpm run dev
@@ -35,13 +31,11 @@ pnpm run dev
 ### Bun
 
 ```sh
-bunx --package "$PWD/sewed-packages/sewed-create-1.0.1.tgz" create-sewed my-app --local-packages ./sewed-packages
+bunx @sewed/create@1.0.1 my-app
 cd my-app
 bun install
 bun run dev
 ```
-
-Keep `sewed-packages` in place for reinstalls. For a shared project, [use the release URLs](docs/installation.md#add-sewed-to-an-existing-app).
 
 [How Sewed works](docs/overview.md) · [Electron walkthrough](docs/getting-started.md) · [Electrobun walkthrough](docs/electrobun.md)
 

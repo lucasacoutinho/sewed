@@ -21,6 +21,15 @@ const { size = 22 } = Astro.props;
   .sw-logo :global(.sw-logo__mark) {
     display: block;
   }
+  @media (prefers-reduced-motion: no-preference) {
+    .sw-logo :global(.sw-logo__mark) {
+      transition: transform 440ms cubic-bezier(.25, 1.35, .45, 1);
+    }
+    .sw-logo:hover :global(.sw-logo__mark),
+    :global(a:focus-visible) .sw-logo :global(.sw-logo__mark) {
+      transform: rotate(90deg);
+    }
+  }
   .sw-logo__word {
     font-family: var(--sw-font-sans);
     font-style: normal;

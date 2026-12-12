@@ -1,8 +1,11 @@
 # Stream results and handle failed requests
 
-Return an Effect Stream from the handler. Sewed splits encoded batches into ordered RPC messages of at most 256 KiB. If a handler forwards another client's stream, it can map the values directly.
+Return an Effect Stream from your handler. Sewed splits each batch into ordered messages of at most **256 KiB** each.
 
-For ordinary protocols, the limit counts UTF-8 bytes after JSON encoding, including the envelope, request ID, punctuation and escaping. Each individual value must fit with its envelope. Sewed does not divide a string or object into pieces or reassemble bulk objects on the receiver. Opt-in [binary protocols](binary-streams.md) count MessagePack bytes instead; `Binary.chunks` lazily divides a byte source into stream values before encoding.
+Each value must fit with its envelope. JSON counts UTF-8 bytes, including escaping and the request ID. [Binary protocols](binary-streams.md) count MessagePack bytes. For large byte sources, use `Binary.chunks` to produce smaller values before encoding.
+
+<details>
+<summary>How Sewed measures and validates each message</summary>
 
 JSON and binary stream batches containing one value encode the complete envelope once and apply the same 256 KiB bound, including the request ID and array syntax. JSON values retain their array `toJSON` index; values omitted from JSON objects still become `null` in the array. An individual value that does not fit is refused, not fragmented. Multi-value batches retain exact per-value sizing and ordered acknowledged fragments.
 
@@ -14,19 +17,57 @@ Connections that explicitly use JSON skip binary-byte detection on received pack
 
 Envelope decoder adapters are created once per module. Request headers validate directly as Effect RPC's string-pair tuples, without copying the decoded envelope or each header row afterward. Invalid header rows remain request-local protocol failures; validation still runs for every packet.
 
+</details>
+
+<details>
+<summary>Sending a large request to an owner</summary>
+
 A request travelling the other way is framed only when its operation declares `Binary.bulk(rpc, { field, maxBytes })`. The client encodes that request once and sends slices of the encoded packet; the owner concatenates them and decodes the whole request, allowing the named field its declared bound and the rest of the request one envelope on top of it. Every other packet, including each individual slice, keeps the 256 KiB limit. A bulk operation requires a binary protocol, so its field crosses the wire as the bytes the transport measures rather than as base64 text. See [bulk requests](binary-streams.md#bulk-requests).
 
 Owners capture bulk declarations when their runtime starts. A protocol without bulk requests omits the bulk-field predicate; one without bulk answers omits the reply's request-tag and bound lookups. Ordinary envelope limits, request identity checks, byte admission and cleanup still apply to every call. Declared bulk operations retain their field or answer bound, including when a packet fits one ordinary envelope.
 
+</details>
+
 ## Flow control and lifetime
+
+The owner waits for an acknowledgment after each fragment. The last one uses Effect RPC’s normal acknowledgment to allow the next batch. This confirms the client queue accepted the data. Your application may still be processing it.
+
+```mermaid
+sequenceDiagram
+    accDescr: The owner sends two fragments. The client acknowledges each one before the owner can send more.
+    participant Owner
+    participant Client as Client queue
+    Owner->>Client: First fragment
+    Client-->>Owner: Fragment accepted
+    Owner->>Client: Last fragment
+    Client-->>Owner: Batch accepted
+    Owner->>Client: Next batch
+```
+
+Interrupting a request releases the current wait and the handler’s scope. Other requests keep running. If a connection closes mid-request, [check the failure](#oversized-values-and-defects) before trying again. Sewed never replays a request.
+
+<details>
+<summary>Connections and renderer ports</summary>
 
 Renderer, worker and utility bindings to main owners attach their native MessagePort directly to the selected owner, without an intermediate in-process connection or a second envelope decode. The owner still validates each packet and enforces canonical encoding, request identities and admission limits. Renderer session and main-frame checks still apply. Consumer disconnect, owner shutdown and binding environment closure retire the attachment and release connection capacity. Bindings to worker and utility owners retain the validating main relay to their explicit owning runtime.
 
-Sewed sends one fragment of a split batch and waits for its acknowledgment before sending the next. The final fragment uses Effect RPC's normal acknowledgment, which controls when the handler can produce its next batch. Acknowledgments indicate admission to the client's bounded RPC queue; they do not mean application processing has completed.
+Renderer RPC packets use a scoped DOM MessagePort handed off by the preload, without crossing `contextBridge` for each request or reply. Main-frame, document, session, slot and connection checks still authorize the port. The renderer accepts a handoff only from its current window, for its current session and an outstanding connection ID; duplicate, stale and cancelled transfers close their ports. `contextBridge` retains handshakes, connection-close notifications, diagnostics and file-path disclosure. Each runtime still validates envelopes and payloads, and document revocation still closes the native connection.
+
+</details>
+
+<details>
+<summary>Queues, ordering and cancellation</summary>
 
 Terminal responses for unary requests with no queued shared messages deliver directly without allocating a per-request queue or reader fiber; if a unary schema decoder suspends asynchronously, it runs as a tracked fiber interrupted on request cancellation or scope closure so sibling requests remain unblocked. Stream requests allocate their two-entry bounded response queue and scoped reader lazily on the first chunk, preserving strict chunk-to-exit ordering and backpressure. Re-entrant replies arriving during an in-process send, or replies arriving behind queued shared messages, retain the shared inbox ordering path. Connection failure still outranks answers received during failure delivery.
 
 Client packet encoding and ordinary transport sends run inside a lazy Effect without allocating a generator iterator. The sent marker is recorded as soon as the native send returns. A send that throws fails its unsent request `Closed`; calls already sent on that connection fail `Unknown`. A close nested inside the send still precedes that observation and reports `Closed`. Typed failures are delivered before connection closure can interrupt their callers. Worker-thread ports transfer standalone binary packet buffers to avoid structured-clone copying.
+
+Payload schema decoding belongs to the admitted request's lifetime. When the server inbox is empty and not already dispatching, incoming requests and control messages dispatch directly without a queue wakeup or scoped wrapper fiber; queued or re-entrant arrivals still drain in order through the bounded inbox. If an asynchronous payload decoder suspends, the owner tracks its fiber so interruption, disconnection, or owner shutdown cancels decoding while other requests and control messages stay usable. Owners that have neither a diagnostics sink nor a custom Effect tracer disable server RPC span creation. Queued requests keep their own admission identity, including when a peer immediately reuses a cancelled request ID.
+
+</details>
+
+<details>
+<summary>Bulk transfers and memory limits</summary>
 
 A bulk request's slices follow the same discipline in the client's direction: one slice is in flight, and the owner acknowledges each one before the next is sent. The final slice carries no acknowledgment of its own, because the request's own response ends it. One bulk request is in flight per connection, so an owner holds at most one assembly; ordinary requests on that connection are sent between slices rather than behind them.
 
@@ -34,17 +75,20 @@ Each owner also admits at most 128 MiB of pending encoded request bytes across i
 
 Pending-byte reservations share their `grow` and `release` methods instead of constructing callbacks per reservation. Each reservation keeps its own held-byte count and release state against its owner's or connection's budget. Growth that would exceed the budget changes neither count; release subtracts the held bytes once, and a released reservation cannot grow again.
 
-Binary decoding compacts packets whose byte view covers only part of a backing buffer and snapshots shared backing storage. Retained byte fields therefore cannot keep an unrelated oversized buffer alive. An ordinary packet that already owns exactly its encoded bytes is decoded without that copy. Canonical validation uses a sound single-pass byte-and-value verifier for the common MessagePack subset (minimal integer, string, binary, array, and map16 headers, valid UTF-8, exact `Object.keys` order, and finite non-integer IEEE-754 floats) and falls back to full re-encoding and byte comparison for extensions, non-ASCII keys, `__proto__` keys, and any mismatch. Node runtimes use `node:buffer` `isUtf8` and `Buffer.compare`; sandboxed renderers verify UTF-8 against `TextDecoder`'s replacement marker or byte checks and compare four-byte words on fallback.
-
-Each binary packet is parsed as one complete MessagePack value, without collecting a multi-message result array. Empty, incomplete and trailing-value packets remain invalid. Canonical validation and request attribution still apply after parsing; a failed parse does not corrupt later decoding.
-
-Payload schema decoding belongs to the admitted request's lifetime. When the server inbox is empty and not already dispatching, incoming requests and control messages dispatch directly without a queue wakeup or scoped wrapper fiber; queued or re-entrant arrivals still drain in order through the bounded inbox. If an asynchronous payload decoder suspends, the owner tracks its fiber so interruption, disconnection, or owner shutdown cancels decoding while other requests and control messages stay usable. Owners that have neither a diagnostics sink nor a custom Effect tracer disable server RPC span creation. Queued requests keep their own admission identity, including when a peer immediately reuses a cancelled request ID.
-
 Only the current intermediate acknowledgment is retained for each active request. Interruption or connection closure releases that wait and the handler's scope. Other requests keep their own lifetimes. No request is replayed and no owner is replaced. A bulk request interrupted or disconnected before its final slice leaves no assembly behind, and the one lost before delivery reports that in its failure rather than leaving it open.
 
 Framing bounds individual outgoing messages. It does not bound the size of a batch constructed by an application or the memory needed by its schema codec. The JSON transport still copies values across the runtime boundary.
 
-Renderer RPC packets use a scoped DOM MessagePort handed off by the preload, without crossing `contextBridge` for each request or reply. Main-frame, document, session, slot and connection checks still authorize the port. The renderer accepts a handoff only from its current window, for its current session and an outstanding connection ID; duplicate, stale and cancelled transfers close their ports. `contextBridge` retains handshakes, connection-close notifications, diagnostics and file-path disclosure. Each runtime still validates envelopes and payloads, and document revocation still closes the native connection.
+</details>
+
+<details>
+<summary>Validating MessagePack values</summary>
+
+Binary decoding compacts packets whose byte view covers only part of a backing buffer and snapshots shared backing storage. Retained byte fields therefore cannot keep an unrelated oversized buffer alive. An ordinary packet that already owns exactly its encoded bytes is decoded without that copy. Canonical validation uses a sound single-pass byte-and-value verifier for the common MessagePack subset (minimal integer, string, binary, array, and map16 headers, valid UTF-8, exact `Object.keys` order, and finite non-integer IEEE-754 floats) and falls back to full re-encoding and byte comparison for extensions, non-ASCII keys, `__proto__` keys, and any mismatch. Node runtimes use `node:buffer` `isUtf8` and `Buffer.compare`; sandboxed renderers verify UTF-8 against `TextDecoder`'s replacement marker or byte checks and compare four-byte words on fallback.
+
+Each binary packet is parsed as one complete MessagePack value, without collecting a multi-message result array. Empty, incomplete and trailing-value packets remain invalid. Canonical validation and request attribution still apply after parsing; a failed parse does not corrupt later decoding.
+
+</details>
 
 ## How clients share a connection
 

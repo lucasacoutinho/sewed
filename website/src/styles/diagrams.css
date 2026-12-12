@@ -1,0 +1,59 @@
+.sw-diagram {
+  --_text: var(--sw-fg-1);
+  --_text-muted: var(--sw-fg-2);
+  --_text-sec: var(--sw-fg-2);
+  --_arrow: var(--sw-accent);
+  --_line: var(--sw-accent);
+  --_node-fill: var(--sw-bg-sunk);
+  --_node-stroke: var(--sw-hairline-3);
+  font-family: var(--sw-font-sans);
+}
+
+.sw-diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+.sw-diagram .actor text,
+.sw-diagram .node text {
+  font-weight: 600;
+}
+.sw-diagram .node rect {
+  rx: 5px;
+  ry: 5px;
+}
+.sw-diagram .actor rect,
+.sl-markdown-content .sw-diagram .node:first-of-type rect {
+  fill: var(--sw-accent-12);
+  stroke: var(--sw-accent-40);
+}
+.sw-diagram .lifeline {
+  stroke: var(--sw-hairline-3);
+}
+.sw-diagram .edge-label rect {
+  stroke: none;
+}
+.sw-diagram .message text,
+.sw-diagram .edge-label text {
+  font-size: 12px;
+  font-weight: 500;
+}
+.sw-diagram .message[data-line-style="dashed"] text {
+  fill: light-dark(#0d7060, #71dec3);
+}
+
+@media (max-width: 440px) {
+  .sw-diagram:has(.lifeline:nth-of-type(3)) svg {
+    width: calc(100% + 2rem);
+    max-width: none;
+    margin-inline: -1rem;
+  }
+  .sw-diagram:has(.lifeline:nth-of-type(3)) :is(.actor, .message) text {
+    font-size: 15px;
+  }
+  .sw-diagram .edge-label text {
+    font-size: 13px;
+  }
+}

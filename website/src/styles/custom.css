@@ -227,6 +227,13 @@
   line-height: 1.78;
   overflow-wrap: anywhere;
 }
+.sl-markdown-content .sw-diagram {
+  margin: 1.75rem auto;
+  width: min(100%, 28rem);
+}
+.sl-markdown-content .sw-diagram:has(.lifeline:nth-of-type(3)) {
+  width: min(100%, 33rem);
+}
 .sl-markdown-content h2,
 .sl-markdown-content h3,
 .sl-markdown-content h4 {

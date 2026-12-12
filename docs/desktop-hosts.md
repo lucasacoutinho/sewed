@@ -1,12 +1,21 @@
 # Electron and Electrobun
 
-Keep the main program in `@sewed/core/desktop` and the shared contracts in `@sewed/core`. Choose `@sewed/electron` or `@sewed/electrobun` in the entry point. React components can use `@sewed/react` with either host.
+Both starters use the same TypeScript API. Choose the runtime that opens your window.
 
-Start with the [Electron walkthrough](getting-started.md) or the [Electrobun walkthrough](electrobun.md). Both apps stream ticks from a worker to a React window.
+```mermaid
+flowchart TD
+    accDescr: The same desktop program can run on Electron with Node.js and Chromium or on Electrobun with Bun and a native webview.
+    App["@sewed/core/desktop"] --> Electron["@sewed/electron"]
+    App --> Electrobun["@sewed/electrobun"]
+    Electron --> Chromium[Node.js + Chromium]
+    Electrobun --> Webview[Bun + native webview]
+```
+
+Start with the [Electron walkthrough](getting-started.md) or the [Electrobun walkthrough](electrobun.md).
 
 ## Portable core and host contexts
 
-Choose an import based on where the program needs to run. The host runner supplies the context required by each operation.
+Share contracts through `@sewed/core` and React components through `@sewed/react`. The host provides the context required by each desktop operation.
 
 | Import                | Required context    | Examples                                                                  |
 | --------------------- | ------------------- | ------------------------------------------------------------------------- |
@@ -14,16 +23,19 @@ Choose an import based on where the program needs to run. The host runner suppli
 | `@sewed/electron`     | `ElectronContext`   | `SafeStorage`, `DesktopCapturer`, `NativeTheme`, `WebContentsView`        |
 | `@sewed/electrobun`   | `ElectrobunContext` | `Updater`, `Screen.captureRegion`, `GpuWindow`, `WGPUView`, `BrowserView` |
 
-TypeScript rejects a program that requires `ElectronContext` when you pass it to the Electrobun runner. The same check works in reverse. See the [API reference](reference.md) for all exports.
+TypeScript checks that the runner supplies every [API](reference.md) your program uses.
 
 ## Shared application program
 
-```ts
+Open one window and give its renderer control of that window.
+
+```ts title="src/main/app.ts"
 import { Effect } from "effect";
 import { Binding } from "@sewed/core";
 import { App, BrowserWindow, Capability, WindowControls } from "@sewed/core/desktop";
+import { run } from "@sewed/electron";
 
-export const program = Effect.gen(function* () {
+const program = Effect.gen(function* () {
   const win = yield* BrowserWindow.make({ title: "Sewed", width: 960, height: 640 });
   const controls = yield* Capability.serve(WindowControls.capability).pipe(
     Effect.provide(WindowControls.native(win)),
@@ -33,29 +45,24 @@ export const program = Effect.gen(function* () {
     bindings: [Binding.to(WindowControls.capability.slot, controls)],
   });
 });
-```
 
-`App.renderer` resolves `SEWED_RENDERER_URL` in dev mode, `../renderer/index.html` on Electron, `views://mainview/index.html` on Electrobun, and `memory://renderer/index.html` on `Testing.desktop()`. For named multi-window surfaces, call `App.renderer("settings", { bindings })`. For worker threads and utility processes, use `App.asset("worker")` so each host resolves its bundled asset directory without branching in application code.
+run(program);
+```
 
 ## Booting on Electron or Electrobun
 
-Use the same program in both entry points. Change the import to select a host.
+To run this program in an Electrobun project, change the runner import to `import { run } from "@sewed/electrobun";`. The window and its bindings stay the same.
 
-```ts
-// Electron
-import { run } from "@sewed/electron";
-import { program } from "./program.js";
+`App.renderer()` resolves the default page for each environment.
 
-run(program);
-```
+| Environment         | Default page                   |
+| ------------------- | ------------------------------ |
+| Development         | `SEWED_RENDERER_URL`           |
+| Electron            | `../renderer/index.html`       |
+| Electrobun          | `views://mainview/index.html`  |
+| `Testing.desktop()` | `memory://renderer/index.html` |
 
-```ts
-// Electrobun 2.x
-import { run } from "@sewed/electrobun";
-import { program } from "./program.js";
-
-run(program);
-```
+Use `App.renderer("settings", { bindings })` for a named page and `App.asset("worker")` for a bundled worker.
 
 Both runners accept `renderers` and `assetsDir` as options in the second argument to `run`.
 
@@ -108,57 +115,70 @@ For independent reads, `Effect.forEach(rows, row => client.read(row), { concurre
 
 ## AOT compilation for Electrobun
 
-Start with a [built Electrobun app](electrobun.md#build-a-local-bundle). Run `buildAot` on a copy of the bundle because it replaces files in place. The helper uses the app’s bundled Bun binary by default so the bytecode matches its runtime.
+[Build your app](electrobun.md#build-a-local-bundle) and make a copy of the bundle. **Run each build on a fresh copy.** `buildAot` replaces the launcher in place and removes the separate Bun interpreter by default.
 
-Choose `compile` for a single executable or `bytecode` to keep the Electrobun launcher. Use `native` only if your Bun build supports `--aot` and `checkAot` succeeds. Run each example on a fresh bundle and adjust the entry paths to match your project.
+From your project root, pass the path to the copy. Sewed uses the bundle's Bun to compile `src/main/app.ts` with the SDK in `.hutch/devkit`.
 
 ```ts
-import { buildAot, checkAot, recordBytecodeOrder } from "@sewed/electrobun/aot";
+import { buildAot } from "@sewed/electrobun/aot";
 
-// Mode "compile" (default): compiles launcher + Sewed main into one native executable
-// with embedded ESM bytecode and removes bin/bun, Resources/main.js, and bun/index.js.
-const initial = buildAot({
-  appDir: "build/dev-linux-x64/MyApp-dev",
-  entrypoint: "src/main/app.ts",
+const bundle = "build/dev-linux-x64/MyApp-dev";
+const { outputPath } = buildAot(bundle);
+```
+
+| Goal                                                    | Call                                     |
+| ------------------------------------------------------- | ---------------------------------------- |
+| Embed bytecode in a standalone launcher                 | `buildAot(bundle)`                       |
+| Keep the Electrobun launcher and emit separate bytecode | `buildAot(bundle, { mode: "bytecode" })` |
+| Generate machine code with a compatible Bun             | `buildAot(bundle, { mode: "native" })`   |
+
+### Check for native compilation
+
+Only `native` needs this check. Pass the bundle to test the exact compiler you'll ship with. Before you have a bundle, `checkAot()` uses Bun on your PATH.
+
+```ts
+import { buildAot, checkAot } from "@sewed/electrobun/aot";
+
+const bundle = "build/dev-linux-x64/MyApp-dev";
+const check = checkAot(bundle);
+
+if (!check.supported) throw new Error("This Bun lacks native AOT support.");
+if (!check.ok) throw new Error(check.stderr || check.stdout);
+
+buildAot(bundle, { mode: "native" });
+```
+
+### Customize a build
+
+Set `entrypoint` if your main module lives elsewhere. For workers and utilities, map each output filename to its source module. Sewed writes the results to `Resources/app/bun/`.
+
+```ts
+buildAot(bundle, {
+  entrypoint: "src/editor.ts",
   workers: { "worker.cjs": "src/worker/clock.ts" },
   utilities: { "utility.cjs": "src/utility/indexer.ts" },
-  pruneUpdaterTools: true, // Optional: strips ~26 MB of updater binaries if you distribute externally
 });
+```
 
-// Optional PGO bytecode layout + startup JIT deferral:
-// recordBytecodeOrder samples hot startup functions headless without hitting Electrobun's C++ _exit(0),
-// and Electrobun.run automatically restores Bun.unsafe.setJITPolicy(1) once the driver boots.
+If you handle updates yourself, `pruneUpdaterTools: true` removes Electrobun's updater and uninstaller.
+
+### Profile startup
+
+Use two fresh copies. Record the first executable's startup order, then use the profile to lay out the second executable's bytecode.
+
+```ts
+import { buildAot, recordBytecodeOrder } from "@sewed/electrobun/aot";
+
+const initial = buildAot("build/profile/MyApp-dev");
 const profile = recordBytecodeOrder({
   binaryPath: initial.outputPath,
   outputPath: ".sewed/startup.order",
 });
-buildAot({
-  appDir: "build/dev-linux-x64/MyApp-dev",
-  entrypoint: "src/main/app.ts",
+
+buildAot("build/release/MyApp-dev", {
   bytecodeOrder: [profile.outputPath],
   jitPolicy: 8,
-  // Optional: set bytecodeDepth: 1 to shrink binary size by ~1.5 MB at a small startup parse cost.
 });
-
-// Mode "bytecode": keeps Electrobun's launcher and compiles main + workers/utilities
-// to precompiled .jsc bytecode in Resources/app/bun/.
-buildAot({
-  mode: "bytecode",
-  appDir: "build/dev-linux-x64/MyApp-dev",
-  entrypoint: "src/main/app.ts",
-});
-
-// Mode "native" (Bun releases with --aot): native machine-code AOT + runtime trimming + bun check --aot.
-const check = checkAot({ entrypoint: "src/main/app.ts" });
-if (check.supported && check.ok) {
-  buildAot({
-    mode: "native",
-    appDir: "build/dev-linux-x64/MyApp-dev",
-    entrypoint: "src/main/app.ts",
-    trim: { locales: "en" },
-    disallowCodeGenerationFromStrings: "strict",
-  });
-}
 ```
 
 ## Testing portable programs without a native host

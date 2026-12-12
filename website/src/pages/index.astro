@@ -1,22 +1,22 @@
 ---
+import { diagram } from "../diagrams.ts";
+import { windowExample } from "../../../scripts/internal/reference-notes.mjs";
 import Marketing from "../layouts/Marketing.astro";
 import CodeBlock from "../components/marketing/CodeBlock.astro";
+import Mark from "../components/marketing/Mark.astro";
 import { href } from "../paths.ts";
-import { commandGroups, commandPanel, managers, type Commands } from "../commands.ts";
+import { commandGroups, commandPanel, type Commands } from "../commands.ts";
 import install from "../../../docs/installation.md?raw";
 import { version } from "../../../packages/sewed/package.json";
 
 const hosts = [
-  { name: "Electron", guide: "getting-started", runtime: "Node.js and Chromium" },
-  { name: "Electrobun", guide: "electrobun", runtime: "Bun and a native webview" },
-];
+  { name: "Electron", runner: "electron", guide: "getting-started", runtime: "Node.js and Chromium" },
+  { name: "Electrobun", runner: "electrobun", guide: "electrobun", runtime: "Bun and a native webview" },
+] as const;
 
 const starters = new Map<string, Commands>();
-const download = install.match(/^gh release download .+$/m)?.[0];
-if (!download) throw new Error("Missing release download command in the installation guide");
 commandGroups(install, (commands) => {
-  if (commands.npm.startsWith("npx ")) {
-    for (const manager of managers) commands[manager] = download + "\n" + commands[manager];
+  if (commands.npm.startsWith("npm create @sewed@")) {
     const host = commands.npm.includes("--runtime electrobun") ? "Electrobun" : "Electron";
     if (starters.has(host)) throw new Error(`Duplicate starter for ${host}`);
     starters.set(host, commands);
@@ -25,39 +25,47 @@ commandGroups(install, (commands) => {
 });
 if (!hosts.every(({ name }) => starters.has(name))) throw new Error("Expected both starters in installation.md");
 
+const binding = `flowchart TD
+    accDescr: The worker and the Clock slot share a protocol. Main binds them together and React gets a client for the worker.
+    Protocol[ClockProtocol] --> Worker[Clock worker]
+    Protocol --> Slot[Clock slot]
+    Worker --> Main["Binding.to(Clock, clock)"]
+    Slot --> Main
+    Main --> Renderer["useClient(Clock)"]`;
+
 const steps = [
   {
     title: "Protocol",
-    heading: "Define the clock",
-    description: "A window can ask for the worker’s thread ID or subscribe to ticks. The protocol describes both replies and checks each value that crosses the connection.",
+    description: "Declare a request for the worker’s thread ID. Both sides use the same schema for the reply.",
     filename: "src/shared/contracts.ts",
     code: `export const ClockProtocol = RpcGroup.make(
   Rpc.make("thread", { success: Schema.Finite }),
-  Rpc.make("ticks", { success: Schema.Finite, stream: true }),
 );`,
   },
   {
+    title: "Slot",
+    description: "Name the service the window can request. Main chooses which worker fills this slot.",
+    filename: "src/shared/bindings.ts",
+    code: `export const Clock = Binding.slot("clock", ClockProtocol);`,
+  },
+  {
     title: "Worker",
-    heading: "Run the clock in a worker",
-    description: "The worker sends a count every 250 milliseconds. It also answers requests for its thread ID, so you can check where the code ran.",
+    description: "The handler reads the ID inside the worker that receives the call.",
     filename: "src/worker/clock.ts",
     code: `export default Worker.define(ClockProtocol, (implement) =>
   implement({
     thread: () => Worker.threadId,
-    ticks: () => Stream.tick(250).pipe(
-      Stream.scan(() => 0, (count) => count + 1),
-    ),
   }),
 );`,
   },
   {
     title: "Main",
-    heading: "Give a window its clock",
-    description: "Main starts the worker and binds it to the Clock slot. This example uses the portable desktop API. Two windows can call the same worker if main binds it to both.",
+    description: "Main starts the worker and binds it to the window’s Clock slot.",
     filename: "src/main/app.ts",
     code: `const clock = yield* Worker.spawn(
   Worker.entry(yield* App.asset("worker/clock"), ClockProtocol),
 );
+const win = yield* BrowserWindow.make({ title: "Clock" });
 const entry = yield* App.renderer({ bindings: [Clock] });
 yield* win.webContents.load(entry, {
   bindings: [Binding.to(Clock, clock)],
@@ -65,81 +73,87 @@ yield* win.webContents.load(entry, {
   },
   {
     title: "Renderer",
-    heading: "Read ticks in React",
-    description: "The component subscribes to the stream and displays the latest count. A button can call thread.run() to request the worker’s ID.",
+    description: "React gets the client for this window. Clicking the button sends the request.",
     filename: "src/renderer/App.tsx",
     code: `const clock = useClient(Clock);
-const ticks = useStream(() => clock.ticks(), [clock]);
-const thread = useAction(() => clock.thread());`,
+const thread = useAction(() => clock.thread());
+
+return (
+  <button onClick={() => thread.run()}>
+    {thread.status === "success" ? thread.value : "Get thread ID"}
+  </button>
+);`,
   },
 ];
 
-
 const chapters = [
-  ["Choose a host", "Compare portable APIs with the features each host adds.", "desktop-hosts"],
-  ["Window controls", "Let a renderer maximize its own window.", "window-controls"],
-  ["Bind a worker", "Give a worker access to another service.", "worker-bindings"],
-  ["Handle a stream", "Manage demand and cancellation across processes.", "transport"],
-  ["Test your app", "Exercise real workers and test windows in memory.", "testing"],
-  ["API reference", "Find imports, function signatures and return types.", "reference"],
+  ["Choose a host", "desktop-hosts"],
+  ["Control a window", "window-controls"],
+  ["Bind a worker", "worker-bindings"],
+  ["Handle a stream", "transport"],
+  ["Test your app", "testing"],
+  ["Browse the API", "reference"],
 ];
 ---
 <Marketing title="Sewed · Desktop apps with Effect" description="Build Electron and Electrobun apps in TypeScript. Bind workers and native controls to individual windows with Effect.">
   <section class="intro" aria-labelledby="home-title">
-    <div class="loom" aria-hidden="true">
-      {[false, true].map((flip) => (
-        <svg viewBox="0 0 420 410" class:list={[{ flip }]} fill="none">
-          {Array.from({length: 19}, (_, i) => (
-            <path d={`M-15 ${100 + i * 9} C110 ${100 + i * 9} 123 ${385 - i * 15} 236 ${257 - i * 6} S326 ${98 + i * 8} 430 ${118 + i * 8}`} stroke="currentColor" stroke-width={i % 6 === 0 ? 1.6 : 1} opacity={i % 6 === 0 ? 1 : .45} stroke-dasharray={i % 6 === 0 ? "4 3" : undefined} />
-          ))}
-        </svg>
-      ))}
-    </div>
     <div class="opening">
-      <a class="release" href={`https://github.com/lucasacoutinho/sewed/releases/tag/v${version}`}>Sewed {version} <span aria-hidden="true">↗</span></a>
-      <h1 id="home-title">Desktop apps with Effect</h1>
-      <p>Build for Electron and Electrobun in TypeScript. Run tasks in workers and choose which services each window can call.</p>
+      <a class="release" href="https://www.npmjs.com/package/@sewed/core?activeTab=versions">Sewed {version} <span aria-hidden="true">↗</span></a>
+      <h1 id="home-title">Desktop apps<br />with Effect</h1>
+      <p>Build for Electron or Electrobun in TypeScript. Choose which workers and native controls each window can use.</p>
       <div class="actions">
-        <a href={href("/installation/")}>Get started</a>
+        <a href={href("/introduction/")}>Get started</a>
         <a href={href("/reference/")}>API reference</a>
       </div>
     </div>
-    <div class="starter">
+    <Mark class="hero-mark" size={384} />
+  </section>
+  <section class="starter" aria-labelledby="start-title">
+    <div>
+      <h2 id="start-title">Start a project</h2>
       <div class="choose" role="group" aria-label="Desktop host">
         {hosts.map(({ name }, i) => <button type="button" aria-controls={name} aria-pressed={i === 0 ? "true" : "false"}>{name}</button>)}
       </div>
-      {hosts.map(({name,guide,runtime},i) => (
-        <div id={name} hidden={i !== 0}>
-          <Fragment set:html={commandPanel(starters.get(name)!)} />
-          <div class="host-links">
-            <span>{runtime}</span>
-            <a href={href(`/${guide}/`)}>{name} walkthrough</a>
-          </div>
-        </div>
-      ))}
-      <p class="requirements">Requires Node.js 24+ and the GitHub CLI. <a href={href("/installation/#start-with-the-github-release")}>Download manually</a></p>
+      <p class="requirements">Use Node.js 24 or later. Electrobun also requires Bun.</p>
+      <p class="requirements"><a href={href("/installation/#use-the-npm-registry")}>Sewed {version} is pending on npm.</a></p>
     </div>
-  </section>
-  <section class="guide-band" aria-labelledby="worker-story">
-    <h2 id="worker-story">How a window talks to a worker</h2>
-    <div class="choose" role="group" aria-label="Example source file">
-      {steps.map(({title}, i) => <button aria-controls={`file-${i}`} aria-pressed={i === 0 ? "true" : "false"}>{title}</button>)}
-    </div>
-    {steps.map(({filename, code, heading, description}, i) => (
-      <div id={`file-${i}`} class="walk" hidden={i !== 0}>
-        <CodeBlock filename={filename} code={code} />
-        <div>
-          <h3>{heading}</h3>
-          <p>{description}</p>
-          <a href={href(i === 2 ? "/overview/#connect-a-client-to-an-owner" : "/getting-started/#connect-the-worker-to-your-window")}>See the complete example</a>
+    {hosts.map(({name,guide,runtime,runner},i) => (
+      <div id={name} hidden={i !== 0}>
+        <Fragment set:html={commandPanel(starters.get(name)!)} />
+        <div class="host-links">
+          <span>{runtime}</span>
+          <a href={href(`/${guide}/`)}>{name} walkthrough</a>
         </div>
+        <details class="minimal">
+          <summary>Open a window in {name}</summary>
+          <p>This main entry loads the default renderer. The clock starter also binds a worker and window controls.</p>
+          <CodeBlock filename="src/main/app.ts" code={windowExample(runner)} />
+        </details>
       </div>
     ))}
   </section>
+  <section class="guide-band" aria-labelledby="worker-story">
+    <h2 id="worker-story">Call a worker from React</h2>
+    <div class="tour">
+      <Fragment set:html={diagram(binding, "binding")} />
+      <div>
+        <div class="choose" role="group" aria-label="Example source file">
+          {steps.map(({title}, i) => <button type="button" data-node={title} aria-controls={`file-${i}`} aria-pressed={i === 0 ? "true" : "false"}>{title}</button>)}
+        </div>
+        {steps.map(({filename, code, description}, i) => (
+          <div id={`file-${i}`} class="walk" hidden={i !== 0}>
+            <p>{description}</p>
+            <CodeBlock filename={filename} code={code} />
+          </div>
+        ))}
+        <a href={href("/overview/#connect-a-client-to-an-owner")}>Connect a client to a worker <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+  </section>
   <section class="next" aria-labelledby="chapters">
     <h2 id="chapters">Explore Sewed</h2>
-    <div>{chapters.map(([name, description, slug]) => (
-      <a href={href(`/${slug}/`)}><h3>{name}</h3><p>{description}</p></a>
+    <div>{chapters.map(([name, slug]) => (
+      <a href={href(`/${slug}/`)}>{name} <span aria-hidden="true">→</span></a>
     ))}</div>
   </section>
 </Marketing>
@@ -147,8 +161,14 @@ const chapters = [
 <script>
   for (const group of document.querySelectorAll(".choose")) {
     const choices = group.querySelectorAll("button");
+    const nodes = group.closest(".tour")?.querySelectorAll<SVGGElement>(".node");
+    function highlight(button: HTMLButtonElement) {
+      nodes?.forEach(node => node.classList.toggle("current", node.dataset.id === button.dataset.node));
+    }
     for (const button of choices) {
+      if (button.getAttribute("aria-pressed") === "true") highlight(button);
       button.addEventListener("click", () => {
+        highlight(button);
         for (const choice of choices) {
           const selected = choice === button;
           choice.setAttribute("aria-pressed", String(selected));

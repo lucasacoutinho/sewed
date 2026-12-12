@@ -1,3 +1,16 @@
+/** @param {"electron" | "electrobun"} host */
+export const windowExample = (host) => `import { Effect } from "effect";
+import { App, BrowserWindow } from "@sewed/core/desktop";
+import { run } from "@sewed/${host}";
+
+const program = Effect.gen(function* () {
+  const win = yield* BrowserWindow.make({ title: "Notes" });
+  const page = yield* App.renderer();
+  yield* win.webContents.load(page);
+});
+
+run(program);`;
+
 // Keep usage notes separate from the declarations so the generated signatures stay exact.
 // Each key pairs the import path with a named export. The generator checks them for drift.
 export const referenceNotes = new Map([
@@ -94,15 +107,27 @@ export const referenceNotes = new Map([
   [
     "@sewed/electron:run",
     [
-      "Start the shared desktop program in Electron main.",
-      '```ts\nimport { run } from "@sewed/electron";\nimport { program } from "./program.js";\n\nrun(program);\n```',
+      "Open a window in Electron main and load the default renderer.",
+      "```ts\n" + windowExample("electron") + "\n```",
     ],
   ],
   [
     "@sewed/electrobun:run",
     [
-      "Start the shared desktop program in Bun. The runner supplies the Electrobun driver and resolves the URLs for packaged views.",
-      '```ts\nimport { run } from "@sewed/electrobun";\nimport { program } from "./program.js";\n\nrun(program);\n```',
+      "Open a window in Bun. The Electrobun runner resolves the default renderer to the packaged view.",
+      "```ts\n" + windowExample("electrobun") + "\n```",
+    ],
+  ],
+  [
+    "@sewed/electrobun/aot:buildAot",
+    [
+      '```ts\nimport { buildAot } from "@sewed/electrobun/aot";\n\nconst { outputPath } = buildAot("build/dev-linux-x64/MyApp-dev");\n```',
+    ],
+  ],
+  [
+    "@sewed/electrobun/aot:checkAot",
+    [
+      '```ts\nimport { checkAot } from "@sewed/electrobun/aot";\n\nconst check = checkAot("build/dev-linux-x64/MyApp-dev");\nif (!check.ok) console.error(check.stderr || check.stdout);\n```',
     ],
   ],
   [

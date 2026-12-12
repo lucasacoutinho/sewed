@@ -9,7 +9,7 @@
 ## 1.0.0 (2026-12-12)
 
 - Sewed's first stable release uses `1.0.0` across all nine `@sewed/*` packages. It follows the `2.0.0-rc.1` preview. Projects on a preview should pin every Sewed dependency to `1.0.0` together. A `2.x` version range will not select this release.
-- Desktop applications can share a program across Electron and Electrobun. The [installation guide](docs/installation.md) covers both starters, existing apps and the GitHub release archives.
+- Desktop applications can share a program across Electron and Electrobun. The [installation guide](docs/installation.md) covers both starters and existing apps.
 - Electrobun trays accept encoded PNG images and multiple scales. Windows gains a native tray and menu worker with DPI-aware icons and checkable menu items.
 
 ## Wave 79 (2026-12-11, v2.0.0-rc.1)

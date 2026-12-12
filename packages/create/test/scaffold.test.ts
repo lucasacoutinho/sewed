@@ -66,6 +66,43 @@ test("create-sewed writes a complete project named after its directory", () => {
   }
 });
 
+test("starter instructions and scripts use the invoking package manager", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-manager-")));
+  try {
+    for (const [agent, manager, execute] of [
+      ["npm/11", "npm", "npx"],
+      ["pnpm/11", "pnpm", "pnpm exec"],
+      ["bun/1", "bun", "bunx"],
+      ["other/1", "npm", "npx"],
+    ] as const) {
+      for (const runtime of ["electron", "electrobun"]) {
+        const target = join(root, agent.split("/")[0] + "-" + runtime);
+        const output = execFileSync(process.execPath, [bin, target, "--runtime", runtime], {
+          encoding: "utf8",
+          env: { ...process.env, npm_config_user_agent: agent },
+        });
+        const readme = readFileSync(join(target, "README.md"), "utf8");
+        for (const text of [output, readme]) {
+          assert.ok(text.includes(`${manager} install`));
+          assert.ok(text.includes(`${manager} run dev`));
+          assert.doesNotMatch(text, /\{\{/);
+        }
+        const { scripts } = JSON.parse(readFileSync(join(target, "package.json"), "utf8")) as {
+          readonly scripts: { readonly start: string; readonly dev: string };
+        };
+        if (runtime === "electrobun") {
+          assert.equal(scripts.start, scripts.dev);
+          assert.ok(readme.includes(`${execute} electrobun build`));
+        } else {
+          assert.equal(scripts.start, `${manager} run build && electron .`);
+        }
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("create-sewed accepts an explicit name and refuses a non-empty directory", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-")));
   try {

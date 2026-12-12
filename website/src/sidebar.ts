@@ -13,8 +13,9 @@ export const docsGroups: readonly DocGroup[] = [
   {
     label: "Get started",
     items: [
-      { label: "How Sewed works", slug: "overview" },
+      { label: "What is Sewed?", slug: "introduction" },
       { label: "Installation", slug: "installation" },
+      { label: "How Sewed works", slug: "overview" },
       { label: "Electron walkthrough", slug: "getting-started" },
       { label: "Electrobun walkthrough", slug: "electrobun" },
       { label: "Desktop hosts", slug: "desktop-hosts" },

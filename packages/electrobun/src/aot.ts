@@ -27,69 +27,83 @@ export interface AotTrimOptions {
   readonly locales?: string;
 }
 
-export interface AotBuildOptions {
-  /** Built Electrobun app bundle directory (e.g. `build/dev-linux-x64/MyApp-dev` or `MyApp.app/Contents`). */
-  readonly appDir: string;
-  /** Sewed Electrobun main entrypoint (e.g. `src/main/app.ts`). */
-  readonly entrypoint: string;
-  /**
-   * AOT mode:
-   * - `"compile"` (default): compiles the native launcher and Sewed main entrypoint into a single
-   *   native executable with embedded JavaScriptCore bytecode (`bun build --compile --bytecode --format=esm`).
-   * - `"bytecode"`: compiles the main entrypoint to precompiled `.jsc` bytecode (`bun build --target=bun --bytecode --format=cjs`)
-   *   inside `Resources/app/bun/` for Electrobun's default launcher.
-   * - `"native"`: compiles using Bun's native machine-code AOT compiler (`bun build --compile --aot`),
-   *   resolving package `"aot"` TypeScript exports directly (requires Bun with `--aot` support).
-   */
-  readonly mode?: AotMode;
-  /** Path to `.hutch/devkit` for mapping `electrobun/*` imports during AOT builds (default `".hutch/devkit"`). */
+export interface AotProjectOptions {
+  /** Main module, relative to the project root. Defaults to the starter's `src/main/app.ts`. */
+  readonly entrypoint?: string;
+  /** Electrobun SDK directory. Defaults to `.hutch/devkit`. */
   readonly devkitRoot?: string;
-  /** Optional map of output filename (e.g. `"worker.cjs"`) to source entrypoint, AOT-compiled to `.cjs` + `.cjs.jsc` in `Resources/app/bun/`. */
-  readonly workers?: Readonly<Record<string, string>>;
-  /** Optional map of output filename (e.g. `"utility.cjs"`) to source entrypoint, AOT-compiled to `.cjs` + `.cjs.jsc` in `Resources/app/bun/`. */
-  readonly utilities?: Readonly<Record<string, string>>;
-  /** Explicit Bun binary path; defaults to the bundle's own `bin/bun` or `MacOS/bun` so bytecode ABI matches exactly. */
+  /** Override the bundle's Bun executable. A check without a bundle uses Bun on PATH. */
   readonly bunPath?: string;
-  /** Output executable name in `"compile"` and `"native"` modes (defaults to `"launcher"` or `"launcher.exe"` on Windows). */
-  readonly binaryName?: string;
-  /** Remove `bin/bun`, `Resources/main.js`, and `Resources/app/bun/index.js` after standalone compilation succeeds (default `true`). */
-  readonly pruneInterpreter?: boolean;
-  /** Remove Electrobun's optional updater/uninstaller tools (`Resources/uninstall`, `bin/zig-zstd`, `bin/bspatch`, ~26 MB on Linux) for apps that distribute externally (default `false`). */
-  readonly pruneUpdaterTools?: boolean;
-  /** Optional relative filenames inside `Resources/app/bun/` to delete after compiling sidecar workers/utilities (e.g. stale `.mjs` sources replaced by AOT `.cjs` + `.cjs.jsc`). */
-  readonly pruneBundleAssets?: readonly string[];
-  /** Minify bundled code before compilation (default `true`). */
-  readonly minify?: boolean;
-  /** Optional Bun `--bytecode-depth` value (used in `"compile"` and `"bytecode"` modes). */
-  readonly bytecodeDepth?: number;
-  /** Optional Bun `--bytecode-order` profile files for PGO bytecode layout (used in `"compile"` mode). */
-  readonly bytecodeOrder?: readonly string[];
-  /** Optional Bun `--compile-jit-policy` multiplier (used in `"compile"` mode; paired with automatic `Bun.unsafe.setJITPolicy(1)` after startup). */
-  readonly jitPolicy?: number;
-  /** Enable runtime `.env` autoloading in standalone executables (default `false` -> passes `--no-compile-autoload-dotenv`). */
-  readonly autoloadDotenv?: boolean;
-  /** Enable runtime `bunfig.toml` autoloading in standalone executables (default `false` -> passes `--no-compile-autoload-bunfig`). */
-  readonly autoloadBunfig?: boolean;
-  /** Enable runtime `tsconfig.json` autoloading in standalone executables (default `false`). */
-  readonly autoloadTsconfig?: boolean;
-  /** Enable runtime `package.json` autoloading in standalone executables (default `false`). */
-  readonly autoloadPackageJson?: boolean;
-  /** Retain deprecated mutable setters on bundled ESM namespace objects (default `false` -> passes `--no-deprecated-namespace-object-setters`). */
-  readonly deprecatedNamespaceSetters?: boolean;
-  /** Enable Bun AOT binary trimming (`--trim`, plus optional `allow`, `remove`, `locales`) in `"native"` mode. */
-  readonly trim?: boolean | AotTrimOptions;
-  /** Optional Bun native AOT PGO order files (`--aot-order=...`) in `"native"` mode. */
-  readonly aotOrder?: readonly string[];
-  /** Record native AOT startup order (`--aot-record-order`) in `"native"` mode. */
-  readonly aotRecordOrder?: boolean;
-  /** Optional Bun native AOT hardening passes (`--aot-harden=...`) in `"native"` mode. */
-  readonly aotHarden?: readonly AotHardenOption[];
-  /** Emit Bun native AOT compiler diagnostics (`--explain` or `--explain=<mode>`) in `"native"` mode. */
-  readonly explain?: boolean | AotExplainMode;
-  /** Disallow `eval`/`new Function` code generation (`--disallow-code-generation-from-strings` or `=strict`) in `"native"` mode. */
-  readonly disallowCodeGenerationFromStrings?: boolean | "strict";
-  /** Working directory for resolving relative paths (default `process.cwd()`). */
+  /** Project root for all relative paths. Defaults to the current working directory. */
   readonly cwd?: string;
+}
+
+export interface AotBundleOptions extends AotProjectOptions {
+  /** Map worker filenames in `Resources/app/bun/` to their source modules. */
+  readonly workers?: Readonly<Record<string, string>>;
+  /** Map utility filenames in `Resources/app/bun/` to their source modules. */
+  readonly utilities?: Readonly<Record<string, string>>;
+  /** Remove the updater and uninstaller if you distribute updates yourself. */
+  readonly pruneUpdaterTools?: boolean;
+  /** Files to remove from `Resources/app/bun/` after compilation. */
+  readonly pruneBundleAssets?: readonly string[];
+  /** Minify bundled code. Defaults to true. */
+  readonly minify?: boolean;
+  /** Set Bun's bytecode depth for the main module or worker and utility bytecode. */
+  readonly bytecodeDepth?: number;
+  /** Retain deprecated mutable setters on bundled ESM namespace objects. */
+  readonly deprecatedNamespaceSetters?: boolean;
+}
+
+export interface AotLauncherOptions extends AotBundleOptions {
+  /** Executable filename. Defaults to `launcher` or `launcher.exe` on Windows. */
+  readonly binaryName?: string;
+  /** Remove the separate Bun interpreter and startup scripts. Defaults to true. */
+  readonly pruneInterpreter?: boolean;
+  /** Load `.env` at runtime. Defaults to false. */
+  readonly autoloadDotenv?: boolean;
+  /** Load `bunfig.toml` at runtime. Defaults to false. */
+  readonly autoloadBunfig?: boolean;
+  /** Load `tsconfig.json` at runtime. Defaults to false. */
+  readonly autoloadTsconfig?: boolean;
+  /** Load `package.json` at runtime. Defaults to false. */
+  readonly autoloadPackageJson?: boolean;
+}
+
+export interface AotCompileOptions extends AotLauncherOptions {
+  /** Startup profiles from `recordBytecodeOrder` for Bun's bytecode layout. */
+  readonly bytecodeOrder?: readonly string[];
+  /** Startup JIT multiplier. Sewed restores the default policy after startup. */
+  readonly jitPolicy?: number;
+}
+
+export interface AotNativeOptions extends AotLauncherOptions {
+  /** Trim the native binary, optionally specifying features and locales. */
+  readonly trim?: boolean | AotTrimOptions;
+  /** Profile files for native code layout. */
+  readonly aotOrder?: readonly string[];
+  /** Record native startup order. */
+  readonly aotRecordOrder?: boolean;
+  /** Enable specific Bun native compiler hardening passes. */
+  readonly aotHarden?: readonly AotHardenOption[];
+  /** Request compiler diagnostics with `--explain`. */
+  readonly explain?: boolean | AotExplainMode;
+  /** Block code generation with `eval` and `new Function`. */
+  readonly disallowCodeGenerationFromStrings?: boolean | "strict";
+}
+
+/** Settings for `buildAot(appDir, settings)`. The mode determines which options apply. */
+export type AotBuildSettings =
+  | (AotCompileOptions & { readonly mode?: "compile" })
+  | (AotBundleOptions & { readonly mode: "bytecode" })
+  | (AotNativeOptions & { readonly mode: "native" });
+
+/** Single-object form of `buildAot`. */
+export interface AotBuildOptions extends AotCompileOptions, AotNativeOptions {
+  /** Path to a fresh copy of a built Electrobun app. The build changes it in place. */
+  readonly appDir: string;
+  /** Defaults to `"compile"` for a standalone launcher with embedded bytecode. */
+  readonly mode?: AotMode;
 }
 
 export interface RecordBytecodeOrderOptions {
@@ -113,17 +127,14 @@ export interface RecordBytecodeOrderResult {
   readonly entries: number;
 }
 
-export interface CheckAotOptions {
-  /** Sewed Electrobun main entrypoint to analyze with `bun check --aot`. */
-  readonly entrypoint: string;
-  /** Optional path to `.hutch/devkit` for mapping `electrobun/*` imports (default `".hutch/devkit"`). */
-  readonly devkitRoot?: string;
-  /** Explicit Bun binary path (default `"bun"`). */
-  readonly bunPath?: string;
-  /** Optional `--explain` mode for AOT diagnostics. */
+export interface AotCheckSettings extends AotProjectOptions {
+  /** Request compiler diagnostics with `--explain`. */
   readonly explain?: boolean | AotExplainMode;
-  /** Working directory for resolving relative paths (default `process.cwd()`). */
-  readonly cwd?: string;
+}
+
+export interface CheckAotOptions extends AotCheckSettings {
+  /** Use the same Bun executable that will build this bundle. */
+  readonly appDir?: string;
 }
 
 export interface CheckAotResult {
@@ -392,6 +403,14 @@ function runCore() {
 }
 `;
 
+const unsupportedAot = (detail: string) =>
+  /Script not found "check"|unknown command|(?:unknown|unexpected|unrecognized) (?:flag|option|argument).*--aot\b/i.test(
+    detail,
+  );
+
+const explainArgs = (explain: CheckAotOptions["explain"]) =>
+  explain === true ? ["--explain"] : typeof explain === "string" ? [`--explain=${explain}`] : [];
+
 const runBunBuild = (
   bunBinary: string,
   args: readonly string[],
@@ -410,7 +429,7 @@ const runBunBuild = (
   }
   if (result.status !== 0) {
     const detail = [result.stderr, result.stdout].filter(Boolean).join("\n").trim();
-    if (mode === "native" && /--aot|unknown flag|unexpected flag/i.test(detail)) {
+    if (mode === "native" && unsupportedAot(detail)) {
       throw new Error(
         `bun build --compile --aot is not supported by ${bunBinary}; upgrade to a Bun release with native AOT or use mode: "compile" for bytecode AOT.\n${detail}`,
       );
@@ -488,11 +507,7 @@ export const buildStandaloneCompileArgs = (params: {
     if (options.aotHarden !== undefined && options.aotHarden.length > 0) {
       args.push(`--aot-harden=${options.aotHarden.join(",")}`);
     }
-    if (options.explain === true) {
-      args.push("--explain");
-    } else if (typeof options.explain === "string") {
-      args.push(`--explain=${options.explain}`);
-    }
+    args.push(...explainArgs(options.explain));
     if (options.disallowCodeGenerationFromStrings === true) {
       args.push("--disallow-code-generation-from-strings");
     } else if (options.disallowCodeGenerationFromStrings === "strict") {
@@ -507,7 +522,7 @@ export const buildStandaloneCompileArgs = (params: {
 /**
  * Records a Bun PGO bytecode order file (`BUN_BYTECODE_ORDER_OUT`) from a compiled Electrobun
  * AOT executable without entering the native GUI event loop (whose C++ `_exit(0)` bypasses
- * Bun's exit flush). Pass the resulting file to `buildAot({ bytecodeOrder: [result.outputPath] })`.
+ * Bun's exit flush). Pass the file to `buildAot(bundle, { bytecodeOrder: [result.outputPath] })`.
  */
 export const recordBytecodeOrder = (
   options: RecordBytecodeOrderOptions,
@@ -565,19 +580,43 @@ export const recordBytecodeOrder = (
   };
 };
 
-/**
- * Runs `bun check --aot` against a Sewed Electrobun entrypoint to verify Bun native AOT
- * compatibility and optionally report `--explain` diagnostics. Returns `supported: false` cleanly
- * on Bun versions that do not ship `bun check --aot` yet.
- */
-export const checkAot = (options: CheckAotOptions): CheckAotResult => {
+const resolveProject = (options: AotProjectOptions) => {
   const cwd = resolve(options.cwd ?? process.cwd());
-  const entrypoint = resolve(cwd, options.entrypoint);
+  const entrypoint = resolve(cwd, options.entrypoint ?? "src/main/app.ts");
   if (!existsSync(entrypoint)) {
     throw new Error(`AOT entrypoint not found: ${entrypoint}`);
   }
-  const bunBinary = options.bunPath === undefined ? "bun" : resolve(cwd, options.bunPath);
   const devkitDir = resolve(cwd, options.devkitRoot ?? ".hutch/devkit");
+  return { cwd, entrypoint, devkitDir };
+};
+
+const resolveBun = (cwd: string, bunPath: string | undefined, layout?: BundleLayout) => {
+  const binary = bunPath === undefined ? layout?.bundledBun : resolve(cwd, bunPath);
+  if (binary === undefined) return "bun";
+  if (!existsSync(binary)) {
+    throw new Error(
+      `Bun binary not found at ${binary}; pass bunPath or build the Electrobun app bundle first`,
+    );
+  }
+  return binary;
+};
+
+/**
+ * Check whether Bun can compile the main module to native code. Pass the same bundle as
+ * `buildAot` to check its compiler, or call `checkAot()` to use Bun on PATH.
+ * An unsupported compiler returns `supported: false`. Inspect `ok` before building.
+ */
+export function checkAot(appDir: string, options?: AotCheckSettings): CheckAotResult;
+export function checkAot(options?: CheckAotOptions): CheckAotResult;
+export function checkAot(
+  input: string | CheckAotOptions = {},
+  settings: AotCheckSettings = {},
+): CheckAotResult {
+  const options = typeof input === "string" ? { ...settings, appDir: input } : input;
+  const { cwd, entrypoint, devkitDir } = resolveProject(options);
+  const layout =
+    options.appDir === undefined ? undefined : resolveBundleLayout(resolve(cwd, options.appDir));
+  const bunBinary = resolveBun(cwd, options.bunPath, layout);
   const staging = mkdtempSync(join(tmpdir(), "sewed-electrobun-aot-check-"));
   try {
     const args: string[] = ["check", "--aot"];
@@ -589,12 +628,7 @@ export const checkAot = (options: CheckAotOptions): CheckAotResult => {
       );
       args.push(`--tsconfig-override=${tsconfigPath}`);
     }
-    if (options.explain === true) {
-      args.push("--explain");
-    } else if (typeof options.explain === "string") {
-      args.push(`--explain=${options.explain}`);
-    }
-    args.push(entrypoint);
+    args.push(...explainArgs(options.explain), entrypoint);
 
     const result = spawnSync(bunBinary, args, {
       cwd,
@@ -609,12 +643,9 @@ export const checkAot = (options: CheckAotOptions): CheckAotResult => {
     const stdout = result.stdout ?? "";
     const stderr = result.stderr ?? "";
     const exitCode = result.status ?? 1;
-    const unsupported =
-      exitCode !== 0 &&
-      /Script not found "check"|unknown command|unknown flag|--aot/i.test(`${stderr}\n${stdout}`);
     return {
       ok: exitCode === 0,
-      supported: !unsupported,
+      supported: exitCode === 0 || !unsupportedAot(`${stderr}\n${stdout}`),
       exitCode,
       stdout,
       stderr,
@@ -622,32 +653,27 @@ export const checkAot = (options: CheckAotOptions): CheckAotResult => {
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
-};
+}
 
 /**
- * AOT-compiles a built Electrobun application using the bundle's own Bun binary so JavaScriptCore
- * bytecode ABI always matches the shipped runtime.
- *
- * Supports both `"compile"` (single standalone native executable with embedded ESM bytecode via
- * `bun build --compile --bytecode --format=esm`, eliminating `bin/bun`, `Resources/main.js`, and
- * `Resources/app/bun/index.js`) and `"bytecode"` (precompiled `.jsc` bytecode in `Resources/app/bun/`).
+ * Compile a copy of an Electrobun bundle in place. By default, the bundle's Bun compiles
+ * `src/main/app.ts` into a standalone launcher and Sewed removes the separate interpreter.
+ * Use `mode: "bytecode"` to keep the original launcher or check `checkAot(appDir).ok` before
+ * selecting `mode: "native"`.
  */
-export const buildAot = (options: AotBuildOptions): AotBuildResult => {
-  const cwd = resolve(options.cwd ?? process.cwd());
+export function buildAot(appDir: string, options?: AotBuildSettings): AotBuildResult;
+export function buildAot(options: AotBuildOptions): AotBuildResult;
+export function buildAot(
+  input: string | AotBuildOptions,
+  settings: AotBuildSettings = {},
+): AotBuildResult {
+  const options: AotBuildOptions =
+    typeof input === "string" ? { ...settings, appDir: input } : input;
+  const { cwd, entrypoint, devkitDir } = resolveProject(options);
   const mode: AotMode = options.mode ?? "compile";
   const layout = resolveBundleLayout(resolve(cwd, options.appDir));
-  const entrypoint = resolve(cwd, options.entrypoint);
-  if (!existsSync(entrypoint)) {
-    throw new Error(`AOT entrypoint not found: ${entrypoint}`);
-  }
-  const bunBinary = resolve(cwd, options.bunPath ?? layout.bundledBun);
-  if (!existsSync(bunBinary)) {
-    throw new Error(
-      `Bun binary not found at ${bunBinary}; pass bunPath or build the Electrobun app bundle first`,
-    );
-  }
-
-  const devkitPaths = readDevkitPaths(resolve(cwd, options.devkitRoot ?? ".hutch/devkit"));
+  const bunBinary = resolveBun(cwd, options.bunPath, layout);
+  const devkitPaths = readDevkitPaths(devkitDir);
   const minify = options.minify ?? true;
   const compiledAssets: string[] = [];
   const prunedFiles: string[] = [];
@@ -803,4 +829,4 @@ export const buildAot = (options: AotBuildOptions): AotBuildResult => {
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
-};
+}

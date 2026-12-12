@@ -70,16 +70,19 @@ try {
         `${pkg.name}: stale ${file}`,
       );
     if (pkg.name === "@sewed/core") {
-      assert.deepEqual(
-        readdirSync(join(packed, "docs")).sort(),
-        readdirSync(join(root, "docs")).sort(),
-      );
-      for (const file of readdirSync(join(root, "docs")))
+      /** @param {string} directory */
+      const docPaths = (directory) =>
+        readdirSync(join(directory, "docs"), { encoding: "utf8", recursive: true }).sort();
+      const docs = docPaths(root);
+      assert.deepEqual(docPaths(packed), docs);
+      for (const file of docs) {
+        if (statSync(join(root, "docs", file)).isDirectory()) continue;
         assert.deepEqual(
           readFileSync(join(packed, "docs", file)),
           readFileSync(join(root, "docs", file)),
           `stale packaged docs/${file}`,
         );
+      }
     }
   }
   // Exercise npm's scoped initializer and the packed bin link without fetching a published CLI.

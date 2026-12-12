@@ -52,7 +52,24 @@ Use `Effect.provide` for the binding environment and `Effect.forkScoped` when wo
 
 ## Share a worker without sharing window lifetimes
 
-Acquire shared services in the application scope. Give each window a separate resource program that serves its native capabilities, loads its document and waits for `awaitClosed` before ending. Returning immediately after `load` would close a scoped window too soon; serving every window's controls in the application scope would keep those owners alive after their native windows close.
+Start the worker in the application scope. Give each window its own scope for its document and controls.
+
+```mermaid
+sequenceDiagram
+    accDescr: Two windows subscribe to the same worker. After the first window closes, the second can still increment the shared counter.
+    participant A as Window 1
+    participant W as Worker
+    participant B as Window 2
+    A->>W: changes()
+    B->>W: changes()
+    W-->>A: Count 0
+    W-->>B: Count 0
+    A->>W: Unsubscribe
+    B->>W: increment()
+    W-->>B: Count 1
+```
+
+Wait for `window.awaitClosed` after `load` to keep that window’s scope open. When it closes, Effect releases only that window’s resources.
 
 The following complete files extend the [generated scaffold](getting-started.md). Keep its HTML, styles and compiler projects. These files use a workspace contract alongside the scaffold's inert clock definitions.
 

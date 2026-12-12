@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { commandGroups, commandPanel } from "../src/commands.ts";
+import { renderDiagrams } from "../src/diagrams.ts";
 import { entries as entryGuides } from "../src/reference.ts";
 import { docsGroups } from "../src/sidebar.ts";
 import { site, withBase } from "../src/site.ts";
@@ -206,7 +207,7 @@ for (const name of files) {
     continue;
   }
   const body = commandGroups(rewriteLinks(rest.join("\n")).trimStart(), commandPanel);
-  const page = `${frontmatter(slug, title, describe(rest))}\n${body}`;
+  const page = `${frontmatter(slug, title, describe(rest))}\n${renderDiagrams(body, slug)}`;
   await writeFile(path.join(target, name), page.endsWith("\n") ? page : `${page}\n`);
 }
 

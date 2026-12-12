@@ -1,3 +1,4 @@
 /* Docs entry point: tokens plus the Starlight bridge. */
 @import "./tokens.css";
+@import "./diagrams.css";
 @import "./custom.css";

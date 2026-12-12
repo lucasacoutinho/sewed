@@ -1,8 +1,21 @@
 # Start and stop an Electron app
 
-Pass startup declarations and a program to `App.run`. Sewed applies the declarations before Electron becomes ready, then runs the program in the application scope. A window can close while that scope stays open.
+Use `App.run` to apply startup settings and run your program when Electron is ready.
 
-When an accepted quit ends that scope, active work is interrupted and its finalizers finish before Electron exits. Launch and quit listeners are installed before startup declarations run, so early events can be handled too.
+Sewed starts listening for launch and quit events before it applies declarations. If a quit request succeeds, Sewed interrupts active work and waits for its finalizers before Electron exits.
+
+```mermaid
+stateDiagram-v2
+    accDescr: The app waits for Electron to be ready. A denied quit returns to the running app. An accepted quit runs finalizers before exit.
+    [*] --> Starting
+    Starting --> Running: Ready
+    Running --> Deciding: Quit
+    Deciding --> Running: Deny
+    Deciding --> Cleanup: Allow
+    Cleanup --> [*]
+```
+
+Closing one window can leave the app running. [Handle close and quit requests](#close-and-quit-decisions) separately.
 
 ## Declarations
 
@@ -19,21 +32,29 @@ App.run(
 );
 ```
 
-Pass `App.run([], program)` when there is nothing to configure. Otherwise, give `App.run` an ordered list of declarations.
+Use `App.run([], program)` if you have no startup settings. Otherwise pass declarations in the order they should run.
 
-1. Construct the declarations. Creating a value leaves Electron untouched.
-2. `App.run` applies each entry synchronously before it waits for readiness. Use a synchronous function for a value that depends on an earlier entry, such as the language flag above.
-3. If an entry fails, `Startup` names the declaration or the position of the function that threw. Later entries do not run.
+- Creating a declaration leaves Electron untouched. `App.run` applies it synchronously.
+- Use a function when a setting depends on an earlier entry. Keep asynchronous work in the program.
+- A `Startup` failure identifies the declaration or the position of the function that threw. Sewed stops there.
 
-Keep asynchronous work in the program. Once Electron is ready, it is too late to apply a startup declaration.
+<details>
+<summary>When to call App.run</summary>
 
-Read `App.preferredSystemLanguages()` before readiness. It returns the operating system’s list in order, including values such as `["c"]` for the POSIX `C` locale. Your app chooses how to map that list to Chromium’s `--lang` flag. At this stage `App.info` cannot provide the same information. Its `systemLocale` throws and `locale` returns an empty string.
+Call it during the entry module’s first synchronous pass. In an ES module, a top-level `await` also holds Electron’s `ready` event until the entry finishes evaluating. That includes top-level awaits in static imports.
 
-`App.appPath()` and `App.defaultPath(name)` are the same kind of value: plain functions, not Effects, safe to call before Electron is ready, for an entry's first pass. `App.appPath()` reads the application's own path. `App.defaultPath(name)` reads the path Electron uses for `name` with nothing declared — a pre-readiness `Paths.declare` of `userData` moves `sessionData`, `logs` and `crashDumps` with it, so once such a declaration has applied, `App.defaultPath` for one of those names keeps answering what Electron would have used with nothing declared, while `App.path` inside the program reflects the declaration. An invalid name throws `Protocol`; a name Electron cannot answer on this platform (`recent` outside Windows) throws `Native`.
+A detached async function, a dynamic import or a CommonJS entry can let `ready` fire before your call. Once Electron is ready, `App.run` rejects a nonempty list with `Startup`. An empty list still works.
 
-Call `App.run` in the entry module's first synchronous pass, or after a top-level await. An ES-module entry's top-level `await` — including one in a module it only imports statically, whose own top-level `await` is evaluated as part of the same graph — holds Electron's `ready` until the entry finishes evaluating, so a non-empty declaration list applied after it still runs before readiness. An `async function` invoked without an entry-level `await` on it does not hold `ready`: readiness fires as soon as the entry's synchronous body finishes, independent of and typically well before whatever that function is still waiting on internally, and neither a CommonJS entry nor a dynamic `import()` holds it either. Reaching `App.run` through one of those non-holding shapes finds Electron already ready — the switch, path or scheme a declaration was meant to set-up would otherwise apply silently and do nothing (only registering a privileged scheme throws on its own), which is why a non-empty list fails `Startup` outright once readiness has passed, naming the reason. An empty list is always allowed: it declares nothing, ready or not.
+</details>
 
-`Paths.declare` requires every path to be absolute and validates the whole table before creating directories or changing native settings. `Paths.declare` and `CrashReporter.declare` create every directory they declare, recursively, before setting it, so it exists once the program runs; `exe` and `module` name files and are never created. On Electron 44 on Linux, reaching readiness with no window ever opened already left `sessionData` and `userData` on disk even without this, because Chromium creates them itself as part of its own start-up — but it left `logs` and `crashDumps` absent, because nothing in Electron's own start-up touches either until an application does. `Paths.declare` and `CrashReporter.declare` create all of them the same way, so an application does not depend on which of Electron's own paths happen to be created lazily.
+<details>
+<summary>Read languages and paths before Electron is ready</summary>
+
+- `App.preferredSystemLanguages()` returns the operating system’s preferences in order. Map values such as `"c"` for the POSIX `C` locale to a Chromium `--lang` flag. Wait for readiness to use `App.info`. Before then, Electron’s `getSystemLocale()` throws and `getLocale()` returns an empty string.
+- `App.appPath()` returns the application’s own path. Read `App.defaultPath(name)` before applying declarations to get the original path. Moving `userData` also moves `sessionData`, `logs` and `crashDumps`. Use `App.path` inside the program for the current value. An invalid name throws `Protocol`. An unsupported path such as `recent` outside Windows throws `Native`.
+- `Paths.declare` checks every path is absolute before changing native settings. Both `Paths.declare` and `CrashReporter.declare` create directories recursively, including `logs` and `crashDumps`. File entries such as `exe` and `module` remain untouched.
+
+</details>
 
 | Declaration                             | Applies                                                                        |
 | --------------------------------------- | ------------------------------------------------------------------------------ |

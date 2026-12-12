@@ -2,11 +2,18 @@
 
 Electron host runtime and Chromium-specific APIs for [Sewed](../../README.md).
 
-Use `@sewed/core/desktop` for portable desktop logic (`BrowserWindow`, `App`, `Dialog`, `Tray`, `Screen`, `GlobalShortcut`, `Clipboard`, `Shell`, `Notification`, `Session`, `Worker`, `Utility`, `Capability`), and boot it with `run` from `@sewed/electron`:
+Open a window with the default renderer in Electron main.
 
 ```ts
+import { Effect } from "effect";
+import { App, BrowserWindow } from "@sewed/core/desktop";
 import { run } from "@sewed/electron";
-import { program } from "./program.js";
+
+const program = Effect.gen(function* () {
+  const win = yield* BrowserWindow.make({ title: "Notes" });
+  const page = yield* App.renderer();
+  yield* win.webContents.load(page);
+});
 
 run(program);
 ```

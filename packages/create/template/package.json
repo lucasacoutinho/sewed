@@ -9,7 +9,7 @@
     "dev": "vite",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "build": "tsc -p tsconfig.electron.json && vite build",
-    "start": "pnpm build && electron .",
+    "start": "{{manager}} run build && electron .",
     "prepare": "effect-tsgo patch --typescript --no-oxlint"
   },
   "dependencies": {

@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1319,6 +1328,76 @@ test("AOT helpers resolve Linux/macOS bundle layouts, generate FFI launcher, and
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AOT checks and builds use the bundle's compiler and starter entrypoint", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "sewed-eb-aot-"));
+  try {
+    const layout = resolveBundleLayout(join(cwd, "My App"));
+    mkdirSync(layout.binDir, { recursive: true });
+    mkdirSync(join(cwd, "src/main"), { recursive: true });
+    mkdirSync(join(cwd, ".hutch/devkit"), { recursive: true });
+    writeFileSync(join(cwd, ".hutch/devkit/package.json"), '{"exports":{}}');
+    const entrypoint = join(cwd, "src/main/app.ts");
+    writeFileSync(entrypoint, "");
+    assert.throws(() => checkAot("My App", { cwd }), /Bun binary not found/);
+
+    // Run the check and build fixtures as Node scripts through the bundle's executable.
+    if (process.platform === "win32") copyFileSync(process.execPath, layout.bundledBun);
+    else symlinkSync(process.execPath, layout.bundledBun);
+    writeFileSync(join(cwd, "check"), "console.log(JSON.stringify(process.argv.slice(2)))");
+    writeFileSync(
+      join(cwd, "build"),
+      `const out = process.argv.find(arg => arg.startsWith("--outdir=")).slice("--outdir=".length);
+       require("node:fs").writeFileSync(require("node:path").join(out, "index.js"), process.argv.at(-1));`,
+    );
+    const check = checkAot("My App", { cwd, explain: "guards" });
+    assert.equal(check.ok, true, check.stderr);
+    assert.equal(check.supported, true);
+    const args: string[] = JSON.parse(check.stdout);
+    assert.equal(args[0], "--aot");
+    assert.match(args[1] ?? "", /^--tsconfig-override=.*tsconfig\.aot\.json$/);
+    assert.deepEqual(args.slice(2), ["--explain=guards", entrypoint]);
+    const result = buildAot("My App", { cwd, mode: "bytecode" });
+    assert.equal(result.outputPath, join(layout.bunDir, "index.js"));
+    assert.equal(readFileSync(result.outputPath, "utf8"), entrypoint);
+
+    const custom = { cwd, entrypoint: "other.ts", bunPath: process.execPath };
+    writeFileSync(join(cwd, custom.entrypoint), "");
+    rmSync(layout.bundledBun);
+    assert.equal(
+      JSON.parse(checkAot({ ...custom, appDir: "My App" }).stdout).at(-1),
+      join(cwd, "other.ts"),
+    );
+    const original = buildAot({ ...custom, appDir: "My App", mode: "bytecode" });
+    assert.equal(readFileSync(original.outputPath, "utf8"), join(cwd, "other.ts"));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("AOT checks distinguish an unsupported compiler from a failed native check", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "sewed-eb-aot-check-"));
+  try {
+    const options = { cwd, bunPath: process.execPath, entrypoint: "main.ts" };
+    writeFileSync(join(cwd, "main.ts"), "");
+    const failCheck = (message: string) => {
+      writeFileSync(
+        join(cwd, "check"),
+        `console.error(${JSON.stringify(message)}); process.exitCode = 1;`,
+      );
+      return checkAot(options);
+    };
+    const unsupported = failCheck('error: Unknown flag "--aot"');
+    assert.equal(unsupported.supported, false);
+    assert.equal(unsupported.ok, false);
+    const failed = failCheck("bun check --aot failed in main.ts");
+    assert.equal(failed.supported, true);
+    assert.equal(failed.ok, false);
+    assert.match(failed.stderr, /main.ts/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
 });
 

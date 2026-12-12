@@ -4,6 +4,29 @@ import type { DesktopContext } from "@sewed/core/desktop";
 import { App, BrowserWindow } from "@sewed/core/desktop";
 import type { ElectronContext, ElectrobunContext } from "@sewed/core";
 import * as Electrobun from "../src/index.ts";
+import { buildAot, checkAot } from "../src/aot.ts";
+
+export const compileBundle = (bundle: string) => {
+  checkAot();
+  checkAot({ entrypoint: "src/custom.ts" });
+  buildAot({ appDir: bundle, entrypoint: "src/custom.ts" });
+  // @ts-expect-error A build needs a destination bundle.
+  buildAot({ mode: "bytecode" });
+  // @ts-expect-error Pass the bundle in one place.
+  checkAot(bundle, { appDir: "other" });
+  // @ts-expect-error Pass the bundle in one place.
+  buildAot(bundle, { appDir: "other" });
+  buildAot(bundle, { mode: "bytecode", bytecodeDepth: 1 });
+  buildAot(bundle, { bytecodeOrder: ["startup.order"] });
+  buildAot(bundle, { mode: "native", trim: { locales: "en" } });
+  // @ts-expect-error Bytecode mode keeps the launcher and interpreter.
+  buildAot(bundle, { mode: "bytecode", pruneInterpreter: true });
+  // @ts-expect-error Native builds use aotOrder instead of bytecodeOrder.
+  buildAot(bundle, { mode: "native", bytecodeOrder: ["startup.order"] });
+  // @ts-expect-error Trimming requires native mode.
+  buildAot(bundle, { trim: true });
+  return checkAot(bundle).ok ? buildAot(bundle, { mode: "native" }) : buildAot(bundle);
+};
 
 // Portable program compiles cleanly for @sewed/electrobun.run.
 const portable = Effect.gen(function* () {

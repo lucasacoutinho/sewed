@@ -2,18 +2,14 @@
 
 Create an app with a React window, a worker and Vite.
 
-Use Node.js 24 or later and npm, pnpm 11 or Bun. Download the [1.0.1 release archives](https://github.com/lucasacoutinho/sewed/releases/tag/v1.0.1) into `sewed-packages` with the GitHub CLI or save them there manually.
+Use Node.js 24 or later. Choose your package manager to create an Electron app, or follow the [Electrobun instructions](https://lucasacoutinho.github.io/sewed/installation/#start-an-electrobun-project) to use Bun and a native webview.
 
-```sh
-gh release download v1.0.1 -R lucasacoutinho/sewed -p '*.tgz' -D sewed-packages
-```
-
-Choose one set of commands to create an Electron app. For Electrobun, install Bun and add `--runtime electrobun` after `my-app` on the first line.
+Sewed 1.0.1 is pending publication on public npm. The version pin keeps these commands from installing the prototype.
 
 ### npm
 
 ```sh
-npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
+npm create @sewed@1.0.1 my-app
 cd my-app
 npm install
 npm run dev
@@ -22,7 +18,7 @@ npm run dev
 ### pnpm
 
 ```sh
-pnpm dlx "$PWD/sewed-packages/sewed-create-1.0.1.tgz" my-app --local-packages ./sewed-packages
+pnpm dlx @sewed/create@1.0.1 my-app
 cd my-app
 pnpm install
 pnpm run dev
@@ -31,13 +27,13 @@ pnpm run dev
 ### Bun
 
 ```sh
-bunx --package "$PWD/sewed-packages/sewed-create-1.0.1.tgz" create-sewed my-app --local-packages ./sewed-packages
+bunx @sewed/create@1.0.1 my-app
 cd my-app
 bun install
 bun run dev
 ```
 
-Keep `sewed-packages` in place for reinstalls. Follow the [installation guide](https://lucasacoutinho.github.io/sewed/installation/) for v1. Choose the [Electron walkthrough](https://lucasacoutinho.github.io/sewed/getting-started/) or the [Electrobun walkthrough](https://lucasacoutinho.github.io/sewed/electrobun/).
+Follow the [installation guide](https://lucasacoutinho.github.io/sewed/installation/) for v1. Choose the [Electron walkthrough](https://lucasacoutinho.github.io/sewed/getting-started/) or the [Electrobun walkthrough](https://lucasacoutinho.github.io/sewed/electrobun/).
 
 ## From a local checkout
 

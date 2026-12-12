@@ -2,11 +2,18 @@
 
 Electrobun 2.x host runtime for [Sewed](../../README.md). [Create an Electrobun project](https://lucasacoutinho.github.io/sewed/installation/#start-an-electrobun-project) and follow the [Electrobun walkthrough](https://lucasacoutinho.github.io/sewed/electrobun/) to run the worker and build the app.
 
-Write your application once against `@sewed/core/desktop`, `@sewed/core`, and `@sewed/react`, then boot it inside an Electrobun main entrypoint:
+Open a window with the default renderer in Bun.
 
 ```ts
+import { Effect } from "effect";
+import { App, BrowserWindow } from "@sewed/core/desktop";
 import { run } from "@sewed/electrobun";
-import { program } from "./program.js";
+
+const program = Effect.gen(function* () {
+  const win = yield* BrowserWindow.make({ title: "Notes" });
+  const page = yield* App.renderer();
+  yield* win.webContents.load(page);
+});
 
 run(program);
 ```
@@ -15,6 +22,6 @@ run(program);
 
 For a portable tray icon, pass encoded PNG bytes or multiple PNG representations to `Tray.make` or `tray.setImage`. Sewed keeps the current image in a private temporary directory until replacement or tray shutdown. Windows receives an ICO containing the PNG frames (up to 256×256 each) and uses a dedicated Win32 tray/menu worker for DPI-scaled icons, system light/dark popup menus without empty check gutters, left-click activation, and reliable command dispatch. Other hosts receive the highest-scale representation. File paths and `views://` paths go directly to Electrobun and remain caller-owned (PNG file paths on Windows are wrapped into a temporary ICO when readable on disk).
 
-Use `@sewed/electrobun/aot` (`buildAot`) to compile an Electrobun bundle ahead of time to either precompiled JavaScriptCore bytecode (`mode: "bytecode"`) or a single standalone native executable (`mode: "compile"`).
+For [ahead-of-time compilation](https://lucasacoutinho.github.io/sewed/desktop-hosts/#aot-compilation-for-electrobun), import `buildAot` from `@sewed/electrobun/aot`. Pass a copy of the built app to `buildAot(bundle)` to compile the launcher in place. Only native machine code requires a successful `checkAot(bundle)`.
 
 For large binary utility RPCs, `run(program, { utilitySerialization: "advanced" })` lets compatible subprocesses exchange byte arrays directly over IPC. The default `"json"` mode can be faster for small messages. This setting leaves the renderer WebSocket unchanged.

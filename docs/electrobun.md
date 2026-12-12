@@ -1,10 +1,10 @@
 # Build an Electrobun app
 
-Run the clock in a worker and display each tick in a native webview. The Bun process opens the window and decides which operations the webview can call.
+Stream a counter from a worker to a native webview in Electrobun.
 
 ## Run the starter
 
-[Create an Electrobun project](installation.md#start-an-electrobun-project) and open `my-bun-app`. If you already installed the dependencies, start the app from that directory.
+[Create an Electrobun project](installation.md#start-an-electrobun-project) then run the app from `my-bun-app`.
 
 ```sh title="npm"
 npm run dev
@@ -18,11 +18,18 @@ pnpm run dev
 bun run dev
 ```
 
-The window shows **Worker ticks** and two buttons. Ask for the worker's thread ID, then maximize the window. The first call goes to the worker. The second goes to the window controls in main.
+Click **Ask the worker for its thread id** to display the worker's ID. Then click **Maximize this window** to call the window controls in main.
+
+```mermaid
+flowchart TD
+    accDescr: The webview calls the clock worker for its thread ID and asks main to maximize the window.
+    Renderer[React webview] -->|thread| Worker[Clock worker]
+    Renderer -->|maximize| Main[Window controls in main]
+```
 
 ## Change the clock
 
-Open `src/worker/clock.ts` and change `Stream.tick(250)` to `Stream.tick(1000)`. Save the file. Once the app restarts, the counter advances once a second. The renderer still calls `clock.ticks()` because you only changed the worker's implementation.
+The starter's worker sets the pace of the counter. In `src/worker/clock.ts`, change `Stream.tick(250)` to `Stream.tick(1000)` and save. Restart the app. The counter now advances once a second, and the buttons still respond to clicks.
 
 | File                      | Role                                                               |
 | ------------------------- | ------------------------------------------------------------------ |

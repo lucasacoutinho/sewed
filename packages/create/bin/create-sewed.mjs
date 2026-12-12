@@ -21,6 +21,9 @@ const usage =
   "Usage: create-sewed <directory> [--name <package-name>] [--runtime electron|electrobun] [--local-packages <directory>]";
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const template = join(packageRoot, "template");
+const agent = process.env.npm_config_user_agent?.split("/")[0];
+const manager = agent === "pnpm" || agent === "bun" ? agent : "npm";
+const execute = { npm: "npx", pnpm: "pnpm exec", bun: "bunx" }[manager];
 
 /**
  * @typedef {{ directory: string; name?: string; runtime?: "electron" | "electrobun"; localPackages?: string }} ScaffoldOptions
@@ -107,7 +110,7 @@ const applyElectrobunRuntime = (staging, packageName, version, localPackages) =>
   const devDeps = isRecord(raw.devDependencies) ? raw.devDependencies : {};
   if (!isRecord(raw.scripts)) throw new Error("Scaffold package.json requires scripts");
   raw.description = "An Electrobun application built with Sewed.";
-  raw.scripts.start = "pnpm dev";
+  raw.scripts.start = raw.scripts.dev;
   deps["@sewed/electrobun"] = version;
   delete devDeps.electron;
   delete devDeps.esbuild;
@@ -183,16 +186,18 @@ export const scaffold = ({ directory, name, runtime = "electron", localPackages 
     own.version === ""
   )
     throw new Error("@sewed/create package.json requires a version string");
+  const version = own.version;
+  /** @param {string} path */
+  const render = (path) =>
+    readFileSync(path, "utf8")
+      .replaceAll("{{name}}", packageName)
+      .replaceAll("{{version}}", version)
+      .replaceAll("{{manager}}", manager)
+      .replaceAll("{{exec}}", execute);
   const localManifest =
     localPackages === undefined
       ? undefined
-      : localDependencies(
-          readFileSync(join(template, "package.json"), "utf8")
-            .replaceAll("{{name}}", packageName)
-            .replaceAll("{{version}}", own.version),
-          localPackages,
-          own.version,
-        );
+      : localDependencies(render(join(template, "package.json")), localPackages, version);
   const mode = existsSync(directory) ? statSync(directory).mode & 0o777 : 0o777 & ~process.umask();
   mkdirSync(dirname(directory), { recursive: true });
   const staging = mkdtempSync(join(dirname(directory), ".create-sewed-"));
@@ -206,15 +211,11 @@ export const scaffold = ({ directory, name, runtime = "electron", localPackages 
     for (const file of ["package.json", "README.md"]) {
       const path = join(staging, file);
       const source =
-        file === "package.json" && localManifest !== undefined
-          ? localManifest
-          : readFileSync(path, "utf8")
-              .replaceAll("{{name}}", packageName)
-              .replaceAll("{{version}}", own.version);
+        file === "package.json" && localManifest !== undefined ? localManifest : render(path);
       writeFileSync(path, source);
     }
     if (runtime === "electrobun") {
-      applyElectrobunRuntime(staging, packageName, own.version, localPackages);
+      applyElectrobunRuntime(staging, packageName, version, localPackages);
     }
     chmodSync(staging, mode);
     if (existsSync(directory)) {
@@ -246,8 +247,8 @@ const main = () => {
     console.log(`Created ${result.packageName} in ${result.directory}`);
     console.log("Next steps:");
     console.log(`  cd ${result.directory}`);
-    console.log("  pnpm install");
-    console.log("  pnpm dev");
+    console.log(`  ${manager} install`);
+    console.log(`  ${manager} run dev`);
     return 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
