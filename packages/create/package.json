@@ -1,7 +1,7 @@
 {
   "name": "@sewed/create",
-  "version": "2.0.0-rc.1",
-  "description": "Scaffold a Sewed Electron application",
+  "version": "1.0.0",
+  "description": "Scaffold a Sewed desktop application with Electron or Electrobun",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {
     "url": "https://github.com/lucasacoutinho/sewed/issues"

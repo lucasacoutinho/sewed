@@ -1,6 +1,6 @@
 {
   "name": "@sewed/devtools",
-  "version": "2.0.0-rc.1",
+  "version": "1.0.0",
   "description": "Scoped diagnostics and Effect tracing for Sewed",
   "homepage": "https://github.com/lucasacoutinho/sewed",
   "bugs": {
@@ -43,8 +43,8 @@
     "vite": "8.3.8"
   },
   "peerDependencies": {
-    "@sewed/core": "2.0.0-rc.1",
-    "@sewed/vite": "2.0.0-rc.1",
+    "@sewed/core": "1.0.0",
+    "@sewed/vite": "1.0.0",
     "effect": "4.1.6"
   },
   "peerDependenciesMeta": {
