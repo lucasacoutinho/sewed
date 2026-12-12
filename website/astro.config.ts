@@ -13,7 +13,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "Sewed",
-      description: "Electron applications as Effects.",
+      description: "Build Electron and Electrobun apps with Effect and TypeScript.",
       favicon: "/favicon.svg",
       customCss: ["./src/styles/global.css"],
       components: {

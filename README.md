@@ -1,10 +1,10 @@
 # Sewed
 
-An Electron library built on [Effect](https://effect.website) v4.
+Build Electron and Electrobun applications with [Effect](https://effect.website) v4. Start with the [installation guide](docs/installation.md) and [desktop host API](docs/desktop-hosts.md).
 
 Electron gives you `ipcMain`, `ipcRenderer`, manual preload scripts, and global event listeners whose cleanup you track yourself. Sewed replaces those with Effect scopes, typed RPC bindings over private `MessagePort` channels, and data-driven native policies you can test in Node without starting Electron.
 
-Sewed is a prototype targeting Electron 45 (`>=41 <46`) and Effect 4.1.x. Unit tests, packed consumer checks, and Electron Forge packaging run in CI on Linux, macOS, and Windows. Deep native-surface verification runs on Linux.
+Sewed 1.0 targets Effect 4.1.6, Electron 45 (`>=41 <46`) and Electrobun 2.x. Unit tests, packed consumer checks, and Electron Forge packaging run in CI on Linux, macOS, and Windows. Deep native-surface verification runs on Linux.
 
 ## Example
 
@@ -64,7 +64,7 @@ Transport and native failures use `SewedError` codes `Startup`, `Protocol`, `Nat
 
 ## Quick start
 
-Packages ship as packed tarballs on [GitHub Releases](../../releases), or you can pack and scaffold straight from a local checkout. Requires Node 24+ and pnpm 11.
+Packages ship as packed tarballs on [GitHub Releases](https://github.com/lucasacoutinho/sewed/releases), or you can pack and scaffold straight from a local checkout. Requires Node 24+ and pnpm 11.
 
 ```sh
 pnpm install
@@ -74,7 +74,7 @@ pnpm --dir ../my-app install
 pnpm --dir ../my-app dev
 ```
 
-Once the packages are published on npm, use `npm create @sewed my-app` or `npx @sewed/create my-app` to scaffold an app with registry dependencies.
+When npm has all matching 1.0.0 packages, use `npx @sewed/create@1.0.0 my-app` for registry dependencies. Add `--runtime electrobun` for the Electrobun starter. The [installation guide](docs/installation.md) also covers using the GitHub release without a clone.
 
 `--local-packages` wires the scaffold to the `.tgz` files in `.artifacts` using absolute `file:` paths, so keep `.artifacts` in place for later installs. See [the application walkthrough](docs/getting-started.md) for a file-by-file tour of the generated app.
 

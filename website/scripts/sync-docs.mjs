@@ -9,6 +9,9 @@ const source = path.resolve(website, "../docs");
 const target = path.join(website, "src/content/docs");
 const repository = "https://github.com/lucasacoutinho/sewed";
 
+const branch = process.env.GITHUB_REF_TYPE === "branch" ? process.env.GITHUB_REF_NAME : undefined;
+const ref = branch || "main";
+
 const listed = new Set(docsGroups.flatMap((group) => group.items.map((item) => item.slug)));
 const files = (await readdir(source)).filter((name) => name.endsWith(".md")).sort();
 const slugs = new Set(files.map((name) => name.slice(0, -".md".length)));
@@ -62,7 +65,7 @@ const rewriteLink = (url) => {
       return `${withBase(`/${slug}/`)}${suffix}`;
   }
   const relative = path.posix.normalize(path.posix.join("docs", file));
-  return `${repository}/blob/main/${relative}${suffix}`;
+  return `${repository}/blob/${ref}/${relative}${suffix}`;
 };
 
 const rewriteLinks = (body) => {
@@ -82,7 +85,7 @@ const rewriteLinks = (body) => {
 const frontmatter = (slug, title, description) => {
   const lines = [`title: ${JSON.stringify(title)}`];
   if (description !== "") lines.push(`description: ${JSON.stringify(description)}`);
-  lines.push(`editUrl: ${JSON.stringify(`${repository}/edit/main/docs/${slug}.md`)}`);
+  lines.push(`editUrl: ${JSON.stringify(`${repository}/edit/${ref}/docs/${slug}.md`)}`);
   if (slug === "reference") {
     lines.push("tableOfContents:", "  minHeadingLevel: 2", "  maxHeadingLevel: 3");
   }

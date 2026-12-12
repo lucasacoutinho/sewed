@@ -13,6 +13,7 @@ export const docsGroups: readonly DocGroup[] = [
   {
     label: "Start",
     items: [
+      { label: "Installation", slug: "installation" },
       { label: "Getting started", slug: "getting-started" },
       { label: "API and lifecycle", slug: "api" },
     ],

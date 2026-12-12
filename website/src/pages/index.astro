@@ -196,8 +196,10 @@ const areas = [
 const packages = [
   {
     name: "@sewed/core",
-    purpose: "Core: contracts, bindings, and the @sewed/core/main, @sewed/core/worker, @sewed/core/utility, and @sewed/core/testing entry points",
+    purpose: "Contracts, bindings, portable desktop resources, workers, utilities and testing",
   },
+  { name: "@sewed/electron", purpose: "Electron host runner and Chromium APIs" },
+  { name: "@sewed/electrobun", purpose: "Electrobun host runner, webview bridge and AOT builds" },
   { name: "@sewed/react", purpose: "mount, useClient, useAction, useStream, and useResource" },
   {
     name: "@sewed/vite",
@@ -217,21 +219,21 @@ const packages = [
 ---
 
 <Marketing
-  title="Sewed: Electron applications as Effects"
-  description="Sewed connects explicitly owned Electron resources to typed clients. Main owns windows and native resources, workers own computation, and renderers call only the owners they were given."
+  title="Sewed · Desktop applications as Effects"
+  description="Sewed connects Electron and Electrobun resources to typed clients. Main owns windows and native resources, workers own computation, and renderers call only the owners they were given."
 >
   <Section padding="72px 32px 56px" class="sw-hero">
     <div class="sw-hero__inner">
       <Mark class="sw-hero__mark" size={44} />
-      <Eyebrow>typescript · effect · electron</Eyebrow>
-      <h1 class="sw-hero__title">Electron applications as <em>Effects</em>.</h1>
+      <Eyebrow>typescript · effect · electron · electrobun</Eyebrow>
+      <h1 class="sw-hero__title">Desktop applications as <em>Effects</em>.</h1>
       <p class="sw-hero__subtitle">
         Main owns windows and native resources, workers own computation, and renderers call only
         the owners they were given. Every surface is a scoped resource with a schema at the boundary
         and an error with a code.
       </p>
       <div class="sw-hero__cta">
-        <Button href={href("/getting-started/")} icon="arrow">Get started</Button>
+        <Button href={href("/installation/")} icon="arrow">Get started</Button>
         <Button href={repository} variant="secondary" icon="github">GitHub</Button>
       </div>
     </div>
@@ -355,24 +357,22 @@ const packages = [
   <Section padding="40px 32px 96px">
     <div class="sw-statement">
       <div>
-        <Eyebrow>status</Eyebrow>
+        <Eyebrow>Sewed 1.0</Eyebrow>
         <h2 class="sw-statement__title" style="margin-top:12px;">
-          An experimental prototype, verified on Linux.
+          Start with a working desktop app.
         </h2>
         <p class="sw-statement__body">
-          Sewed targets Electron and Effect. The packages are not published yet;
-          scaffold from the repository and point the generated dependencies at packed tarballs.
-          macOS and Windows behavior is typed and gated but not yet exercised.
+          The starter connects a worker to a React window. Choose Electron or Electrobun,
+          then follow the guide to add your own typed calls and streams.
         </p>
       </div>
       <div class="sw-statement__aside">
-        <pre
-          class="sw-cmd"><span class="sw-tok-c"># from a clone of the repository</span>
+        <pre class="sw-cmd"><span class="sw-tok-c"># in the Sewed repository</span>
 pnpm install
-pnpm build
-node packages/create/bin/create-sewed.mjs ../my-app</pre>
+pnpm release:pack
+node packages/create/bin/create-sewed.mjs ../my-app --local-packages .artifacts</pre>
         <div class="sw-hero__cta" style="justify-content:flex-start;margin-top:4px;">
-          <Button href={href("/getting-started/")} variant="primary" icon="book">Walkthrough</Button>
+          <Button href={href("/installation/")} variant="primary" icon="book">Install Sewed</Button>
           <Button href={href("/reference/")} variant="ghost" icon="arrow">API reference</Button>
         </div>
       </div>

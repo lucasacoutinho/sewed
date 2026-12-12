@@ -6,7 +6,7 @@ React continues to own your interface, and your router handles navigation. Sewed
 
 ## Start from the scaffold
 
-`@sewed/create` writes the wiring below into a new directory: shared contracts and slots, a clock worker, a main entry that spawns it and loads one window, the React bootstrap adapter, the Vite integration, and both compiler projects. Until the packages are published, pack them locally and let the scaffolder select the artifacts:
+`@sewed/create` writes the wiring below into a new directory: shared contracts and slots, a clock worker, a main entry that spawns it and loads one window, the React bootstrap adapter, the Vite integration, and both compiler projects. Follow the [installation guide](installation.md) to use a GitHub release or the npm registry. From a Sewed checkout, you can also build the packages locally.
 
 ```sh
 pnpm install
