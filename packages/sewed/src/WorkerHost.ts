@@ -1,14 +1,13 @@
 import { existsSync } from "node:fs";
 import { Worker as NodeWorker } from "node:worker_threads";
-import { Deferred, Effect, Exit, Match, Schema, Scope } from "effect";
+import { Effect, Exit, Match, Schema, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
 import { makeOwner, type Bound, type Complete, type Owner } from "./Binding.ts";
-import { generateInstanceId } from "./InstanceId.ts";
 import { MainContext } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
 import type { Entry } from "./Worker.ts";
 import { connectPort } from "./internal/NodePort.ts";
-import { sink } from "./internal/Diagnostics.ts";
+import { ownerLifecycle } from "./internal/OwnerLifecycle.ts";
 import {
   FromWorker,
   serveBindings,
@@ -83,18 +82,11 @@ export const spawn = <
     yield* MainContext;
     const scope = yield* Scope.fork(yield* Effect.scope);
     return yield* Effect.gen(function* () {
-      // Native callbacks run their Effects with the services this program was given.
-      const surrounding = yield* Effect.context<never>();
       const dependencyScope = yield* Scope.fork(scope);
       const bindings: Bound[] = [...(options?.bindings ?? [])];
       const open = yield* serveBindings(bindings).pipe(Scope.provide(dependencyScope));
-      const id = yield* generateInstanceId();
-      const diagnostics = yield* sink;
-      let closeReason: "scope-closed" | "shutdown" | "terminated" | "exited" | "startup-failed" =
-        "startup-failed";
-      const exited = yield* Deferred.make<number>();
-      const ready = yield* Deferred.make<void, SewedError>();
-      let dead = false;
+      const owner = yield* ownerLifecycle("Worker", scope);
+      const { id, diagnostics } = owner;
       const worker = yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
@@ -115,10 +107,11 @@ export const spawn = <
         }),
         (worker) =>
           Effect.sync(() => {
-            if (closeReason === "exited") closeReason = "scope-closed";
-            if (!dead) worker.postMessage({ _tag: "Shutdown" } satisfies typeof ToWorker.Type);
+            owner.stop("scope-closed");
+            if (!owner.exited)
+              worker.postMessage({ _tag: "Shutdown" } satisfies typeof ToWorker.Type);
           }).pipe(
-            Effect.andThen(Deferred.await(exited)),
+            Effect.andThen(owner.exit),
             Effect.timeoutOrElse({
               duration: "2 seconds",
               orElse: () => Effect.promise(() => worker.terminate()),
@@ -132,84 +125,54 @@ export const spawn = <
           ),
       );
       worker.on("error", (cause) => {
-        Deferred.doneUnsafe(
-          ready,
-          Effect.fail(new SewedError({ code: "Startup", message: "Worker failed", cause })),
-        );
+        owner.fail(new SewedError({ code: "Startup", message: "Worker failed", cause }));
       });
-      worker.once("exit", (code) => {
-        dead = true;
-        diagnostics?.emit({ _tag: "OwnerClosed", ownerId: id, reason: closeReason });
-        Deferred.doneUnsafe(exited, Effect.succeed(code));
-        Deferred.doneUnsafe(
-          ready,
-          Effect.fail(
-            new SewedError({ code: "Closed", message: `Worker exited with code ${code}` }),
-          ),
-        );
-        Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
-      });
+      worker.once("exit", (code) => owner.onExit(code));
       function receive(value: unknown) {
         try {
           const message = Schema.decodeUnknownSync(FromWorker)(value);
           Match.value(message).pipe(
-            Match.tag("Ready", () => {
-              closeReason = "exited";
-              Deferred.doneUnsafe(ready, Effect.void);
-            }),
+            Match.tag("Ready", () => owner.started()),
             Match.tag("Open", open),
             Match.tag("Diagnostics", (message) => {
               for (const event of message.events) diagnostics?.emit(event);
               if (message.dropped > 0)
                 diagnostics?.emit({ _tag: "EventsDropped", ownerId: id, count: message.dropped });
-              if (!dead)
+              if (!owner.exited)
                 worker.postMessage({ _tag: "DiagnosticsAck" } satisfies typeof ToWorker.Type);
             }),
             Match.tag("Failed", (failure) => {
-              Deferred.doneUnsafe(
-                ready,
-                Effect.fail(
-                  new SewedError({
-                    code: "Startup",
-                    message: "Worker initialization failed",
-                    cause: failure.message,
-                  }),
-                ),
+              owner.fail(
+                new SewedError({
+                  code: "Startup",
+                  message: "Worker initialization failed",
+                  cause: failure.message,
+                }),
               );
             }),
             Match.exhaustive,
           );
         } catch (cause) {
-          Deferred.doneUnsafe(
-            ready,
-            Effect.fail(
-              new SewedError({
-                code: "Protocol",
-                message: "Invalid worker control message",
-                cause,
-              }),
-            ),
+          owner.fail(
+            new SewedError({
+              code: "Protocol",
+              message: "Invalid worker control message",
+              cause,
+            }),
           );
-          Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
+          owner.closeScope();
         }
       }
       worker.on("message", receive);
-      yield* Deferred.await(ready).pipe(
-        Effect.timeoutOrElse({
-          duration: "10 seconds",
-          orElse: () =>
-            Effect.fail(
-              new SewedError({ code: "Startup", message: "Worker initialization timed out" }),
-            ),
-        }),
-      );
+      yield* owner.awaitReady;
       const fields = {
         shutdown: Effect.andThen(
           MainContext,
           Effect.try({
             try: () => {
-              closeReason = "shutdown";
-              if (!dead) worker.postMessage({ _tag: "Shutdown" } satisfies typeof ToWorker.Type);
+              owner.stop("shutdown");
+              if (!owner.exited)
+                worker.postMessage({ _tag: "Shutdown" } satisfies typeof ToWorker.Type);
             },
             catch: (cause) =>
               new SewedError({ code: "Native", message: "Could not shut down worker", cause }),
@@ -218,7 +181,7 @@ export const spawn = <
         terminate: Effect.andThen(
           MainContext,
           Effect.suspend(() => {
-            closeReason = "terminated";
+            owner.stop("terminated");
             return Effect.tryPromise({
               try: () => worker.terminate(),
               catch: (cause) =>
@@ -226,14 +189,15 @@ export const spawn = <
             });
           }),
         ).pipe(Effect.asVoid),
-        awaitExit: Effect.andThen(MainContext, Deferred.await(exited)),
+        awaitExit: owner.awaitExit,
       };
       return makeOwner(
         id,
         entry.protocol,
         {
           connect: connectPort((port) => {
-            if (dead) throw new SewedError({ code: "Closed", message: "Worker owner has exited" });
+            if (owner.exited)
+              throw new SewedError({ code: "Closed", message: "Worker owner has exited" });
             worker.postMessage({ _tag: "Connect", port } satisfies typeof ToWorker.Type, [port]);
           }),
         },

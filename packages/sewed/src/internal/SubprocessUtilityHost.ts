@@ -1,26 +1,18 @@
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Deferred, Effect, Exit, Scope } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
 import { makeOwner, type Bound, type Complete } from "../Binding.ts";
 import type { UtilityHandle } from "../DesktopHost.ts";
-import { generateInstanceId } from "../InstanceId.ts";
 import { scopedConnection } from "../Runtime.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import type { Entry } from "../Utility.ts";
 import { serveConnections } from "./BindingRelay.ts";
-import { sink } from "./Diagnostics.ts";
-import { binaryData, dataMessage, isFromChild, type FromMainMessage } from "./SubprocessIpc.ts";
-import type { Connection, Wire } from "./Transport.ts";
-
-interface ChannelState {
-  receive?: ((message: unknown) => void) | undefined;
-  onClose?: ((reason: SewedError) => void) | undefined;
-  pending: Wire[];
-  closed: boolean;
-}
+import { ownerLifecycle } from "./OwnerLifecycle.ts";
+import { isFromChild, type FromMainMessage } from "./SubprocessIpc.ts";
+import { subprocessChannels } from "./SubprocessChannels.ts";
 
 const INLINE_UTILITY_BOOTSTRAP = `
 const fail = (message) => {
@@ -93,19 +85,12 @@ export const spawnSubprocess = <
       });
     const scope = yield* Scope.fork(yield* Effect.scope);
     return yield* Effect.gen(function* () {
-      const surrounding = yield* Effect.context<never>();
       const dependencyScope = yield* Scope.fork(scope);
       const bindings: Bound[] = [...(options?.bindings ?? [])];
       const openDependency = yield* serveConnections(bindings).pipe(Scope.provide(dependencyScope));
-      const id = yield* generateInstanceId();
-      const diagnostics = yield* sink;
-      let closeReason: "scope-closed" | "shutdown" | "terminated" | "exited" | "startup-failed" =
-        "startup-failed";
-      const exited = yield* Deferred.make<number>();
-      const ready = yield* Deferred.make<number, SewedError>();
-      let dead = false;
+      const owner = yield* ownerLifecycle("Utility", scope);
+      const { id } = owner;
       let nextChan = 1;
-      const channels = new Map<number, ChannelState>();
 
       const entryPath = resolveSiblingUtilityEntry();
       const advanced = serialization === "advanced";
@@ -114,7 +99,7 @@ export const spawnSubprocess = <
       let child: ChildProcess;
 
       const sendToChild = (message: FromMainMessage) => {
-        if (dead || !child.connected) return false;
+        if (owner.exited || !child.connected) return false;
         try {
           child.send(message);
           return true;
@@ -123,77 +108,34 @@ export const spawnSubprocess = <
         }
       };
 
-      const makeChannel = (chan: number): Connection => {
-        const state: ChannelState = { pending: [], closed: false };
-        channels.set(chan, state);
-        return {
-          send(wire) {
-            if (state.closed || dead)
-              throw new SewedError({ code: "Closed", message: "Utility connection closed" });
-            const ok = sendToChild(dataMessage(chan, wire, binaryIpc));
-            if (!ok) throw new SewedError({ code: "Closed", message: "Utility process closed" });
-          },
-          subscribe(receive, onClose) {
-            if (state.closed || dead) {
-              onClose(new SewedError({ code: "Closed", message: "Utility connection closed" }));
-              return () => {};
-            }
-            state.receive = receive;
-            state.onClose = onClose;
-            if (state.pending.length > 0) {
-              const queued = state.pending.splice(0, state.pending.length);
-              for (const item of queued) receive(item);
-            }
-            return () => {
-              state.receive = undefined;
-              state.onClose = undefined;
-            };
-          },
-          close() {
-            if (state.closed) return;
-            state.closed = true;
-            state.pending.length = 0;
-            channels.delete(chan);
-            sendToChild({ _tag: "Close", chan, reason: "Main closed connection" });
-            state.onClose?.(
-              new SewedError({ code: "Closed", message: "Utility connection closed" }),
-            );
-          },
-        };
-      };
+      const channels = subprocessChannels("main", sendToChild, () => binaryIpc);
 
       const onMessage = (message: unknown) => {
         if (!isFromChild(message, advanced)) {
-          Deferred.doneUnsafe(
-            ready,
-            Effect.fail(
-              new SewedError({ code: "Protocol", message: "Invalid utility control message" }),
-            ),
+          owner.fail(
+            new SewedError({ code: "Protocol", message: "Invalid utility control message" }),
           );
           child.kill();
           return;
         }
         switch (message._tag) {
           case "Ready":
+            if (!owner.starting) return;
             binaryIpc = advanced && message.binaryIpc === true;
-            closeReason = "exited";
-            Deferred.doneUnsafe(ready, Effect.succeed(message.processId));
+            owner.started(message.processId);
             return;
           case "Failed":
-            Deferred.doneUnsafe(
-              ready,
-              Effect.fail(
-                new SewedError({
-                  code: "Startup",
-                  message: "Utility initialization failed",
-                  cause: message.message,
-                }),
-              ),
+            owner.fail(
+              new SewedError({
+                code: "Startup",
+                message: "Utility initialization failed",
+                cause: message.message,
+              }),
             );
             return;
           case "Open": {
             const chan = nextChan++;
-            const conn = makeChannel(chan);
+            const conn = channels.open(chan);
             const rejected = openDependency(message.key, conn);
             if (rejected !== undefined) {
               conn.close();
@@ -208,30 +150,10 @@ export const spawnSubprocess = <
             }
             return;
           }
-          case "DataText": {
-            const ch = channels.get(message.chan);
-            if (ch === undefined || ch.closed) return;
-            if (ch.receive !== undefined) ch.receive(message.data);
-            else ch.pending.push(message.data);
-            return;
-          }
-          case "DataBin": {
-            const ch = channels.get(message.chan);
-            if (ch === undefined || ch.closed) return;
-            const bytes = binaryData(message.data);
-            if (ch.receive !== undefined) ch.receive(bytes);
-            else ch.pending.push(bytes);
-            return;
-          }
-          case "Close": {
-            const ch = channels.get(message.chan);
-            if (ch === undefined || ch.closed) return;
-            ch.closed = true;
-            ch.pending.length = 0;
-            channels.delete(message.chan);
-            ch.onClose?.(new SewedError({ code: "Closed", message: message.reason }));
-            return;
-          }
+          case "DataText":
+          case "DataBin":
+          case "Close":
+            return channels.dispatch(message);
         }
       };
 
@@ -256,8 +178,8 @@ export const spawnSubprocess = <
         }),
         (proc) =>
           Effect.sync(() => {
-            if (closeReason === "exited") closeReason = "scope-closed";
-            if (!dead && proc.connected) {
+            owner.stop("scope-closed");
+            if (!owner.exited && proc.connected) {
               try {
                 proc.send({ _tag: "Shutdown" });
               } catch {
@@ -265,12 +187,12 @@ export const spawnSubprocess = <
               }
             }
           }).pipe(
-            Effect.andThen(Deferred.await(exited)),
+            Effect.andThen(owner.exit),
             Effect.timeoutOrElse({
               duration: "2 seconds",
               orElse: () =>
                 Effect.sync(() => {
-                  if (!dead) proc.kill("SIGKILL");
+                  if (!owner.exited) proc.kill("SIGKILL");
                 }),
             }),
             Effect.asVoid,
@@ -284,35 +206,9 @@ export const spawnSubprocess = <
 
       child.on("message", onMessage);
       child.on("error", (cause) => {
-        Deferred.doneUnsafe(
-          ready,
-          Effect.fail(
-            new SewedError({ code: "Startup", message: "Utility process failed", cause }),
-          ),
-        );
+        owner.fail(new SewedError({ code: "Startup", message: "Utility process failed", cause }));
       });
-      child.once("exit", (code) => {
-        dead = true;
-        const exitCode = code ?? 1;
-        diagnostics?.emit({ _tag: "OwnerClosed", ownerId: id, reason: closeReason });
-        for (const [, ch] of channels) {
-          if (ch.closed) continue;
-          ch.closed = true;
-          ch.pending.length = 0;
-          ch.onClose?.(
-            new SewedError({ code: "Closed", message: `Utility exited with code ${exitCode}` }),
-          );
-        }
-        channels.clear();
-        Deferred.doneUnsafe(exited, Effect.succeed(exitCode));
-        Deferred.doneUnsafe(
-          ready,
-          Effect.fail(
-            new SewedError({ code: "Closed", message: `Utility exited with code ${exitCode}` }),
-          ),
-        );
-        Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
-      });
+      child.once("exit", (code) => owner.onExit(code ?? 1, channels.closeAll));
 
       sendToChild({
         _tag: "Init",
@@ -322,25 +218,17 @@ export const spawnSubprocess = <
         bindings: bindings.map(({ slot, ownerId }) => ({ key: slot.key, ownerId })),
       });
 
-      const processId = yield* Deferred.await(ready).pipe(
-        Effect.timeoutOrElse({
-          duration: "10 seconds",
-          orElse: () =>
-            Effect.fail(
-              new SewedError({ code: "Startup", message: "Utility initialization timed out" }),
-            ),
-        }),
-      );
+      const processId = yield* owner.awaitReady;
 
       return makeOwner(
         id,
         entry.protocol,
         {
           connect: scopedConnection(() => {
-            if (dead)
+            if (owner.exited)
               throw new SewedError({ code: "Closed", message: "Utility process has exited" });
             const chan = nextChan++;
-            const conn = makeChannel(chan);
+            const conn = channels.open(chan);
             if (!sendToChild({ _tag: "Connect", chan })) {
               conn.close();
               throw new SewedError({ code: "Closed", message: "Utility process has exited" });
@@ -353,18 +241,18 @@ export const spawnSubprocess = <
           shutdown: Effect.andThen(
             MainContext,
             Effect.sync(() => {
-              if (closeReason === "exited") closeReason = "shutdown";
+              if (owner.running) owner.stop("shutdown");
               sendToChild({ _tag: "Shutdown" });
             }),
           ),
           terminate: Effect.andThen(
             MainContext,
             Effect.sync(() => {
-              if (closeReason === "exited") closeReason = "terminated";
-              if (!dead) child.kill("SIGKILL");
+              if (owner.running) owner.stop("terminated");
+              if (!owner.exited) child.kill("SIGKILL");
             }),
           ),
-          awaitExit: Effect.andThen(MainContext, Deferred.await(exited)),
+          awaitExit: owner.awaitExit,
         },
       );
     }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));

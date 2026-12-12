@@ -183,20 +183,25 @@ export const run = <E>(
   );
 };
 
+const activeRuntime = Effect.gen(function* () {
+  yield* ElectrobunContext;
+  const runtime = yield* Effect.serviceOption(ActiveRuntime);
+  if (Option.isNone(runtime))
+    return yield* new SewedError({
+      code: "Startup",
+      message: "No active Electrobun runtime is running",
+    });
+  return runtime.value;
+});
+
 const withRuntime = <A>(
   message: string,
   fn: (runtime: ElectrobunModule) => A,
 ): Effect.Effect<A, SewedError, ElectrobunContext> =>
   Effect.gen(function* () {
-    yield* ElectrobunContext;
-    const runtime = yield* Effect.serviceOption(ActiveRuntime);
-    if (Option.isNone(runtime))
-      return yield* new SewedError({
-        code: "Startup",
-        message: "No active Electrobun runtime is running",
-      });
+    const runtime = yield* activeRuntime;
     return yield* Effect.try({
-      try: () => fn(runtime.value),
+      try: () => fn(runtime),
       catch: (cause) =>
         cause instanceof SewedError ? cause : new SewedError({ code: "Native", message, cause }),
     });
@@ -207,15 +212,9 @@ const withRuntimeAsync = <A>(
   fn: (runtime: ElectrobunModule) => Promise<A>,
 ): Effect.Effect<A, SewedError, ElectrobunContext> =>
   Effect.gen(function* () {
-    yield* ElectrobunContext;
-    const runtime = yield* Effect.serviceOption(ActiveRuntime);
-    if (Option.isNone(runtime))
-      return yield* new SewedError({
-        code: "Startup",
-        message: "No active Electrobun runtime is running",
-      });
+    const runtime = yield* activeRuntime;
     return yield* Effect.tryPromise({
-      try: () => fn(runtime.value),
+      try: () => fn(runtime),
       catch: (cause) =>
         cause instanceof SewedError ? cause : new SewedError({ code: "Native", message, cause }),
     });
@@ -298,41 +297,80 @@ export interface GpuWindowHandle {
   readonly awaitClosed: Effect.Effect<void, never, ElectrobunContext>;
 }
 
+const createNative = <Options, Native>(
+  name: "GpuWindow" | "WGPUView" | "BrowserView",
+  Ctor: (new (options: Options) => Native) | undefined,
+  options: Options,
+) =>
+  Ctor === undefined
+    ? Effect.fail(
+        new SewedError({
+          code: "Native",
+          message: `Electrobun ${name} is unavailable in this runtime`,
+        }),
+      )
+    : Effect.try({
+        try: () => new Ctor(options),
+        catch: (cause) =>
+          new SewedError({ code: "Native", message: `Could not create ${name}`, cause }),
+      });
+
+const nativeOperation =
+  (closed: () => boolean, reason: string) =>
+  <A>(message: string, fn: () => A): Effect.Effect<A, SewedError, ElectrobunContext> =>
+    Effect.andThen(
+      ElectrobunContext,
+      Effect.suspend(() =>
+        closed()
+          ? Effect.fail(new SewedError({ code: "Closed", message: reason }))
+          : Effect.try({
+              try: fn,
+              catch: (cause) => new SewedError({ code: "Native", message, cause }),
+            }),
+      ),
+    );
+
+const scopedView = (
+  name: "WGPUView" | "BrowserView",
+  native: { remove(): void },
+  removedExternally?: () => boolean,
+) =>
+  Effect.gen(function* () {
+    let mounted: typeof native | undefined = native;
+    const dispose = () => {
+      if (mounted === undefined) return;
+      const view = mounted;
+      mounted = undefined;
+      try {
+        view.remove();
+      } catch {
+        // Native teardown is best effort, including during scope cleanup.
+      }
+    };
+    yield* Effect.addFinalizer(() => Effect.sync(dispose));
+    const op = nativeOperation(
+      () => mounted === undefined || removedExternally?.() === true,
+      `${name} is removed`,
+    );
+    return { op, remove: op(`Could not remove ${name}`, dispose) };
+  });
+
 /** Electrobun-specific native Dawn/WebGPU window (requires `ElectrobunContext`). */
 export const GpuWindow = {
   make: (
     options: ElectrobunGpuWindowOptions = {},
   ): Effect.Effect<GpuWindowHandle, SewedError, ElectrobunContext | Scope.Scope> =>
     Effect.gen(function* () {
-      yield* ElectrobunContext;
-      const runtimeOpt = yield* Effect.serviceOption(ActiveRuntime);
-      if (Option.isNone(runtimeOpt))
-        return yield* new SewedError({
-          code: "Startup",
-          message: "No active Electrobun runtime is running",
-        });
-      const Ctor = runtimeOpt.value.GpuWindow;
-      if (Ctor === undefined)
-        return yield* new SewedError({
-          code: "Native",
-          message: "Electrobun GpuWindow is unavailable in this runtime",
-        });
-      const native = yield* Effect.try({
-        try: () => new Ctor(options),
-        catch: (cause) =>
-          new SewedError({ code: "Native", message: "Could not create GpuWindow", cause }),
-      });
+      const native = yield* createNative("GpuWindow", (yield* activeRuntime).GpuWindow, options);
       const closed = yield* Deferred.make<void>();
-      let isClosed = false;
+      const isClosed = () => Deferred.isDoneUnsafe(closed);
       const markClosed = () => {
-        if (isClosed) return;
-        isClosed = true;
         Deferred.doneUnsafe(closed, Effect.void);
       };
       native.on?.("close", markClosed);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          if (!isClosed) {
+          if (!isClosed()) {
             try {
               native.close();
             } catch {
@@ -342,21 +380,7 @@ export const GpuWindow = {
           }
         }),
       );
-      const op = <A>(
-        message: string,
-        fn: () => A,
-      ): Effect.Effect<A, SewedError, ElectrobunContext> =>
-        Effect.andThen(
-          ElectrobunContext,
-          Effect.suspend(() =>
-            isClosed
-              ? Effect.fail(new SewedError({ code: "Closed", message: "GpuWindow is closed" }))
-              : Effect.try({
-                  try: fn,
-                  catch: (cause) => new SewedError({ code: "Native", message, cause }),
-                }),
-          ),
-        );
+      const op = nativeOperation(isClosed, "GpuWindow is closed");
       return {
         id: native.id,
         wgpuViewId: native.wgpuViewId,
@@ -425,50 +449,8 @@ export const WGPUView = {
     options: ElectrobunWGPUViewOptions = {},
   ): Effect.Effect<WGPUViewHandle, SewedError, ElectrobunContext | Scope.Scope> =>
     Effect.gen(function* () {
-      yield* ElectrobunContext;
-      const runtimeOpt = yield* Effect.serviceOption(ActiveRuntime);
-      if (Option.isNone(runtimeOpt))
-        return yield* new SewedError({
-          code: "Startup",
-          message: "No active Electrobun runtime is running",
-        });
-      const Ctor = runtimeOpt.value.WGPUView;
-      if (Ctor === undefined)
-        return yield* new SewedError({
-          code: "Native",
-          message: "Electrobun WGPUView is unavailable in this runtime",
-        });
-      const native = yield* Effect.try({
-        try: () => new Ctor(options),
-        catch: (cause) =>
-          new SewedError({ code: "Native", message: "Could not create WGPUView", cause }),
-      });
-      let removed = false;
-      const dispose = () => {
-        if (removed) return;
-        removed = true;
-        try {
-          native.remove();
-        } catch {
-          // Ignore teardown errors.
-        }
-      };
-      yield* Effect.addFinalizer(() => Effect.sync(dispose));
-      const op = <A>(
-        message: string,
-        fn: () => A,
-      ): Effect.Effect<A, SewedError, ElectrobunContext> =>
-        Effect.andThen(
-          ElectrobunContext,
-          Effect.suspend(() =>
-            removed || native.isRemoved
-              ? Effect.fail(new SewedError({ code: "Closed", message: "WGPUView is removed" }))
-              : Effect.try({
-                  try: fn,
-                  catch: (cause) => new SewedError({ code: "Native", message, cause }),
-                }),
-          ),
-        );
+      const native = yield* createNative("WGPUView", (yield* activeRuntime).WGPUView, options);
+      const { op, remove } = yield* scopedView("WGPUView", native, () => native.isRemoved);
       return {
         id: native.id,
         windowId: native.windowId,
@@ -486,7 +468,7 @@ export const WGPUView = {
           op("Could not set WGPUView passthrough", () => native.setPassthrough(passthrough)),
         setHidden: (hidden) =>
           op("Could not set WGPUView visibility", () => native.setHidden(hidden)),
-        remove: op("Could not remove WGPUView", dispose),
+        remove,
       };
     }),
 };
@@ -518,50 +500,12 @@ export const BrowserView = {
     options: ElectrobunBrowserViewOptions = {},
   ): Effect.Effect<BrowserViewHandle, SewedError, ElectrobunContext | Scope.Scope> =>
     Effect.gen(function* () {
-      yield* ElectrobunContext;
-      const runtimeOpt = yield* Effect.serviceOption(ActiveRuntime);
-      if (Option.isNone(runtimeOpt))
-        return yield* new SewedError({
-          code: "Startup",
-          message: "No active Electrobun runtime is running",
-        });
-      const Ctor = runtimeOpt.value.BrowserView;
-      if (Ctor === undefined)
-        return yield* new SewedError({
-          code: "Native",
-          message: "Electrobun BrowserView is unavailable in this runtime",
-        });
-      const native = yield* Effect.try({
-        try: () => new Ctor(options),
-        catch: (cause) =>
-          new SewedError({ code: "Native", message: "Could not create BrowserView", cause }),
-      });
-      let removed = false;
-      const dispose = () => {
-        if (removed) return;
-        removed = true;
-        try {
-          native.remove();
-        } catch {
-          // Ignore teardown errors.
-        }
-      };
-      yield* Effect.addFinalizer(() => Effect.sync(dispose));
-      const op = <A>(
-        message: string,
-        fn: () => A,
-      ): Effect.Effect<A, SewedError, ElectrobunContext> =>
-        Effect.andThen(
-          ElectrobunContext,
-          Effect.suspend(() =>
-            removed
-              ? Effect.fail(new SewedError({ code: "Closed", message: "BrowserView is removed" }))
-              : Effect.try({
-                  try: fn,
-                  catch: (cause) => new SewedError({ code: "Native", message, cause }),
-                }),
-          ),
-        );
+      const native = yield* createNative(
+        "BrowserView",
+        (yield* activeRuntime).BrowserView,
+        options,
+      );
+      const { op, remove } = yield* scopedView("BrowserView", native);
       return {
         id: native.id,
         windowId: native.windowId,
@@ -583,7 +527,7 @@ export const BrowserView = {
         pageZoom: op("Could not read BrowserView zoom", () => native.getPageZoom()),
         openDevTools: op("Could not open BrowserView DevTools", () => native.openDevTools()),
         closeDevTools: op("Could not close BrowserView DevTools", () => native.closeDevTools()),
-        remove: op("Could not remove BrowserView", dispose),
+        remove,
       };
     }),
 };

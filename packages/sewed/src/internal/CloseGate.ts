@@ -2,6 +2,11 @@ import { Effect, Fiber } from "effect";
 import type * as Decision from "../Decision.ts";
 import type * as Registry from "./DecisionRegistry.ts";
 
+type State =
+  | { readonly _tag: "Idle" }
+  | { readonly _tag: "Pending"; readonly fiber: Fiber.Fiber<void> }
+  | { readonly _tag: "Closed" };
+
 /**
  * Gates a native close/quit event behind a decidable, resolved against the owner's own registry.
  * `approve` performs the real close/quit once the resolved answer allows it; `event` and
@@ -59,41 +64,35 @@ export const make = <Event, Answer, O extends Decision.OwnerKind>(
   event: NoInfer<Event>,
   approvingAnswer: NoInfer<Answer>,
 ) => {
-  let closed = false;
-  let pending = false;
-  let fiber: Fiber.Fiber<void> | undefined;
+  let state: State = { _tag: "Idle" };
   return {
     request() {
-      if (closed || pending) return;
-      pending = true;
-      fiber = Effect.runFork(
+      if (state._tag !== "Idle") return;
+      // Yield before consulting a decider so even a synchronous decision sees Pending.
+      const fiber = Effect.runFork(
         Effect.yieldNow.pipe(
-          Effect.andThen(registry.resolveAsync(decidable, event)),
+          Effect.andThen(() => registry.resolveAsync(decidable, event)),
           Effect.andThen((answer) =>
             Effect.sync(() => {
-              if (!closed && answer === approvingAnswer) approve();
+              if (state._tag === "Pending" && answer === approvingAnswer) approve();
             }),
           ),
-          // registry.resolveAsync is Effect<Answer, never>, so the only failure source left in this
-          // pipeline is approve() itself throwing. A window's approve calls native.close() on a
-          // WebContents that may already be gone, which throws; the application's only completes a
-          // Deferred, which cannot.
           Effect.catchCause((cause) => Effect.logError("Close gate failed; request denied", cause)),
           Effect.ensuring(
             Effect.sync(() => {
-              pending = false;
+              if (state._tag === "Pending") state = { _tag: "Idle" };
             }),
           ),
         ),
       );
+      state = { _tag: "Pending", fiber };
     },
     close(): Effect.Effect<void> {
-      closed = true;
-      const toInterrupt = fiber;
-      fiber = undefined;
-      return toInterrupt === undefined
-        ? Effect.void
-        : Fiber.interrupt(toInterrupt).pipe(Effect.asVoid);
+      const previous = state;
+      state = { _tag: "Closed" };
+      return previous._tag === "Pending"
+        ? Fiber.interrupt(previous.fiber).pipe(Effect.asVoid)
+        : Effect.void;
     },
   };
 };

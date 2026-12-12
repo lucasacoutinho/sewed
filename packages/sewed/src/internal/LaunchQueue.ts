@@ -22,11 +22,10 @@ export const make = <A>(what: string, decode: (value: unknown) => A): LaunchQueu
   const queue = Effect.runSync(
     Queue.make<A, SewedError | Cause.Done>({ capacity: 128, strategy: "dropping" }),
   );
-  let observing = false;
-  let closed = false;
+  let state: "Idle" | "Observing" | "Closed" = "Idle";
   return {
     offer(value) {
-      if (closed) return;
+      if (state === "Closed") return;
       try {
         const request = decode(value);
         if (Buffer.byteLength(JSON.stringify(request)) > 262144) {
@@ -57,27 +56,27 @@ export const make = <A>(what: string, decode: (value: unknown) => A): LaunchQueu
       Effect.gen(function* () {
         yield* Effect.acquireRelease(
           Effect.suspend(() => {
-            if (closed)
+            if (state === "Closed")
               return Effect.fail(
                 new SewedError({ code: "Closed", message: `${what} owner is closed` }),
               );
-            if (observing)
+            if (state === "Observing")
               return Effect.fail(
                 new SewedError({ code: "Limit", message: `${what} already has a consumer` }),
               );
-            observing = true;
+            state = "Observing";
             return Effect.void;
           }),
           () =>
             Effect.sync(() => {
-              observing = false;
+              if (state === "Observing") state = "Idle";
             }),
         );
         return Stream.fromQueue(queue);
       }),
     ),
     end() {
-      closed = true;
+      state = "Closed";
       Queue.endUnsafe(queue);
     },
   };

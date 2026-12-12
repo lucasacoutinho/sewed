@@ -188,6 +188,13 @@ interface Lease {
   releasing: boolean;
 }
 
+type ResourceState =
+  | { readonly _tag: "Acquiring" }
+  | { readonly _tag: "Ready" }
+  | { readonly _tag: "Releasing" }
+  | { readonly _tag: "Closing"; readonly done: Deferred.Deferred<void> }
+  | { readonly _tag: "Closed"; readonly exit: Exit.Exit<void> };
+
 type ResourceCloseReason = "acquisition" | "release" | "scope-closed";
 type ResourceCloseOutcome = "success" | "failure" | "interrupted" | "disconnected";
 
@@ -460,27 +467,7 @@ const staticLayer = <
                     };
               const token = yield* generateInstanceId();
               const key = leaseKey(metadata.client.id, token);
-              const closeResult = Deferred.makeUnsafe<Exit.Exit<void, never>>();
-              let closeStarted = false;
-              let closedObserved = false;
-              let resourceReady = false;
-              let releasingObserved = false;
-              const closeObserved = (
-                outcome: ResourceCloseOutcome,
-                reason: ResourceCloseReason,
-              ): void => {
-                if (closedObserved || observation === undefined) return;
-                closedObserved = true;
-                observation.emit({
-                  _tag: "ResourceClosed",
-                  resourceId: observation.resourceId,
-                  ownerId: observation.ownerId,
-                  clientId: metadata.client.id,
-                  outcome,
-                  reason,
-                  ...placement,
-                });
-              };
+              let state: ResourceState = { _tag: "Acquiring" };
               const closeOutcome = (
                 requestedExit: Exit.Exit<unknown, unknown>,
                 closeExit: Exit.Exit<unknown, unknown>,
@@ -503,32 +490,31 @@ const staticLayer = <
                   return Cause.hasInterruptsOnly(requestedExit.cause) ? "interrupted" : "failure";
                 return "success";
               };
-              const awaitClose = (): CloseEffect =>
-                Deferred.await(closeResult).pipe(
-                  Effect.flatMap((closeExit) =>
-                    closeExit._tag === "Failure" ? Effect.failCause(closeExit.cause) : Effect.void,
-                  ),
-                );
               const closeScope = (
                 exit: Exit.Exit<unknown, unknown>,
                 reason: ResourceCloseReason,
               ): CloseEffect =>
                 Effect.suspend(() => {
-                  if (closeStarted) return awaitClose();
-                  closeStarted = true;
+                  if (state._tag === "Closing") return Deferred.await(state.done);
+                  if (state._tag === "Closed") return state.exit;
+                  const done = Deferred.makeUnsafe<void>();
+                  state = { _tag: "Closing", done };
                   return Effect.uninterruptible(
                     Scope.close(resourceScope, exit).pipe(
-                      Effect.exit,
-                      Effect.tap((closeExit) =>
+                      Effect.onExit((closeExit) =>
                         Effect.sync(() => {
-                          Deferred.doneUnsafe(closeResult, Effect.succeed(closeExit));
-                          closeObserved(closeOutcome(exit, closeExit, reason), reason);
+                          state = { _tag: "Closed", exit: closeExit };
+                          Deferred.doneUnsafe(done, closeExit);
+                          observation?.emit({
+                            _tag: "ResourceClosed",
+                            resourceId: observation.resourceId,
+                            ownerId: observation.ownerId,
+                            clientId: metadata.client.id,
+                            outcome: closeOutcome(exit, closeExit, reason),
+                            reason,
+                            ...placement,
+                          });
                         }),
-                      ),
-                      Effect.flatMap((closeExit) =>
-                        closeExit._tag === "Failure"
-                          ? Effect.failCause(closeExit.cause)
-                          : Effect.void,
                       ),
                     ),
                   );
@@ -545,9 +531,9 @@ const staticLayer = <
                 });
               };
               const markReleasing = (): void => {
-                if (releasingObserved) return;
-                releasingObserved = true;
-                if (resourceReady) emitResourceChanged("releasing");
+                if (state._tag !== "Ready") return;
+                state = { _tag: "Releasing" };
+                emitResourceChanged("releasing");
               };
               if (observation !== undefined) {
                 // Scope.fork also registers a parent finalizer. This later
@@ -593,7 +579,9 @@ const staticLayer = <
                 markReleasing,
                 releasing: false,
               };
-              resourceReady = true;
+              if (state._tag !== "Acquiring")
+                return yield* error("Closed", "Remote lease is closed");
+              state = { _tag: "Ready" };
               leases.set(lease.key, lease);
               reserved = false;
               releaseReservation(metadata.client.id);

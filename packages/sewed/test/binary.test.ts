@@ -643,6 +643,13 @@ test("canonical binary fast path matches exact encoding rules across edge cases"
     assert.deepEqual(decodeBinary(encoded), value);
   }
 
+  // Force the direct writer with the same width boundaries used by the arena writer.
+  const direct = encodeBinary([new Uint8Array(4096), valid]);
+  const ordinary = encodeBinary(valid);
+  assert.deepEqual(direct.subarray(-ordinary.length), ordinary);
+  assert.equal(encodeBinaryIfFits(valid, ordinary.length - 1), undefined);
+  assert.deepEqual(encodeBinaryIfFits(valid, ordinary.length), ordinary);
+
   const noncanonical: readonly Uint8Array[] = [
     // Non-minimal integers
     Uint8Array.of(0xcc, 0x05),

@@ -28,7 +28,7 @@ import * as Handles from "./Handles.ts";
 import * as Observation from "./Observation.ts";
 import * as Observers from "./Observers.ts";
 import * as Session from "./Session.ts";
-import { register, type State, viewIdentity } from "./View.ts";
+import { contentsLifecycle, register, viewIdentity } from "./View.ts";
 import { core, type Core, decoded, nativeError, onFreshTask } from "./WebContentsCore.ts";
 
 export {
@@ -74,7 +74,6 @@ export const make = <const A extends Automation.Declaration = {}>(
     );
     const parent = yield* Effect.scope;
     const lifetime = yield* Scope.fork(parent);
-    const closed = yield* Deferred.make<void>();
     const blocked = Observers.make<WebContents.Blocked>("Blocked");
     const policy = yield* decoded("Invalid navigation policy", () =>
       GuestNavigation.make(settings.navigation),
@@ -130,39 +129,9 @@ export const make = <const A extends Automation.Declaration = {}>(
       catch: (cause) => nativeError("Could not create guest view", cause),
     }).pipe(Effect.onError(() => Scope.close(lifetime, Exit.void)));
     const contents = nativeView.webContents;
-    let cleanupPromise: Promise<void> | undefined;
-    const closeNativeContents = (): Promise<void> => {
-      const existing = cleanupPromise;
-      if (existing !== undefined) return existing;
-      if (contents.isDestroyed()) return Promise.resolve();
-      const promise = new Promise<void>((resolve, reject) => {
-        const onDestroyed = () => {
-          resolve();
-        };
-        contents.once("destroyed", onDestroyed);
-        try {
-          contents.close();
-        } catch (cause) {
-          contents.off("destroyed", onDestroyed);
-          reject(cause);
-        }
-      });
-      let tracked: Promise<void>;
-      tracked = promise.catch((cause) => {
-        if (cleanupPromise === tracked) cleanupPromise = undefined;
-        throw cause;
-      });
-      cleanupPromise = tracked;
-      return tracked;
-    };
-    yield* Scope.addFinalizer(
-      lifetime,
-      Effect.promise(() => closeNativeContents()),
-    );
+    const view = yield* contentsLifecycle(nativeView, lifetime, "Could not close guest view");
 
     return yield* Effect.gen(function* () {
-      // Native callbacks run their Effects with the services this program was given.
-      const surrounding = yield* Effect.context<never>();
       const popups = ContentsPopups.install(contents, yield* Effect.context<MainContext>());
       yield* Scope.addFinalizer(lifetime, Effect.sync(popups.release));
       const { contents: web, control } = yield* core(contents, {
@@ -177,48 +146,7 @@ export const make = <const A extends Automation.Declaration = {}>(
             : screen.getDisplayMatching(window.getBounds()).scaleFactor;
         },
       }).pipe(Scope.provide(lifetime));
-      const state: State = {
-        native: nativeView,
-        lifetime,
-        isDestroyed: () => contents.isDestroyed(),
-        closedFlag: false,
-        scopeClosing: false,
-        attachment: undefined,
-      };
-      const onDestroyed = () => {
-        if (state.closedFlag) return;
-        state.closedFlag = true;
-        const attachment = state.attachment;
-        if (attachment !== undefined) {
-          try {
-            attachment.detachNative();
-          } catch {
-            // The WebContents is already destroyed; the wrapper state still must be cleared.
-          }
-        }
-        Deferred.doneUnsafe(closed, Effect.void);
-        if (!state.scopeClosing) Effect.runForkWith(surrounding)(Scope.close(lifetime, Exit.void));
-      };
-      contents.once("destroyed", onDestroyed);
-      yield* Scope.addFinalizer(
-        lifetime,
-        Effect.ensuring(
-          Effect.sync(() => {
-            state.scopeClosing = true;
-            const attachment = state.attachment;
-            if (attachment !== undefined) {
-              try {
-                attachment.detachNative();
-              } catch {
-                // The state is cleared in detachNative's finally block; native cleanup still runs.
-              }
-            }
-          }),
-          Effect.sync(() => {
-            if (contents.isDestroyed()) contents.off("destroyed", onDestroyed);
-          }),
-        ),
-      );
+      yield* view.observe;
       const id = yield* generateInstanceId();
       const unregister = ContentsRegistry.register(contents.id, id);
       const fenced = ContentsAutomation.make(automation, contents, control);
@@ -268,7 +196,7 @@ export const make = <const A extends Automation.Declaration = {}>(
           if (control.isClosed()) return Stream.fail(control.closedError());
           return Observation.listen<Download.Handle>("Downloads", (offer) =>
             Effect.sync(() => ContentsDownloads.observe(contents.session, contents.id, offer)),
-          ).pipe(Stream.interruptWhen(Deferred.await(closed)));
+          ).pipe(Stream.interruptWhen(Deferred.await(view.closed)));
         }),
       );
       const handle: Handle<A> = {
@@ -280,22 +208,15 @@ export const make = <const A extends Automation.Declaration = {}>(
         popups: popups.popups,
         downloads,
         automation: fenced.automation,
-        close: Effect.gen(function* () {
-          yield* MainContext;
-          yield* Effect.tryPromise({
-            try: () => closeNativeContents(),
-            catch: (cause) => nativeError("Could not close guest view", cause),
-          });
-          yield* Scope.close(lifetime, Exit.void);
-        }),
-        awaitClosed: Effect.andThen(MainContext, Deferred.await(closed)),
+        close: view.close,
+        awaitClosed: view.awaitClosed,
       };
-      register(handle, state);
+      register(handle, view.state);
       yield* Scope.addFinalizer(
         lifetime,
         Effect.sync(Handles.contents.publish(id, web, () => contents.isDestroyed())),
       );
-      if (contents.isDestroyed()) onDestroyed();
+      if (contents.isDestroyed()) view.onDestroyed();
       return handle;
     }).pipe(Effect.onError(() => Scope.close(lifetime, Exit.void)));
   });

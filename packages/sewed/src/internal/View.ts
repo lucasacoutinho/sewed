@@ -1,4 +1,4 @@
-import type { View as NativeView } from "electron";
+import type { View as NativeView, WebContentsView } from "electron";
 import { Cause, Deferred, Effect, Exit, Schema, Scope } from "effect";
 import type { Stream } from "effect";
 import { generateInstanceId } from "../InstanceId.ts";
@@ -52,8 +52,7 @@ export interface State {
   readonly native: NativeView;
   readonly lifetime: Scope.Closeable;
   readonly isDestroyed: () => boolean;
-  closedFlag: boolean;
-  scopeClosing: boolean;
+  phase: "Open" | "Closing" | "Closed";
   /** Where the view sits now, as the one thing its own closure needs: a way to leave. */
   attachment: { readonly detachNative: () => void } | undefined;
 }
@@ -116,7 +115,7 @@ const operation = <A>(
     MainContext,
     Effect.try({
       try: () => {
-        if (state.closedFlag || state.scopeClosing || state.isDestroyed() || !isCurrent())
+        if (state.phase !== "Open" || state.isDestroyed() || !isCurrent())
           throw closedError("View attachment is closed");
         return run();
       },
@@ -153,8 +152,7 @@ const attachNative = (
       catch: (cause) =>
         cause instanceof SewedError ? cause : protocolError("Invalid view visibility", cause),
     });
-    if (state.closedFlag || state.scopeClosing || state.isDestroyed())
-      return yield* closedError("View is closed");
+    if (state.phase !== "Open" || state.isDestroyed()) return yield* closedError("View is closed");
     if (state.attachment !== undefined)
       return yield* protocolError("View is already attached to a parent");
     if (parentState() !== "open") return yield* closedError("Parent is closed");
@@ -314,7 +312,90 @@ export const makeParent = (parent: {
   return { attach, closeAll };
 };
 
-/** Shared lifecycle for plain views: a scope, a closed flag, and detachment on close. */
+const detachOnClose = (state: State) => {
+  try {
+    state.attachment?.detachNative();
+  } catch {
+    // detachNative clears the attachment in finally, even if its parent is already gone.
+  }
+};
+
+/** Install native cleanup before acquiring the document services. Observe destruction
+ * after acquiring them, so the view detaches before the services and native contents close. */
+export const contentsLifecycle = (
+  native: WebContentsView,
+  lifetime: Scope.Closeable,
+  closeError: string,
+) =>
+  Effect.gen(function* () {
+    const contents = native.webContents;
+    const surrounding = yield* Effect.context<never>();
+    const closed = yield* Deferred.make<void>();
+    const state: State = {
+      native,
+      lifetime,
+      phase: "Open",
+      isDestroyed: () => contents.isDestroyed(),
+      attachment: undefined,
+    };
+    let closing: Promise<void> | undefined;
+    const closeNative = (): Promise<void> => {
+      if (closing) return closing;
+      if (contents.isDestroyed()) return Promise.resolve();
+      closing = new Promise<void>((resolve, reject) => {
+        const done = () => resolve();
+        contents.once("destroyed", done);
+        try {
+          contents.close();
+        } catch (cause) {
+          contents.off("destroyed", done);
+          reject(cause);
+        }
+      }).catch((cause) => {
+        closing = undefined;
+        throw cause;
+      });
+      return closing;
+    };
+    yield* Scope.addFinalizer(lifetime, Effect.promise(closeNative));
+
+    const onDestroyed = () => {
+      const previous = state.phase;
+      if (previous === "Closed") return;
+      state.phase = "Closed";
+      detachOnClose(state);
+      Deferred.doneUnsafe(closed, Effect.void);
+      if (previous === "Open") Effect.runForkWith(surrounding)(Scope.close(lifetime, Exit.void));
+    };
+    const observe = Effect.gen(function* () {
+      contents.once("destroyed", onDestroyed);
+      yield* Scope.addFinalizer(
+        lifetime,
+        Effect.sync(() => {
+          if (state.phase === "Open") state.phase = "Closing";
+          detachOnClose(state);
+          if (contents.isDestroyed()) contents.off("destroyed", onDestroyed);
+        }),
+      );
+    });
+    return {
+      state,
+      observe,
+      onDestroyed,
+      closed,
+      close: Effect.gen(function* () {
+        yield* MainContext;
+        yield* Effect.tryPromise({
+          try: closeNative,
+          catch: (cause) => nativeError(closeError, cause),
+        });
+        yield* Scope.close(lifetime, Exit.void);
+      }),
+      awaitClosed: Effect.andThen(MainContext, Deferred.await(closed)),
+    };
+  });
+
+/** Plain views have no native destruction event. Their scope completes the transition. */
 export const lifecycle = <N extends NativeView>(native: N, isDestroyed: () => boolean) =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -325,24 +406,16 @@ export const lifecycle = <N extends NativeView>(native: N, isDestroyed: () => bo
       native,
       lifetime,
       isDestroyed,
-      closedFlag: false,
-      scopeClosing: false,
+      phase: "Open",
       attachment: undefined,
     };
     const id = yield* generateInstanceId();
     yield* Scope.addFinalizer(
       lifetime,
       Effect.sync(() => {
-        state.scopeClosing = true;
-        const attachment = state.attachment;
-        if (attachment !== undefined) {
-          try {
-            attachment.detachNative();
-          } catch {
-            // The state is cleared in detachNative's finally block; the view still closes.
-          }
-        }
-        state.closedFlag = true;
+        state.phase = "Closing";
+        detachOnClose(state);
+        state.phase = "Closed";
         Deferred.doneUnsafe(closed, Effect.void);
       }),
     );
@@ -351,7 +424,7 @@ export const lifecycle = <N extends NativeView>(native: N, isDestroyed: () => bo
         MainContext,
         Effect.try({
           try: () => {
-            if (state.closedFlag || state.scopeClosing) throw closedError("View is closed");
+            if (state.phase !== "Open") throw closedError("View is closed");
             return run();
           },
           catch: (cause) =>
@@ -428,12 +501,12 @@ export const fromNative = (
     const base = yield* lifecycle(native, () => false);
     const children = makeParent({
       view: () => native,
-      state: () => (base.state.closedFlag || base.state.scopeClosing ? "closed" : "open"),
+      state: () => (base.state.phase !== "Open" ? "closed" : "open"),
     });
     yield* Scope.addFinalizer(
       base.lifetime,
       Effect.sync(() => {
-        base.state.scopeClosing = true;
+        base.state.phase = "Closing";
       }).pipe(Effect.andThen(children.closeAll)),
     );
     const handle: Handle = {
@@ -491,7 +564,7 @@ export const makeRoot = (window: {
               const state = states.get(view);
               if (state === undefined || !containers.has(view))
                 throw protocolError("A window's content view must be a Sewed container view");
-              if (state.closedFlag || state.scopeClosing) throw closedError("View is closed");
+              if (state.phase !== "Open") throw closedError("View is closed");
               if (state.attachment !== undefined)
                 throw protocolError("View is already attached to a parent");
               if (held !== undefined)

@@ -1122,8 +1122,8 @@ export const makeDriver = (
               owner: "contents" as const,
             });
 
-            let isClosed = false;
-            let allowNativeClose = false;
+            let phase: "Open" | "Approved" | "Closed" = "Open";
+            const isClosed = () => phase === "Closed";
             let focused = winOptions.show !== false;
             let currentUrl = "about:blank";
             let title = winOptions.title ?? "";
@@ -1190,13 +1190,23 @@ export const makeDriver = (
             };
 
             const publishState = () => {
-              if (!isClosed && stateObservers.hasObservers())
+              if (!isClosed() && stateObservers.hasObservers())
                 stateObservers.publish(snapshotState());
+            };
+
+            const closeNative = () => {
+              phase = "Approved";
+              try {
+                native.close();
+              } catch (cause) {
+                if (phase === "Approved") phase = "Open";
+                throw cause;
+              }
             };
 
             const windowCloseGate = DesktopBridge.CloseGate.make(
               () => {
-                if (isClosed) return false;
+                if (isClosed()) return false;
                 if (
                   liveWindows.size === 1 &&
                   liveWindows.has(id) &&
@@ -1205,8 +1215,7 @@ export const makeDriver = (
                 ) {
                   cleanupActiveWindowsTrays();
                 }
-                allowNativeClose = true;
-                native.close();
+                closeNative();
                 return true;
               },
               windowRegistry,
@@ -1216,8 +1225,8 @@ export const makeDriver = (
             );
 
             const finishClose = () => {
-              if (isClosed) return;
-              isClosed = true;
+              if (isClosed()) return;
+              phase = "Closed";
               liveWindows.delete(id);
               if (focusedWindowId === id) focusedWindowId = undefined;
               registered.unregister();
@@ -1240,7 +1249,7 @@ export const makeDriver = (
             };
 
             const onWillClose = (raw: unknown) => {
-              if (allowNativeClose || isClosed) return;
+              if (phase !== "Open") return;
               const event = raw as ElectrobunEvent<unknown, { allow: boolean }> | undefined;
               if (event !== undefined) event.response = { allow: false };
               windowCloseGate.request();
@@ -1367,10 +1376,9 @@ export const makeDriver = (
             yield* Scope.addFinalizer(
               lifetime,
               Effect.sync(() => {
-                if (!isClosed) {
-                  allowNativeClose = true;
+                if (!isClosed()) {
                   try {
-                    native.close();
+                    closeNative();
                   } catch {
                     // Window may already be closed.
                   }
@@ -1386,7 +1394,7 @@ export const makeDriver = (
               Effect.andThen(
                 MainContext,
                 Effect.suspend(() =>
-                  isClosed
+                  isClosed()
                     ? Effect.fail(new SewedError({ code: "Closed", message: "Window is closed" }))
                     : Effect.try({
                         try: run,
@@ -1432,8 +1440,7 @@ export const makeDriver = (
                 native.requestClose();
               }),
               destroy: ensureOpen("Could not destroy window", () => {
-                allowNativeClose = true;
-                native.close();
+                closeNative();
                 finishClose();
               }),
               setBounds: (update) =>
@@ -1510,23 +1517,20 @@ export const makeDriver = (
                 Stream.fromEffect(ensureOpen("Could not read window state", snapshotState)),
                 stateObservers.stream,
               ),
-              closed: Effect.andThen(
-                MainContext,
-                Effect.sync(() => isClosed),
-              ),
+              closed: Effect.andThen(MainContext, Effect.sync(isClosed)),
               awaitClosed: Effect.andThen(MainContext, Deferred.await(closed)),
               decide: (decidable, decider) =>
                 Effect.andThen(
                   MainContext,
                   DesktopBridge.DecisionRegistry.decide(windowRegistry, {
-                    isClosed: () => isClosed,
+                    isClosed,
                   })(decidable, decider),
                 ),
               webContents: {
                 load: (entry, loadOptions) =>
                   Effect.gen(function* () {
                     yield* MainContext;
-                    if (isClosed)
+                    if (isClosed())
                       return yield* new SewedError({ code: "Closed", message: "Window is closed" });
                     const bindings = loadOptions?.bindings ?? [];
                     const declared = new Set(entry.bindings.map((item) => item.key));
@@ -1607,7 +1611,7 @@ export const makeDriver = (
                   Effect.andThen(
                     MainContext,
                     DesktopBridge.DecisionRegistry.decide(contentsRegistry, {
-                      isClosed: () => isClosed,
+                      isClosed,
                     })(decidable, decider),
                   ),
                 zoom: Stream.concat(
@@ -1681,7 +1685,7 @@ export const makeDriver = (
                     yield* Effect.addFinalizer(() =>
                       Effect.sync(() => {
                         if (lastFind?.text === text) lastFind = undefined;
-                        if (!isClosed) webview.stopFindInPage();
+                        if (!isClosed()) webview.stopFindInPage();
                       }),
                     );
                     return {

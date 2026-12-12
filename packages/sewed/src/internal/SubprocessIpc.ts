@@ -16,7 +16,7 @@ export const isUtilityInit = (data: unknown): data is UtilityInitMessage =>
   isOwnerData(data) &&
   data.url.startsWith("file:");
 
-type ChannelMessage =
+export type ChannelMessage =
   | { readonly _tag: "DataText"; readonly chan: number; readonly data: string }
   | { readonly _tag: "DataBin"; readonly chan: number; readonly data: string | Uint8Array }
   | { readonly _tag: "Close"; readonly chan: number; readonly reason: string };

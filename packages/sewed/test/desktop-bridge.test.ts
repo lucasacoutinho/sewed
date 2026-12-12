@@ -27,10 +27,13 @@ test("DesktopBridge enforces bound document, same-document navigation, and teard
           implement({ ping: () => Effect.succeed("pong") }),
         );
         const packets: Array<{ readonly connection: string; readonly error: string }> = [];
+        let duringTeardown: Promise<string> | undefined;
         const bridge = yield* DesktopBridge.make({
           surfaceId: "test-surface",
           onPacket: (packet) => {
             packets.push(packet);
+            // A synchronous close callback must not be able to reopen the retired session.
+            duringTeardown = bridge.open(hello.session, Slot.key, packet.connection, pair()[1]);
           },
         });
         bridge.configure(new URL("views://mainview/index.html"), [Binding.to(Slot, owner)]);
@@ -58,6 +61,10 @@ test("DesktopBridge enforces bound document, same-document navigation, and teard
         bridge.navigated(false);
         assert.equal(packets.length, 1);
         assert.equal(packets[0]?.connection, connId);
+        yield* Effect.promise(() => {
+          assert.ok(duringTeardown);
+          return assert.rejects(duringTeardown, /Invalid binding connection/);
+        });
         clientConn.close();
       }),
     ).pipe(Effect.provide(Testing.main)),

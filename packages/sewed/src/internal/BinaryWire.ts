@@ -104,14 +104,7 @@ const measureFast = (root: unknown, limit?: number): number => {
     const kind = typeof value;
     if (kind === "string") return measureString(value as string);
     if (kind === "number") {
-      const n = value as number;
-      if (n >>> 0 === n) {
-        total += n <= 0x7f ? 1 : n <= 0xff ? 2 : n <= 0xffff ? 3 : 5;
-      } else if (n >> 0 === n) {
-        total += n >= -32 ? 1 : n >= -128 ? 2 : n >= -32768 ? 3 : 5;
-      } else {
-        total += 9;
-      }
+      total += numberBytes(value as number);
       return limit !== undefined && total > limit ? LIMIT_CODE : OK_CODE;
     }
     if (kind === "boolean") {
@@ -165,6 +158,63 @@ const measureFast = (root: unknown, limit?: number): number => {
   const status = visit(root, 0);
   if (status === OK_CODE) return total;
   return status === LIMIT_CODE ? -2 : -1;
+};
+
+// The measured and arena encoders must choose the same canonical integer width.
+const numberBytes = (n: number) => {
+  if (n >>> 0 === n) return n <= 0x7f ? 1 : n <= 0xff ? 2 : n <= 0xffff ? 3 : 5;
+  if (n >> 0 === n) return n >= -32 ? 1 : n >= -128 ? 2 : n >= -32768 ? 3 : 5;
+  return 9;
+};
+
+const writeInteger = (out: Uint8Array, pos: number, n: number, width: 1 | 2 | 3 | 5) => {
+  if (width === 1) {
+    out[pos] = n;
+    return pos + 1;
+  }
+  if (width === 2) {
+    out[pos++] = n < 0 ? 0xd0 : 0xcc;
+  } else if (width === 3) {
+    out[pos++] = n < 0 ? 0xd1 : 0xcd;
+    out[pos++] = n >>> 8;
+  } else {
+    out[pos++] = n < 0 ? 0xd2 : 0xce;
+    out[pos++] = n >>> 24;
+    out[pos++] = n >>> 16;
+    out[pos++] = n >>> 8;
+  }
+  out[pos++] = n;
+  return pos;
+};
+
+const writeNumber = (n: number, pos: number, maxPos: number | undefined): number => {
+  const width = numberBytes(n);
+  if (maxPos !== undefined && pos + width > maxPos) return -1;
+  if (pos + width > arena.byteLength) growArena(pos + width, pos);
+  if (width !== 9) return writeInteger(arena, pos, n, width);
+  arena[pos] = 0xcb;
+  arenaView.setFloat64(pos + 1, n, false);
+  return pos + 9;
+};
+
+const putBytes = (out: Uint8Array, pos: number, value: Uint8Array, len: number) => {
+  if (len <= 0xff) {
+    out[pos++] = 0xc4;
+    out[pos++] = len;
+  } else if (len <= 0xffff) {
+    out[pos++] = 0xc5;
+    out[pos++] = len >>> 8;
+    out[pos++] = len & 0xff;
+  } else {
+    out[pos++] = 0xc6;
+    out[pos++] = len >>> 24;
+    out[pos++] = (len >>> 16) & 0xff;
+    out[pos++] = (len >>> 8) & 0xff;
+    out[pos++] = len & 0xff;
+  }
+  out.set(value, pos);
+  pos += len;
+  return pos;
 };
 
 /**
@@ -229,46 +279,13 @@ const packDirectInto = (root: unknown, out: Uint8Array, startOffset: number): vo
     }
     if (kind === "number") {
       const n = value as number;
-      if (n >>> 0 === n) {
-        if (n <= 0x7f) {
-          out[pos++] = n;
-        } else if (n <= 0xff) {
-          out[pos++] = 0xcc;
-          out[pos++] = n;
-        } else if (n <= 0xffff) {
-          out[pos++] = 0xcd;
-          out[pos++] = n >>> 8;
-          out[pos++] = n & 0xff;
-        } else {
-          out[pos++] = 0xce;
-          out[pos++] = n >>> 24;
-          out[pos++] = (n >>> 16) & 0xff;
-          out[pos++] = (n >>> 8) & 0xff;
-          out[pos++] = n & 0xff;
-        }
-      } else if (n >> 0 === n) {
-        if (n >= -32) {
-          out[pos++] = n & 0xff;
-        } else if (n >= -128) {
-          out[pos++] = 0xd0;
-          out[pos++] = n & 0xff;
-        } else if (n >= -32768) {
-          out[pos++] = 0xd1;
-          out[pos++] = (n >>> 8) & 0xff;
-          out[pos++] = n & 0xff;
-        } else {
-          out[pos++] = 0xd2;
-          out[pos++] = (n >>> 24) & 0xff;
-          out[pos++] = (n >>> 16) & 0xff;
-          out[pos++] = (n >>> 8) & 0xff;
-          out[pos++] = n & 0xff;
-        }
-      } else {
+      const width = numberBytes(n);
+      if (width === 9) {
         out[pos++] = 0xcb;
         outView ??= new DataView(out.buffer, out.byteOffset, out.byteLength);
         outView.setFloat64(pos, n, false);
         pos += 8;
-      }
+      } else pos = writeInteger(out, pos, n, width);
       return;
     }
     if (kind === "boolean") {
@@ -283,40 +300,12 @@ const packDirectInto = (root: unknown, out: Uint8Array, startOffset: number): vo
     }
     if (Array.isArray(value)) {
       const len = value.length;
-      if (len < 16) {
-        out[pos++] = 0x90 | len;
-      } else if (len < 65536) {
-        out[pos++] = 0xdc;
-        out[pos++] = len >>> 8;
-        out[pos++] = len & 0xff;
-      } else {
-        out[pos++] = 0xdd;
-        out[pos++] = len >>> 24;
-        out[pos++] = (len >>> 16) & 0xff;
-        out[pos++] = (len >>> 8) & 0xff;
-        out[pos++] = len & 0xff;
-      }
+      pos = writeArrayHeader(out, pos, len);
       for (let i = 0; i < len; i++) write(value[i]);
       return;
     }
     if (value instanceof Uint8Array) {
-      const len = value.byteLength;
-      if (len <= 0xff) {
-        out[pos++] = 0xc4;
-        out[pos++] = len;
-      } else if (len <= 0xffff) {
-        out[pos++] = 0xc5;
-        out[pos++] = len >>> 8;
-        out[pos++] = len & 0xff;
-      } else {
-        out[pos++] = 0xc6;
-        out[pos++] = len >>> 24;
-        out[pos++] = (len >>> 16) & 0xff;
-        out[pos++] = (len >>> 8) & 0xff;
-        out[pos++] = len & 0xff;
-      }
-      out.set(value, pos);
-      pos += len;
+      pos = putBytes(out, pos, value, value.byteLength);
       return;
     }
     const hdrPos = pos;
@@ -335,6 +324,50 @@ const packDirectInto = (root: unknown, out: Uint8Array, startOffset: number): vo
   };
 
   write(root);
+};
+
+const writeLongString = (
+  str: string,
+  len: number,
+  pos: number,
+  maxPos: number | undefined,
+): number => {
+  const maxHdr = len <= 10 ? 1 : len <= 85 ? 2 : len <= 21845 ? 3 : 5;
+  if (pos + maxHdr + len * 3 > arena.byteLength) growArena(pos + maxHdr + len * 3, pos);
+  const { written } = textEncoder.encodeInto(str, arena.subarray(pos + maxHdr));
+  const hdr = written <= 31 ? 1 : written <= 255 ? 2 : written <= 65535 ? 3 : 5;
+  if (maxPos !== undefined && pos + hdr + written > maxPos) return -1;
+  if (hdr !== maxHdr) arena.copyWithin(pos + hdr, pos + maxHdr, pos + maxHdr + written);
+  if (hdr === 1) {
+    arena[pos] = 0xa0 | written;
+  } else if (hdr === 2) {
+    arena[pos] = 0xd9;
+    arena[pos + 1] = written;
+  } else if (hdr === 3) {
+    arena[pos] = 0xda;
+    arena[pos + 1] = written >>> 8;
+    arena[pos + 2] = written & 0xff;
+  } else {
+    arena[pos] = 0xdb;
+    arena[pos + 1] = written >>> 24;
+    arena[pos + 2] = (written >>> 16) & 0xff;
+    arena[pos + 3] = (written >>> 8) & 0xff;
+    arena[pos + 4] = written & 0xff;
+  }
+  pos += hdr + written;
+  return pos;
+};
+
+const writeBytes = (
+  value: Uint8Array,
+  len: number,
+  pos: number,
+  maxPos: number | undefined,
+): number => {
+  const hdr = len <= 0xff ? 2 : len <= 0xffff ? 3 : 5;
+  if (maxPos !== undefined && pos + hdr + len > maxPos) return -1;
+  if (pos + hdr + len > arena.byteLength) growArena(pos + hdr + len, pos);
+  return putBytes(arena, pos, value, len);
 };
 
 const packIntoArena = (
@@ -417,30 +450,8 @@ const packIntoArena = (
       return OK_CODE;
     }
     if (!str.isWellFormed()) return BAIL_CODE;
-    const maxHdr = len <= 10 ? 1 : len <= 85 ? 2 : len <= 21845 ? 3 : 5;
-    ensure(maxHdr + len * 3);
-    const { written } = textEncoder.encodeInto(str, arena.subarray(pos + maxHdr));
-    const hdr = written <= 31 ? 1 : written <= 255 ? 2 : written <= 65535 ? 3 : 5;
-    if (maxPos !== undefined && pos + hdr + written > maxPos) return LIMIT_CODE;
-    if (hdr !== maxHdr) arena.copyWithin(pos + hdr, pos + maxHdr, pos + maxHdr + written);
-    if (hdr === 1) {
-      arena[pos] = 0xa0 | written;
-    } else if (hdr === 2) {
-      arena[pos] = 0xd9;
-      arena[pos + 1] = written;
-    } else if (hdr === 3) {
-      arena[pos] = 0xda;
-      arena[pos + 1] = written >>> 8;
-      arena[pos + 2] = written & 0xff;
-    } else {
-      arena[pos] = 0xdb;
-      arena[pos + 1] = written >>> 24;
-      arena[pos + 2] = (written >>> 16) & 0xff;
-      arena[pos + 3] = (written >>> 8) & 0xff;
-      arena[pos + 4] = written & 0xff;
-    }
-    pos += hdr + written;
-    return OK_CODE;
+    pos = writeLongString(str, len, pos, maxPos);
+    return pos < 0 ? LIMIT_CODE : OK_CODE;
   };
 
   const write = (value: unknown, depth: number): number => {
@@ -454,64 +465,8 @@ const packIntoArena = (
     if (kind === "string") return writeString(value as string);
     if (kind === "number") {
       const n = value as number;
-      if (n >>> 0 === n) {
-        if (n <= 0x7f) {
-          if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
-          ensure(1);
-          arena[pos++] = n;
-        } else if (n <= 0xff) {
-          if (maxPos !== undefined && pos + 2 > maxPos) return LIMIT_CODE;
-          ensure(2);
-          arena[pos++] = 0xcc;
-          arena[pos++] = n;
-        } else if (n <= 0xffff) {
-          if (maxPos !== undefined && pos + 3 > maxPos) return LIMIT_CODE;
-          ensure(3);
-          arena[pos++] = 0xcd;
-          arena[pos++] = n >>> 8;
-          arena[pos++] = n & 0xff;
-        } else {
-          if (maxPos !== undefined && pos + 5 > maxPos) return LIMIT_CODE;
-          ensure(5);
-          arena[pos++] = 0xce;
-          arena[pos++] = n >>> 24;
-          arena[pos++] = (n >>> 16) & 0xff;
-          arena[pos++] = (n >>> 8) & 0xff;
-          arena[pos++] = n & 0xff;
-        }
-      } else if (n >> 0 === n) {
-        if (n >= -32) {
-          if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
-          ensure(1);
-          arena[pos++] = n & 0xff;
-        } else if (n >= -128) {
-          if (maxPos !== undefined && pos + 2 > maxPos) return LIMIT_CODE;
-          ensure(2);
-          arena[pos++] = 0xd0;
-          arena[pos++] = n & 0xff;
-        } else if (n >= -32768) {
-          if (maxPos !== undefined && pos + 3 > maxPos) return LIMIT_CODE;
-          ensure(3);
-          arena[pos++] = 0xd1;
-          arena[pos++] = (n >>> 8) & 0xff;
-          arena[pos++] = n & 0xff;
-        } else {
-          if (maxPos !== undefined && pos + 5 > maxPos) return LIMIT_CODE;
-          ensure(5);
-          arena[pos++] = 0xd2;
-          arena[pos++] = (n >>> 24) & 0xff;
-          arena[pos++] = (n >>> 16) & 0xff;
-          arena[pos++] = (n >>> 8) & 0xff;
-          arena[pos++] = n & 0xff;
-        }
-      } else {
-        if (maxPos !== undefined && pos + 9 > maxPos) return LIMIT_CODE;
-        ensure(9);
-        arena[pos++] = 0xcb;
-        arenaView.setFloat64(pos, n, false);
-        pos += 8;
-      }
-      return OK_CODE;
+      pos = writeNumber(n, pos, maxPos);
+      return pos < 0 ? LIMIT_CODE : OK_CODE;
     }
     if (kind === "boolean") {
       if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
@@ -530,22 +485,10 @@ const packIntoArena = (
     if (kind !== "object" || depth > 64) return BAIL_CODE;
     if (Array.isArray(value)) {
       const len = value.length;
-      const hdr = len < 16 ? 1 : len < 65536 ? 3 : 5;
+      const hdr = arrayHeaderBytes(len);
       if (maxPos !== undefined && pos + hdr + len > maxPos) return LIMIT_CODE;
       ensure(hdr);
-      if (hdr === 1) {
-        arena[pos++] = 0x90 | len;
-      } else if (hdr === 3) {
-        arena[pos++] = 0xdc;
-        arena[pos++] = len >>> 8;
-        arena[pos++] = len & 0xff;
-      } else {
-        arena[pos++] = 0xdd;
-        arena[pos++] = len >>> 24;
-        arena[pos++] = (len >>> 16) & 0xff;
-        arena[pos++] = (len >>> 8) & 0xff;
-        arena[pos++] = len & 0xff;
-      }
+      pos = writeArrayHeader(arena, pos, len);
       for (let i = 0; i < len; i++) {
         const status = write(value[i], depth + 1);
         if (status !== OK_CODE) return status;
@@ -557,26 +500,8 @@ const packIntoArena = (
       if (ctor !== Uint8Array && (!hasNodeBuffer || ctor !== Buffer)) return BAIL_CODE;
       const len = value.byteLength;
       if (allowDirect && len >= directBinaryThreshold) return DIRECT_CODE;
-      const hdr = len <= 0xff ? 2 : len <= 0xffff ? 3 : 5;
-      if (maxPos !== undefined && pos + hdr + len > maxPos) return LIMIT_CODE;
-      ensure(hdr + len);
-      if (hdr === 2) {
-        arena[pos++] = 0xc4;
-        arena[pos++] = len;
-      } else if (hdr === 3) {
-        arena[pos++] = 0xc5;
-        arena[pos++] = len >>> 8;
-        arena[pos++] = len & 0xff;
-      } else {
-        arena[pos++] = 0xc6;
-        arena[pos++] = len >>> 24;
-        arena[pos++] = (len >>> 16) & 0xff;
-        arena[pos++] = (len >>> 8) & 0xff;
-        arena[pos++] = len & 0xff;
-      }
-      arena.set(value, pos);
-      pos += len;
-      return OK_CODE;
+      pos = writeBytes(value, len, pos, maxPos);
+      return pos < 0 ? LIMIT_CODE : OK_CODE;
     }
     if (
       (value as { readonly constructor?: unknown }).constructor !== Object ||
@@ -716,30 +641,8 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
     if (!str.isWellFormed()) return writeUtf16Ext(str);
     const len = str.length;
     if (maxPos !== undefined && pos + 1 + len > maxPos) return LIMIT_CODE;
-    const maxHdr = len <= 10 ? 1 : len <= 85 ? 2 : len <= 21845 ? 3 : 5;
-    ensure(maxHdr + len * 3);
-    const { written } = textEncoder.encodeInto(str, arena.subarray(pos + maxHdr));
-    const hdr = written <= 31 ? 1 : written <= 255 ? 2 : written <= 65535 ? 3 : 5;
-    if (maxPos !== undefined && pos + hdr + written > maxPos) return LIMIT_CODE;
-    if (hdr !== maxHdr) arena.copyWithin(pos + hdr, pos + maxHdr, pos + maxHdr + written);
-    if (hdr === 1) {
-      arena[pos] = 0xa0 | written;
-    } else if (hdr === 2) {
-      arena[pos] = 0xd9;
-      arena[pos + 1] = written;
-    } else if (hdr === 3) {
-      arena[pos] = 0xda;
-      arena[pos + 1] = written >>> 8;
-      arena[pos + 2] = written & 0xff;
-    } else {
-      arena[pos] = 0xdb;
-      arena[pos + 1] = written >>> 24;
-      arena[pos + 2] = (written >>> 16) & 0xff;
-      arena[pos + 3] = (written >>> 8) & 0xff;
-      arena[pos + 4] = written & 0xff;
-    }
-    pos += hdr + written;
-    return OK_CODE;
+    pos = writeLongString(str, len, pos, maxPos);
+    return pos < 0 ? LIMIT_CODE : OK_CODE;
   };
 
   const writeRecord = (record: Record<string, unknown>, depth: number): number => {
@@ -781,64 +684,8 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
     if (kind === "string") return writeString(value as string);
     if (kind === "number") {
       const n = value as number;
-      if (n >>> 0 === n) {
-        if (n <= 0x7f) {
-          if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
-          ensure(1);
-          arena[pos++] = n;
-        } else if (n <= 0xff) {
-          if (maxPos !== undefined && pos + 2 > maxPos) return LIMIT_CODE;
-          ensure(2);
-          arena[pos++] = 0xcc;
-          arena[pos++] = n;
-        } else if (n <= 0xffff) {
-          if (maxPos !== undefined && pos + 3 > maxPos) return LIMIT_CODE;
-          ensure(3);
-          arena[pos++] = 0xcd;
-          arena[pos++] = n >>> 8;
-          arena[pos++] = n & 0xff;
-        } else {
-          if (maxPos !== undefined && pos + 5 > maxPos) return LIMIT_CODE;
-          ensure(5);
-          arena[pos++] = 0xce;
-          arena[pos++] = n >>> 24;
-          arena[pos++] = (n >>> 16) & 0xff;
-          arena[pos++] = (n >>> 8) & 0xff;
-          arena[pos++] = n & 0xff;
-        }
-      } else if (n >> 0 === n) {
-        if (n >= -32) {
-          if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
-          ensure(1);
-          arena[pos++] = n & 0xff;
-        } else if (n >= -128) {
-          if (maxPos !== undefined && pos + 2 > maxPos) return LIMIT_CODE;
-          ensure(2);
-          arena[pos++] = 0xd0;
-          arena[pos++] = n & 0xff;
-        } else if (n >= -32768) {
-          if (maxPos !== undefined && pos + 3 > maxPos) return LIMIT_CODE;
-          ensure(3);
-          arena[pos++] = 0xd1;
-          arena[pos++] = (n >>> 8) & 0xff;
-          arena[pos++] = n & 0xff;
-        } else {
-          if (maxPos !== undefined && pos + 5 > maxPos) return LIMIT_CODE;
-          ensure(5);
-          arena[pos++] = 0xd2;
-          arena[pos++] = (n >>> 24) & 0xff;
-          arena[pos++] = (n >>> 16) & 0xff;
-          arena[pos++] = (n >>> 8) & 0xff;
-          arena[pos++] = n & 0xff;
-        }
-      } else {
-        if (maxPos !== undefined && pos + 9 > maxPos) return LIMIT_CODE;
-        ensure(9);
-        arena[pos++] = 0xcb;
-        arenaView.setFloat64(pos, n, false);
-        pos += 8;
-      }
-      return OK_CODE;
+      pos = writeNumber(n, pos, maxPos);
+      return pos < 0 ? LIMIT_CODE : OK_CODE;
     }
     if (kind === "boolean") {
       if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
@@ -862,22 +709,10 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
     }
     if (Array.isArray(value)) {
       const len = value.length;
-      const hdr = len < 16 ? 1 : len < 65536 ? 3 : 5;
+      const hdr = arrayHeaderBytes(len);
       if (maxPos !== undefined && pos + hdr + len > maxPos) return LIMIT_CODE;
       ensure(hdr);
-      if (hdr === 1) {
-        arena[pos++] = 0x90 | len;
-      } else if (hdr === 3) {
-        arena[pos++] = 0xdc;
-        arena[pos++] = len >>> 8;
-        arena[pos++] = len & 0xff;
-      } else {
-        arena[pos++] = 0xdd;
-        arena[pos++] = len >>> 24;
-        arena[pos++] = (len >>> 16) & 0xff;
-        arena[pos++] = (len >>> 8) & 0xff;
-        arena[pos++] = len & 0xff;
-      }
+      pos = writeArrayHeader(arena, pos, len);
       for (let i = 0; i < len; i++) {
         const status = write(value[i], depth + 1);
         if (status !== OK_CODE) return status;
@@ -886,26 +721,8 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
     }
     if (value instanceof Uint8Array) {
       const len = value.byteLength;
-      const hdr = len <= 0xff ? 2 : len <= 0xffff ? 3 : 5;
-      if (maxPos !== undefined && pos + hdr + len > maxPos) return LIMIT_CODE;
-      ensure(hdr + len);
-      if (hdr === 2) {
-        arena[pos++] = 0xc4;
-        arena[pos++] = len;
-      } else if (hdr === 3) {
-        arena[pos++] = 0xc5;
-        arena[pos++] = len >>> 8;
-        arena[pos++] = len & 0xff;
-      } else {
-        arena[pos++] = 0xc6;
-        arena[pos++] = len >>> 24;
-        arena[pos++] = (len >>> 16) & 0xff;
-        arena[pos++] = (len >>> 8) & 0xff;
-        arena[pos++] = len & 0xff;
-      }
-      arena.set(value, pos);
-      pos += len;
-      return OK_CODE;
+      pos = writeBytes(value, len, pos, maxPos);
+      return pos < 0 ? LIMIT_CODE : OK_CODE;
     }
     if (value instanceof Map) {
       const count = value.size;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mock, test } from "node:test";
-import { Deferred, Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import * as Binding from "../lib/Binding.js";
 import { SewedError } from "../lib/SewedError.js";
@@ -57,6 +57,7 @@ mock.module("electron", {
   },
 });
 const { mainBridge } = await import("../lib/internal/MainBridge.js");
+const { contentsLifecycle } = await import("../lib/internal/View.js");
 const { host } = await import("../lib/Host.js");
 const { make: touchBar } = await import("../lib/internal/TouchBar.js");
 const { show: showNotification } = await import("../lib/internal/Notification.js");
@@ -104,6 +105,53 @@ const setup = (connect, attach) => {
   };
 };
 const transport = () => ({ send() {}, close() {}, subscribe: () => () => {} });
+
+test("view closure retries a failed native close and detaches once before releasing services", async () => {
+  const lifetime = Scope.makeUnsafe();
+  const order = [];
+  const webContents = new EventEmitter();
+  let attempts = 0;
+  webContents.isDestroyed = () => attempts === 2;
+  webContents.close = () => {
+    if (++attempts === 1) throw new Error("busy");
+    webContents.emit("destroyed");
+  };
+  const view = await Effect.runPromise(
+    contentsLifecycle({ webContents }, lifetime, "Could not close"),
+  );
+  view.state.attachment = { detachNative: () => order.push("detach") };
+  await Effect.runPromise(
+    Scope.addFinalizer(
+      lifetime,
+      Effect.sync(() => order.push("services")),
+    ),
+  );
+  await Effect.runPromise(view.observe);
+  const run = Effect.runPromiseWith(Context.make(MainContext, mainIdentity));
+  assert.equal((await run(Effect.flip(view.close))).code, "Native");
+  assert.equal(view.state.phase, "Open");
+  await run(view.close);
+  await run(view.awaitClosed);
+  await run(view.close);
+  assert.equal(view.state.phase, "Closed");
+  assert.equal(attempts, 2);
+  assert.deepEqual(order, ["detach", "services"]);
+  assert.equal(webContents.listenerCount("destroyed"), 0);
+});
+
+test("only the live main frame can open a port with the current session token", async () => {
+  const state = setup(Effect.succeed(transport()));
+  try {
+    state.event.senderFrame = { url: state.contents.mainFrame.url };
+    assert.throws(state.open, /Invalid binding connection/);
+    state.event.senderFrame = state.contents.mainFrame;
+    state.contents.emit("did-start-navigation", {}, state.contents.mainFrame.url, false, true);
+    assert.throws(state.open, /Invalid binding connection/);
+    assert.equal(state.transferred.length, 0);
+  } finally {
+    await Effect.runPromise(Scope.close(state.scope, Exit.void));
+  }
+});
 
 for (const boundary of ["connection", "document", "owner"]) {
   test(`${boundary} closure cancels a pending connection acquisition`, async () => {

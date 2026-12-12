@@ -1,10 +1,4 @@
-import {
-  isUtilityInit,
-  binaryData,
-  dataMessage,
-  isFromMain,
-  type FromChildMessage,
-} from "./SubprocessIpc.ts";
+import { isUtilityInit, isFromMain, type FromChildMessage } from "./SubprocessIpc.ts";
 import { subprocessBoot, unwrapDefault, type EntryModule } from "./OwnerEntry.ts";
 import { Cause, Context, Deferred, Effect } from "effect";
 import { makeBound, type Bound } from "../Binding.ts";
@@ -13,18 +7,12 @@ import { SewedError } from "../SewedError.ts";
 import { start } from "../Utility.ts";
 import { OwnerContext } from "./Diagnostics.ts";
 import * as Tracing from "./Tracing.ts";
-import type { Connection, Wire } from "./Transport.ts";
+import { subprocessChannels } from "./SubprocessChannels.ts";
+import type { Connection } from "./Transport.ts";
 
 const send = (message: FromChildMessage) => {
   if (typeof process.send === "function") process.send(message);
 };
-
-interface ChannelState {
-  receive?: ((message: unknown) => void) | undefined;
-  onClose?: ((reason: SewedError) => void) | undefined;
-  pending: Wire[];
-  closed: boolean;
-}
 
 /**
  * Registers this module's subprocess utility bootstrapper under a well-known symbol so bundled or
@@ -41,48 +29,13 @@ export const registerSubprocessUtilityBoot = (): void => {
 export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => {
   if (!isUtilityInit(data)) throw new Error("Invalid utility initialization message");
   const binaryIpc = data.binaryIpc === true;
-  const channels = new Map<number, ChannelState>();
   const pendingOpens = new Map<
     number,
     { readonly resolve: (chan: number) => void; readonly reject: (error: SewedError) => void }
   >();
   let nextReqId = 1;
 
-  const makeChannelConnection = (chan: number): Connection => {
-    const state: ChannelState = { pending: [], closed: false };
-    channels.set(chan, state);
-    return {
-      send(wire) {
-        if (state.closed)
-          throw new SewedError({ code: "Closed", message: "Utility channel closed" });
-        send(dataMessage(chan, wire, binaryIpc));
-      },
-      subscribe(receive, onClose) {
-        if (state.closed) {
-          onClose(new SewedError({ code: "Closed", message: "Utility channel closed" }));
-          return () => {};
-        }
-        state.receive = receive;
-        state.onClose = onClose;
-        if (state.pending.length > 0) {
-          const queued = state.pending.splice(0, state.pending.length);
-          for (const item of queued) receive(item);
-        }
-        return () => {
-          state.receive = undefined;
-          state.onClose = undefined;
-        };
-      },
-      close() {
-        if (state.closed) return;
-        state.closed = true;
-        state.pending.length = 0;
-        channels.delete(chan);
-        send({ _tag: "Close", chan, reason: "Utility closed channel" });
-        state.onClose?.(new SewedError({ code: "Closed", message: "Utility channel closed" }));
-      },
-    };
-  };
+  const channels = subprocessChannels("utility", send, () => binaryIpc);
 
   Effect.runFork(
     Effect.scoped(
@@ -105,7 +58,7 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
               Deferred.doneUnsafe(shutdown, Effect.void);
               return;
             case "Connect": {
-              const conn = makeChannelConnection(message.chan);
+              const conn = channels.open(message.chan);
               if (runningHost !== undefined) runningHost.accept(conn);
               else conn.close();
               return;
@@ -138,30 +91,10 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
               }
               return;
             }
-            case "DataText": {
-              const ch = channels.get(message.chan);
-              if (ch === undefined || ch.closed) return;
-              if (ch.receive !== undefined) ch.receive(message.data);
-              else ch.pending.push(message.data);
-              return;
-            }
-            case "DataBin": {
-              const ch = channels.get(message.chan);
-              if (ch === undefined || ch.closed) return;
-              const bytes = binaryData(message.data);
-              if (ch.receive !== undefined) ch.receive(bytes);
-              else ch.pending.push(bytes);
-              return;
-            }
-            case "Close": {
-              const ch = channels.get(message.chan);
-              if (ch === undefined || ch.closed) return;
-              ch.closed = true;
-              ch.pending.length = 0;
-              channels.delete(message.chan);
-              ch.onClose?.(new SewedError({ code: "Closed", message: message.reason }));
-              return;
-            }
+            case "DataText":
+            case "DataBin":
+            case "Close":
+              return channels.dispatch(message);
           }
         };
 
@@ -175,13 +108,7 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
           Effect.sync(() => {
             process.off("message", onMessage);
             process.off("disconnect", onDisconnect);
-            for (const [, ch] of channels) {
-              if (ch.closed) continue;
-              ch.closed = true;
-              ch.pending.length = 0;
-              ch.onClose?.(new SewedError({ code: "Closed", message: "Utility shutting down" }));
-            }
-            channels.clear();
+            channels.closeAll("Utility shutting down");
             for (const [, waiter] of pendingOpens) {
               waiter.reject(new SewedError({ code: "Closed", message: "Utility shutting down" }));
             }
@@ -200,7 +127,7 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
                     new Promise<Connection>((resolve, reject) => {
                       const reqId = nextReqId++;
                       pendingOpens.set(reqId, {
-                        resolve: (chan) => resolve(makeChannelConnection(chan)),
+                        resolve: (chan) => resolve(channels.open(chan)),
                         reject,
                       });
                       send({ _tag: "Open", reqId, key });

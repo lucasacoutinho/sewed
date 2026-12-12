@@ -122,49 +122,43 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
           lifetime,
           Effect.sync(Handles.contents.publish(id, contents, () => primary.isDestroyed())),
         );
-      let windowClosed = false;
-      let approvedClose = false;
-      let closing = false;
+      let phase: "Open" | "Approved" | "Closed" = "Open";
+      const isClosed = () => phase === "Closed" || native.isDestroyed();
+      const parentState = (): View.ParentState =>
+        native.isDestroyed() ? "destroyed" : phase === "Closed" ? "closed" : "open";
       const children = View.makeParent({
         view: () => native.contentView,
-        state: () => (native.isDestroyed() ? "destroyed" : windowClosed ? "closed" : "open"),
+        state: parentState,
       });
 
       const root = View.makeRoot({
         get: () => native.contentView,
         set: (view) => native.setContentView(view),
-        state: () => (native.isDestroyed() ? "destroyed" : windowClosed ? "closed" : "open"),
+        state: parentState,
       });
 
       const approveClose = () => {
-        if (closing || windowClosed || native.isDestroyed()) return;
-        closing = true;
-        Effect.runForkWith(surrounding)(
-          Effect.sync(() => {
-            try {
-              if (!native.isDestroyed()) {
-                approvedClose = true;
-                native.close();
-              }
-            } finally {
-              approvedClose = false;
-              closing = false;
-            }
-          }),
-        );
+        if (phase !== "Open" || native.isDestroyed()) return;
+        phase = "Approved";
+        try {
+          native.close();
+        } finally {
+          // A synchronous closed event is terminal. A native veto needs a fresh decision.
+          if (phase === "Approved") phase = "Open";
+        }
       };
       const {
         gate,
         decide,
         registry: windowRegistry,
-      } = WindowClose.make(id, approveClose, () => windowClosed || native.isDestroyed());
+      } = WindowClose.make(id, approveClose, isClosed);
       const onClosed = () => {
-        if (windowClosed) return;
-        windowClosed = true;
+        if (phase === "Closed") return;
+        phase = "Closed";
         Effect.runForkWith(surrounding)(Scope.close(lifetime, Exit.void));
       };
       const onClose = (event: Electron.Event) => {
-        if (approvedClose || windowClosed) return;
+        if (phase !== "Open") return;
         event.preventDefault();
         gate.request();
       };
@@ -175,20 +169,13 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         lifetime,
         Effect.ensuring(
           Effect.gen(function* () {
-            windowClosed = true;
+            phase = "Closed";
             yield* children.closeAll;
           }),
           Effect.gen(function* () {
             native.off("close", onClose);
             yield* gate.close();
-            if (!native.isDestroyed()) {
-              approvedClose = true;
-              try {
-                native.destroy();
-              } finally {
-                approvedClose = false;
-              }
-            }
+            if (!native.isDestroyed()) native.destroy();
             native.off("closed", onClosed);
             if (native.isDestroyed()) Deferred.doneUnsafe(closed, Effect.void);
           }),
@@ -200,7 +187,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
           MainContext,
           Effect.try({
             try: () => {
-              if (windowClosed || native.isDestroyed()) throw closedError("Window is closed");
+              if (isClosed()) throw closedError("Window is closed");
               return run();
             },
             catch: operationError,
@@ -211,7 +198,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         Effect.andThen(
           MainContext,
           Effect.suspend(() =>
-            windowClosed || native.isDestroyed()
+            isClosed()
               ? Effect.fail(closedError("Window is closed"))
               : Effect.try({ try: run, catch: (cause) => nativeError(message, cause) }),
           ),
@@ -255,7 +242,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
       };
       const update = () => {
         cancelUpdate();
-        if (observers !== 0 && !windowClosed && !native.isDestroyed()) publishState(readState());
+        if (observers !== 0 && !isClosed()) publishState(readState());
       };
       // Geometry can settle after the event or the command that announced it, with no further
       // event: Windows lays the content area out again after the menu bar hides, macOS finishes
@@ -273,13 +260,13 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         if (observers === 0) return;
         trailing = setTimeout(() => {
           trailing = undefined;
-          if (observers === 0 || windowClosed || native.isDestroyed()) return;
+          if (observers === 0 || isClosed()) return;
           const next = readState();
           if (JSON.stringify(next) !== published) publishState(next);
         }, settleDelay);
       };
       const updateAfterEvent = () => {
-        if (observers === 0 || windowClosed) return;
+        if (observers === 0 || phase === "Closed") return;
         if (pendingUpdate === undefined) pendingUpdate = setImmediate(update);
         settle();
       };
@@ -801,7 +788,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
           "Could not read the native window handle",
           () => new Uint8Array(native.getNativeWindowHandle()),
         ),
-        touchBar: TouchBar.make(native, () => windowClosed || native.isDestroyed(), closed),
+        touchBar: TouchBar.make(native, isClosed, closed),
       };
     }).pipe(Effect.onError(() => Scope.close(lifetime, Exit.void)));
   });

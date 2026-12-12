@@ -3,14 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MessageChannelMain, utilityProcess } from "electron";
-import { Deferred, Effect, Exit, Match, Schema, Scope } from "effect";
+import { Effect, Exit, Match, Schema, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
 import { makeOwner, type Bound, type Complete, type Owner } from "./Binding.ts";
-import { generateInstanceId } from "./InstanceId.ts";
 import { MainContext } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
 import type { Entry } from "./Utility.ts";
-import { sink } from "./internal/Diagnostics.ts";
+import { ownerLifecycle } from "./internal/OwnerLifecycle.ts";
 import { serveConnections } from "./internal/BindingRelay.ts";
 import { connectElectronPort, electronPort } from "./internal/ElectronPort.ts";
 import { FromUtility, ToUtility } from "./internal/UtilityBindings.ts";
@@ -107,19 +106,11 @@ export const spawn = <
       return yield* startup("Utility entries must use a file URL");
     const scope = yield* Scope.fork(yield* Effect.scope);
     return yield* Effect.gen(function* () {
-      // Native callbacks run their Effects with the services this program was given.
-      const surrounding = yield* Effect.context<never>();
       const dependencyScope = yield* Scope.fork(scope);
       const bindings: Bound[] = [...(options?.bindings ?? [])];
       const open = yield* serveConnections(bindings).pipe(Scope.provide(dependencyScope));
-      const id = yield* generateInstanceId();
-      const diagnostics = yield* sink;
-      let closeReason: "scope-closed" | "shutdown" | "terminated" | "exited" | "startup-failed" =
-        "startup-failed";
-      const exited = yield* Deferred.make<number>();
-      const ready = yield* Deferred.make<number, SewedError>();
-      let dead = false;
-      let processId = 0;
+      const owner = yield* ownerLifecycle("Utility", scope);
+      const { id, diagnostics } = owner;
       const pending = new Map<string, { readonly close: () => void; closed: boolean }>();
       let utility: UtilityProcess;
 
@@ -133,7 +124,7 @@ export const spawn = <
         message: typeof ToUtility.Type,
         transfer?: readonly Electron.MessagePortMain[],
       ) => {
-        if (dead) return closed("Utility process has exited");
+        if (owner.exited) return closed("Utility process has exited");
         try {
           if (transfer === undefined) utility.postMessage(message);
           else utility.postMessage(message, [...transfer]);
@@ -150,12 +141,12 @@ export const spawn = <
           message: bounded(reason.message),
         });
         if (error) {
-          Deferred.doneUnsafe(ready, Effect.fail(error));
-          Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
+          owner.fail(error);
+          owner.closeScope();
         }
       };
       const openDependency = (message: OpenMessage) => {
-        if (dead) {
+        if (owner.exited) {
           reject(message.requestId, closed("Utility process has exited"));
           return;
         }
@@ -205,8 +196,8 @@ export const spawn = <
         if (error) {
           connection.close();
           channel.port2.close();
-          Deferred.doneUnsafe(ready, Effect.fail(error));
-          Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
+          owner.fail(error);
+          owner.closeScope();
         }
       };
       const receive = (value: unknown) => {
@@ -223,9 +214,7 @@ export const spawn = <
                   message: "Utility Ready PID did not match the native process",
                 });
               }
-              processId = message.processId;
-              closeReason = "exited";
-              Deferred.doneUnsafe(ready, Effect.succeed(message.processId));
+              owner.started(message.processId);
             }),
             Match.tag("Open", openDependency),
             Match.tag("Cancel", (message: CancelMessage) => {
@@ -235,47 +224,35 @@ export const spawn = <
               for (const event of message.events) diagnostics?.emit(event);
               if (message.dropped > 0)
                 diagnostics?.emit({ _tag: "EventsDropped", ownerId: id, count: message.dropped });
-              if (!dead) {
+              if (!owner.exited) {
                 const error = post({ _tag: "DiagnosticsAck" });
-                if (error) Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
+                if (error) owner.closeScope();
               }
             }),
             Match.tag("Failed", (failure) => {
-              Deferred.doneUnsafe(
-                ready,
-                Effect.fail(startup("Utility initialization failed", failure.message)),
-              );
+              owner.fail(startup("Utility initialization failed", failure.message));
             }),
             Match.exhaustive,
           );
         } catch (cause) {
-          Deferred.doneUnsafe(
-            ready,
-            Effect.fail(
-              new SewedError({
-                code: "Protocol",
-                message: "Invalid utility control message",
-                cause,
-              }),
-            ),
+          owner.fail(
+            new SewedError({
+              code: "Protocol",
+              message: "Invalid utility control message",
+              cause,
+            }),
           );
-          Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
+          owner.closeScope();
         }
       };
-      const exitedBy = (code: number) => {
-        dead = true;
-        diagnostics?.emit({ _tag: "OwnerClosed", ownerId: id, reason: closeReason });
-        Deferred.doneUnsafe(exited, Effect.succeed(code));
-        Deferred.doneUnsafe(ready, Effect.fail(closed(`Utility exited with code ${code}`)));
-        Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
-      };
+      const exitedBy = (code: number) => owner.onExit(code);
       const processError = (type: unknown, location: unknown, report: unknown) => {
         const error = native("Utility process failed", { type, location, report });
-        Deferred.doneUnsafe(ready, Effect.fail(error));
-        if (!dead) Effect.runForkWith(surrounding)(Scope.close(scope, Exit.void));
+        owner.fail(error);
+        if (!owner.exited) owner.closeScope();
       };
       const kill = (child: UtilityProcess) => {
-        if (dead) return;
+        if (owner.exited) return;
         const pid = child.pid;
         if (pid === undefined) return;
         try {
@@ -309,18 +286,18 @@ export const spawn = <
         (child) =>
           Effect.gen(function* () {
             utility = child;
-            if (closeReason === "exited") closeReason = "scope-closed";
-            if (!dead) {
+            owner.stop("scope-closed");
+            if (!owner.exited) {
               const error = post({ _tag: "Shutdown" });
               if (error) yield* Effect.sync(() => kill(child));
             }
-            yield* Deferred.await(exited).pipe(
+            yield* owner.exit.pipe(
               Effect.timeoutOrElse({
                 duration: "2 seconds",
                 orElse: () =>
                   Effect.sync(() => kill(child)).pipe(
                     Effect.andThen(
-                      Deferred.await(exited).pipe(
+                      owner.exit.pipe(
                         Effect.timeoutOrElse({
                           duration: "2 seconds",
                           orElse: () =>
@@ -341,7 +318,7 @@ export const spawn = <
               Effect.sync(() => {
                 child.off("message", receive);
                 child.off("error", processError);
-                if (dead) child.off("exit", exitedBy);
+                if (owner.exited) child.off("exit", exitedBy);
               }),
             ),
           ),
@@ -359,22 +336,17 @@ export const spawn = <
       };
       const postError = post(initialization);
       if (postError) {
-        Deferred.doneUnsafe(ready, Effect.fail(postError));
+        owner.fail(postError);
         return yield* postError;
       }
-      processId = yield* Deferred.await(ready).pipe(
-        Effect.timeoutOrElse({
-          duration: "10 seconds",
-          orElse: () => Effect.fail(startup("Utility initialization timed out")),
-        }),
-      );
+      const processId = yield* owner.awaitReady;
       const fields = {
         processId,
         shutdown: Effect.andThen(
           MainContext,
           Effect.suspend(() => {
-            closeReason = "shutdown";
-            if (dead) return Effect.void;
+            owner.stop("shutdown");
+            if (owner.exited) return Effect.void;
             const error = post({ _tag: "Shutdown" });
             return error === undefined ? Effect.void : Effect.fail(error);
           }),
@@ -382,11 +354,11 @@ export const spawn = <
         terminate: Effect.andThen(
           MainContext,
           Effect.suspend(() => {
-            closeReason = "terminated";
-            if (dead) return Effect.void;
+            owner.stop("terminated");
+            if (owner.exited) return Effect.void;
             try {
               kill(utility);
-              return Deferred.await(exited).pipe(
+              return owner.exit.pipe(
                 Effect.timeoutOrElse({
                   duration: "2 seconds",
                   orElse: () =>
@@ -407,7 +379,7 @@ export const spawn = <
             }
           }),
         ),
-        awaitExit: Effect.andThen(MainContext, Deferred.await(exited)),
+        awaitExit: owner.awaitExit,
       };
       return makeOwner(
         id,

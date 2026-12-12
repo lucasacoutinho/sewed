@@ -740,6 +740,15 @@ test("Electrobun host passes full desktop conformance (windows, close veto, menu
             assert.equal(next.title, "Via Capability");
           }).pipe(Effect.provide(WindowControls.native(win)));
 
+          // A failed native destroy must not leave the next close pre-approved.
+          const native = fake.windows[0]!.win;
+          const close = native.close;
+          native.close = () => {
+            throw new Error("busy");
+          };
+          assert.equal((yield* Effect.flip(win.destroy)).code, "Native");
+          native.close = close;
+
           // Decidables.Window.Close veto blocks native close, then removing veto allows it.
           let allowClose = false;
           yield* win.decide(
@@ -1429,7 +1438,7 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
   }> = [];
   let gpuClosed = false;
   let wgpuRemoved = false;
-  let childViewRemoved = false;
+  let childRemovals = 0;
 
   const extendedRuntime: ElectrobunModule = {
     ...fake.runtime,
@@ -1521,7 +1530,7 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
       }
       executeJavascript() {}
       remove() {
-        childViewRemoved = true;
+        childRemovals++;
       }
       on() {}
     },
@@ -1590,6 +1599,9 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
       const childView = yield* Electrobun.BrowserView.make({ windowId: 1 });
       yield* childView.setPageZoom(1.5);
       assert.equal(yield* childView.pageZoom, 1.5);
+      yield* childView.remove;
+      assert.equal((yield* Effect.flip(childView.pageZoom)).code, "Closed");
+      assert.equal((yield* Effect.flip(childView.remove)).code, "Closed");
       Deferred.doneUnsafe(gpuDone, Effect.void);
       yield* App.quit;
     }),
@@ -1599,7 +1611,7 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(gpuClosed, true);
   assert.equal(wgpuRemoved, true);
-  assert.equal(childViewRemoved, true);
+  assert.equal(childRemovals, 1);
 });
 
 test("Electrobun.run resets Bun JIT policy after startup by default and honors opt-out", async () => {
