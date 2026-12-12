@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -46,6 +46,14 @@ import {
   recordBytecodeOrder,
   resolveBundleLayout,
 } from "../src/aot.ts";
+import { makeTrayImage, windowsTrayIcon } from "../src/internal/TrayImage.ts";
+import {
+  encodeUtf16Z,
+  isRealElectrobunTray,
+  menuNeedsCheckColumn,
+  toWindowsMenuItems,
+  updateWindowsMenuSelection,
+} from "../src/internal/WindowsTray.ts";
 import { electrobunAliases } from "../src/vite.ts";
 import { startLoopbackServer, startLoopbackServerSync } from "../src/internal/LoopbackServer.ts";
 import { createWebSocketBridge, generatePreloadScript } from "../src/internal/PreloadScript.ts";
@@ -249,6 +257,7 @@ const createFakeElectrobun = () => {
     }
   }
 
+  const trays: FakeTray[] = [];
   class FakeTray implements ElectrobunTray {
     readonly id = nextTrayId++;
     visible = true;
@@ -258,6 +267,7 @@ const createFakeElectrobun = () => {
     constructor(opts?: { readonly title?: string; readonly image?: string }) {
       this.title = opts?.title ?? "";
       this.image = opts?.image ?? "";
+      trays.push(this);
     }
     setTitle(title: string) {
       this.title = title;
@@ -513,12 +523,172 @@ const createFakeElectrobun = () => {
     triggerNotificationClick: (id: string) => {
       for (const cb of notificationClickHandlers) cb({ id });
     },
+    trays,
     getLastAppMenu: () => lastAppMenu,
     getLastContextMenu: () => lastContextMenu,
     getDock: () => ({ visible: dockVisible, badge: dockBadge, progress: dockProgress }),
     getQuitCalls: () => quitCalls,
   };
 };
+
+const trayPng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+
+test("Windows tray ICO points at each original PNG frame, including 256px entries", () => {
+  const large = Buffer.from(trayPng);
+  large.writeUInt32BE(256, 16);
+  large.writeUInt32BE(256, 20);
+  const ico = Buffer.from(windowsTrayIcon([trayPng, large]));
+  assert.deepEqual([...ico.subarray(0, 8)], [0, 0, 1, 0, 2, 0, 1, 1]);
+  assert.deepEqual([...ico.subarray(22, 24)], [0, 0]);
+  assert.equal(ico.readUInt32LE(14), trayPng.length);
+  assert.equal(ico.readUInt32LE(18), 38);
+  assert.equal(ico.readUInt32LE(34), 38 + trayPng.length);
+  assert.deepEqual(ico.subarray(38), Buffer.concat([trayPng, large]));
+  large.writeUInt32BE(257, 16);
+  assert.throws(() => windowsTrayIcon([large]), SewedError);
+  assert.throws(() => windowsTrayIcon([new Uint8Array()]), SewedError);
+});
+
+test("A rejected tray image is removed without invalidating the installed one", () => {
+  const image = makeTrayImage();
+  try {
+    const original = image.install(trayPng, (path) => path);
+    let failed = "";
+    assert.throws(
+      () =>
+        image.install(trayPng, (path) => {
+          failed = path;
+          throw new Error("reset failed");
+        }),
+      /reset failed/,
+    );
+    assert.ok(failed && !existsSync(dirname(failed)));
+    assert.ok(existsSync(original));
+    assert.equal(
+      image.install("views://icon.png", (path) => path),
+      "views://icon.png",
+    );
+    assert.equal(existsSync(dirname(original)), false);
+  } finally {
+    image.dispose();
+  }
+});
+
+test("Portable tray owns byte and scaled images and dispatches menu commands", async () => {
+  const fake = createFakeElectrobun();
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const created = yield* Electrobun.makeDriver(fake.runtime);
+        yield* Effect.gen(function* () {
+          const tray = yield* Tray.make({
+            icon: new Uint8Array(trayPng),
+            menu: {
+              items: [
+                { kind: "command", id: "open", label: "Open" },
+                { kind: "separator" },
+                { kind: "command", id: "quit", label: "Quit" },
+              ],
+            },
+          });
+          const native = fake.trays[0];
+          assert.ok(native);
+          const first = native.image;
+          assert.ok(readFileSync(first).includes(trayPng));
+          yield* tray.setImage({
+            representations: [
+              { scaleFactor: 1, bytes: trayPng },
+              { scaleFactor: 2, bytes: trayPng },
+            ],
+          });
+          assert.equal(existsSync(dirname(first)), false);
+          assert.ok(readFileSync(native.image).includes(trayPng));
+          assert.deepEqual(native.menu[1], { type: "divider" });
+          const command = native.menu[2];
+          assert.ok(command && "action" in command && command.action);
+          const clicks = yield* tray.events.pipe(
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          fake.emitter.emit("tray-clicked-" + native.id, { data: { action: command.action } });
+          assert.deepEqual(
+            [...(yield* Fiber.join(clicks))],
+            [{ kind: "menu-selection", selection: { kind: "command", id: "quit" } }],
+          );
+        }).pipe(
+          Effect.provideService(DesktopHost, created.driver),
+          Effect.provide(DesktopBridge.mainLayer),
+        );
+      }),
+    ),
+  );
+  assert.equal(fake.trays[0]?.visible, false);
+  assert.equal(existsSync(fake.trays[0]!.image), false);
+});
+
+test("Windows tray menu translation tracks check gutters, checkboxes, radio groups, and UTF-16 labels", () => {
+  const plain = toWindowsMenuItems([
+    { kind: "command", id: "open", label: "Open lbot" },
+    { kind: "separator" },
+    { kind: "command", id: "quit", label: "Quit lbot" },
+  ]);
+  assert.equal(menuNeedsCheckColumn(plain), false);
+  const openRes = updateWindowsMenuSelection(plain, "open");
+  assert.deepEqual(openRes?.selection, { kind: "command", id: "open" });
+  assert.equal(openRes?.items, plain);
+
+  const stateful = toWindowsMenuItems([
+    { kind: "checkbox", id: "mute", label: "Mute", checked: false },
+    { kind: "separator" },
+    { kind: "radio", id: "light", label: "Light", checked: true },
+    { kind: "radio", id: "dark", label: "Dark", checked: false },
+    {
+      kind: "submenu",
+      label: "More",
+      items: [{ kind: "checkbox", id: "beta", label: "Beta", checked: true }],
+    },
+  ]);
+  assert.equal(menuNeedsCheckColumn(stateful), true);
+  const toggled = updateWindowsMenuSelection(stateful, "mute");
+  assert.deepEqual(toggled?.selection, { kind: "checkbox", id: "mute", checked: true });
+  assert.equal(toggled?.items[0]?.kind === "checkbox" && toggled.items[0].checked, true);
+
+  const switched = updateWindowsMenuSelection(toggled!.items, "dark");
+  assert.deepEqual(switched?.selection, { kind: "radio", id: "dark" });
+  assert.equal(switched?.items[2]?.kind === "radio" && switched.items[2].checked, false);
+  assert.equal(switched?.items[3]?.kind === "radio" && switched.items[3].checked, true);
+
+  const nested = updateWindowsMenuSelection(switched!.items, "beta");
+  assert.deepEqual(nested?.selection, { kind: "checkbox", id: "beta", checked: false });
+  assert.equal(
+    nested?.items[4]?.kind === "submenu" &&
+      nested.items[4].items[0]?.kind === "checkbox" &&
+      nested.items[4].items[0].checked,
+    false,
+  );
+
+  const encoded = encodeUtf16Z("Updates…", 8);
+  assert.equal(encoded[7], 0x2026);
+  assert.equal(encoded[8], 0);
+  const clamped = encodeUtf16Z("abcdef", 3);
+  assert.deepEqual([...clamped], [97, 98, 99, 0]);
+
+  class MockElectrobunTray {
+    resolveImagePath(p: string) {
+      return p;
+    }
+    static getById() {
+      return undefined;
+    }
+    static removeById() {}
+  }
+  assert.equal(isRealElectrobunTray(MockElectrobunTray), true);
+  assert.equal(isRealElectrobunTray(createFakeElectrobun().runtime.Tray), false);
+});
 
 test("Electrobun host passes full desktop conformance (windows, close veto, menus, dialogs, clipboard, shell, session, tray, shortcuts)", async () => {
   const fake = createFakeElectrobun();

@@ -20,7 +20,7 @@ import {
   WindowControls,
   MainContext,
 } from "@sewed/core";
-import type { Image, Launch, WebContents } from "@sewed/core";
+import type { Launch, WebContents } from "@sewed/core";
 import {
   DesktopBridge,
   type DesktopDriver,
@@ -53,6 +53,15 @@ import {
   translateMenu,
   type TrackedMenuItem,
 } from "./MenuTranslate.ts";
+import { makeTrayImage, readPngDimensions } from "./TrayImage.ts";
+import {
+  canUseWindowsNativeTray,
+  createWindowsNativeTray,
+  showWindowsNativeContextMenu,
+  toWindowsMenuItems,
+  updateWindowsMenuSelection,
+  type WindowsMenuItem,
+} from "./WindowsTray.ts";
 import { generatePreloadScript } from "./PreloadScript.ts";
 
 const lazyDecode = <S extends Schema.Codec<unknown, unknown>>(
@@ -85,23 +94,6 @@ const decodeTrayMenuOptions = lazyDecode(Tray.MenuOptions);
 const decodeBoundsUpdate = lazyDecode(WindowControls.BoundsUpdate);
 const decodeNotificationOptions = lazyDecode(Notification.Options);
 
-const readPngDimensions = (
-  bytes: Uint8Array,
-): { readonly width: number; readonly height: number } | undefined => {
-  if (
-    bytes.byteLength < 24 ||
-    bytes[0] !== 0x89 ||
-    bytes[1] !== 0x50 ||
-    bytes[2] !== 0x4e ||
-    bytes[3] !== 0x47
-  )
-    return undefined;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const width = view.getUint32(16, false);
-  const height = view.getUint32(20, false);
-  return width > 0 && height > 0 ? { width, height } : undefined;
-};
-
 const protocolError = (message: string, cause?: unknown) =>
   new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
 
@@ -115,13 +107,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const emitterOf = (runtime: ElectrobunModule): ElectrobunEventEmitter | undefined =>
   runtime.events ?? runtime.default?.events;
-
-const imagePathOf = (source: Image.Source): string => {
-  if (typeof source === "string") return source;
-  throw protocolError(
-    "Electrobun tray icons require a file path or views:// path (in-memory image buffers are unsupported)",
-  );
-};
 
 const toSewedDisplay = (display: ElectrobunDisplay): Screen.Display => ({
   id: display.id,
@@ -254,6 +239,17 @@ export const makeDriver = (
         focused: boolean;
       }
     >();
+    const activeWindowsTrays = new Set<() => void>();
+    const cleanupActiveWindowsTrays = () => {
+      for (const cleanup of [...activeWindowsTrays]) {
+        activeWindowsTrays.delete(cleanup);
+        try {
+          cleanup();
+        } catch {
+          // Ignore teardown failures during process exit.
+        }
+      }
+    };
     const sessions = new Map<string, SessionHandle>();
 
     const ensureServerSync = (): LoopbackServer | undefined => {
@@ -590,6 +586,28 @@ export const makeDriver = (
           try: () => decodePopupMenuOptions(popupOptions),
           catch: (cause) => protocolError("Invalid context menu options", cause),
         });
+        if (canUseWindowsNativeTray(runtime.Tray)) {
+          const windowsItems = toWindowsMenuItems(valid.items);
+          return yield* Effect.callback<Menu.PopupResult, SewedError>((resume) => {
+            const cancel = showWindowsNativeContextMenu(
+              windowsItems,
+              (result) => {
+                if (result.kind === "dismissed") {
+                  resume(Effect.succeed({ kind: "dismissed" }));
+                  return;
+                }
+                const updated = updateWindowsMenuSelection(windowsItems, result.id);
+                resume(
+                  Effect.succeed(updated === undefined ? { kind: "dismissed" } : updated.selection),
+                );
+              },
+              (error) => {
+                resume(Effect.fail(error));
+              },
+            );
+            return Effect.sync(cancel);
+          });
+        }
         const prefix = `ctx:${randomUUID()}`;
         const { config, tracked } = translateMenu(valid.items, prefix);
         return yield* Effect.callback<Menu.PopupResult, SewedError>((resume) => {
@@ -1179,6 +1197,14 @@ export const makeDriver = (
             const windowCloseGate = DesktopBridge.CloseGate.make(
               () => {
                 if (isClosed) return false;
+                if (
+                  liveWindows.size === 1 &&
+                  liveWindows.has(id) &&
+                  !shuttingDown &&
+                  appRegistry.resolveSync(Decidables.App.LastWindowClosed, {}) === "quit"
+                ) {
+                  cleanupActiveWindowsTrays();
+                }
                 allowNativeClose = true;
                 native.close();
                 return true;
@@ -1717,57 +1743,184 @@ export const makeDriver = (
               try: () => decodeTrayOptions(trayOptions),
               catch: (cause) => protocolError("Invalid tray options", cause),
             });
-            const image = yield* Effect.try({
-              try: () => imagePathOf(valid.icon),
-              catch: (cause) =>
-                cause instanceof SewedError ? cause : protocolError("Invalid tray icon", cause),
-            });
+            const image = makeTrayImage();
             const events = makeBroadcaster<Tray.Event>("Electrobun tray");
             let closed = false;
+
+            if (canUseWindowsNativeTray(runtime.Tray)) {
+              let windowsMenu: readonly WindowsMenuItem[] | null =
+                valid.menu === undefined ? null : toWindowsMenuItems(valid.menu.items);
+              let disposeWinTray: (() => void) | undefined;
+
+              const nativeWinTray = yield* Effect.acquireRelease(
+                Effect.try({
+                  try: () =>
+                    image.install(valid.icon, (path) => {
+                      const createdTray = createWindowsNativeTray({
+                        title: valid.tooltip ?? "",
+                        imagePath: path,
+                        menu: windowsMenu,
+                        onEvent: (ev) => {
+                          if (closed) return;
+                          if (ev.kind === "menu-selection") {
+                            if (windowsMenu === null) return;
+                            const updated = updateWindowsMenuSelection(windowsMenu, ev.id);
+                            if (updated === undefined) return;
+                            if (updated.items !== windowsMenu) {
+                              windowsMenu = updated.items;
+                              try {
+                                nativeWinTray.setMenu(windowsMenu);
+                              } catch {
+                                // Ignore refresh failures if the tray is already closing.
+                              }
+                            }
+                            events.publish({
+                              kind: "menu-selection",
+                              selection: updated.selection,
+                            });
+                            return;
+                          }
+                          events.publish({ kind: ev.kind });
+                        },
+                      });
+                      disposeWinTray = () => {
+                        if (closed) return;
+                        closed = true;
+                        events.finish();
+                        try {
+                          createdTray.remove();
+                        } catch {
+                          // The native runtime may already have shut down.
+                        } finally {
+                          image.dispose();
+                        }
+                      };
+                      activeWindowsTrays.add(disposeWinTray);
+                      return createdTray;
+                    }),
+                  catch: (cause) => nativeError("Could not create tray", cause),
+                }),
+                () =>
+                  Effect.sync(() => {
+                    if (disposeWinTray !== undefined) {
+                      activeWindowsTrays.delete(disposeWinTray);
+                      disposeWinTray();
+                    }
+                  }),
+              );
+
+              const ensureWin = <A>(message: string, run: () => A) =>
+                Effect.andThen(
+                  MainContext,
+                  Effect.suspend(() =>
+                    closed
+                      ? Effect.fail(new SewedError({ code: "Closed", message: "Tray is closed" }))
+                      : Effect.try({ try: run, catch: (cause) => nativeError(message, cause) }),
+                  ),
+                );
+
+              const winHandle: TrayHandle = {
+                setTooltip: (tooltip) =>
+                  ensureWin("Could not set tray tooltip", () => {
+                    nativeWinTray.setTooltip(tooltip);
+                  }),
+                setTitle: (nextTitle) =>
+                  ensureWin("Could not set tray title", () => {
+                    nativeWinTray.setTooltip(nextTitle);
+                  }),
+                setImage: (icon) =>
+                  ensureWin("Could not set tray image", () => {
+                    image.install(icon, (path) => nativeWinTray.setImage(path));
+                  }),
+                setMenu: (menu) =>
+                  Effect.gen(function* () {
+                    yield* MainContext;
+                    if (closed)
+                      return yield* new SewedError({ code: "Closed", message: "Tray is closed" });
+                    if (menu === null) {
+                      windowsMenu = null;
+                      yield* ensureWin("Could not clear tray menu", () => {
+                        nativeWinTray.setMenu(null);
+                      });
+                      return;
+                    }
+                    const decodedMenu = yield* Effect.try({
+                      try: () => decodeTrayMenuOptions(menu),
+                      catch: (cause) => protocolError("Invalid tray menu", cause),
+                    });
+                    windowsMenu = toWindowsMenuItems(decodedMenu.items);
+                    yield* ensureWin("Could not set tray menu", () => {
+                      nativeWinTray.setMenu(windowsMenu);
+                    });
+                  }),
+                setVisible: (visible) =>
+                  ensureWin("Could not change tray visibility", () => {
+                    nativeWinTray.setVisible(visible);
+                  }),
+                bounds: ensureWin("Could not read tray bounds", () => ({
+                  ...nativeWinTray.getBounds(),
+                })),
+                events: events.stream,
+              };
+              return winHandle;
+            }
+
             let menuPrefix = `tray:${randomUUID()}`;
             let trackedMenu = new Map<string, TrackedMenuItem>();
 
-            const nativeTray = yield* Effect.try({
-              try: () =>
-                new runtime.Tray({
-                  title: valid.tooltip ?? "",
-                  image,
-                  ...(valid.template === undefined ? {} : { template: valid.template }),
-                }),
-              catch: (cause) => nativeError("Could not create tray", cause),
-            });
-
-            if (valid.menu !== undefined) {
-              const translated = translateMenu(valid.menu.items, menuPrefix);
-              trackedMenu = translated.tracked;
-              nativeTray.setMenu(translated.config);
-            }
-
-            nativeTray.on("tray-clicked", (raw) => {
-              if (closed) return;
-              const event = raw as ElectrobunEvent<{ readonly action?: string }> | undefined;
-              const action = event?.data?.action;
-              if (typeof action === "string" && action.length > 0) {
-                const selection = selectionFromAction(action, menuPrefix, trackedMenu);
-                if (selection !== undefined) {
-                  events.publish({ kind: "menu-selection", selection });
-                  return;
-                }
-              }
-              events.publish({ kind: "click" });
-            });
-
-            yield* Effect.addFinalizer(() =>
-              Effect.sync(() => {
-                closed = true;
-                events.finish();
-                try {
-                  nativeTray.remove();
-                } catch {
-                  // Ignore tray removal errors during shutdown.
-                }
+            const nativeTray = yield* Effect.acquireRelease(
+              Effect.try({
+                try: () =>
+                  image.install(valid.icon, (path) => {
+                    const tray = new runtime.Tray({
+                      title: valid.tooltip ?? "",
+                      image: path,
+                      ...(valid.template === undefined ? {} : { template: valid.template }),
+                    });
+                    // Electrobun catches native creation errors and returns a tray with id zero.
+                    if (!tray.id) throw nativeError("Could not create tray");
+                    return tray;
+                  }),
+                catch: (cause) => nativeError("Could not create tray", cause),
               }),
+              (tray) =>
+                Effect.sync(() => {
+                  closed = true;
+                  events.finish();
+                  try {
+                    tray.remove();
+                  } catch {
+                    // The native runtime may already have shut down.
+                  } finally {
+                    image.dispose();
+                  }
+                }),
             );
+
+            yield* Effect.try({
+              try: () => {
+                if (valid.menu !== undefined) {
+                  const translated = translateMenu(valid.menu.items, menuPrefix);
+                  trackedMenu = translated.tracked;
+                  nativeTray.setMenu(translated.config);
+                }
+
+                nativeTray.on("tray-clicked", (raw) => {
+                  if (closed) return;
+                  const event = raw as ElectrobunEvent<{ readonly action?: string }> | undefined;
+                  const action = event?.data?.action;
+                  if (typeof action === "string" && action.length > 0) {
+                    const selection = selectionFromAction(action, menuPrefix, trackedMenu);
+                    if (selection !== undefined) {
+                      events.publish({ kind: "menu-selection", selection });
+                      return;
+                    }
+                  }
+                  events.publish({ kind: "click" });
+                });
+              },
+              catch: (cause) => nativeError("Could not configure tray", cause),
+            });
 
             const ensure = <A>(message: string, run: () => A) =>
               Effect.andThen(
@@ -1790,7 +1943,7 @@ export const makeDriver = (
                 }),
               setImage: (icon) =>
                 ensure("Could not set tray image", () => {
-                  nativeTray.setImage(imagePathOf(icon));
+                  image.install(icon, (path) => nativeTray.setImage(path));
                 }),
               setMenu: (menu) =>
                 Effect.gen(function* () {
