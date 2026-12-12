@@ -2,11 +2,13 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { docsGroups } from "../src/sidebar.ts";
-import { withBase } from "../src/site.ts";
+import { site, withBase } from "../src/site.ts";
 
 const website = fileURLToPath(new URL("..", import.meta.url));
 const source = path.resolve(website, "../docs");
 const target = path.join(website, "src/content/docs");
+const markdown = path.join(website, "public/markdown");
+const markdownUrl = (slug) => `${site ?? ""}${withBase(`/markdown/${slug}.md`)}`;
 const repository = "https://github.com/lucasacoutinho/sewed";
 
 const branch = process.env.GITHUB_REF_TYPE === "branch" ? process.env.GITHUB_REF_NAME : undefined;
@@ -55,20 +57,19 @@ const describe = (lines) => {
   return summary === "" ? `${text.slice(0, text.lastIndexOf(" ", 177))}…` : summary;
 };
 
-const rewriteLink = (url) => {
+const rewriteLink = (url, guideUrl) => {
   if (/^(?:[a-z]+:|#)/i.test(url)) return url;
   const [file, fragment] = url.split("#", 2);
   const suffix = fragment === undefined ? "" : `#${fragment}`;
   if (file.endsWith(".md")) {
     const slug = path.posix.basename(file, ".md");
-    if (path.posix.dirname(file) === "." && slugs.has(slug))
-      return `${withBase(`/${slug}/`)}${suffix}`;
+    if (path.posix.dirname(file) === "." && slugs.has(slug)) return `${guideUrl(slug)}${suffix}`;
   }
   const relative = path.posix.normalize(path.posix.join("docs", file));
   return `${repository}/blob/${ref}/${relative}${suffix}`;
 };
 
-const rewriteLinks = (body) => {
+const rewriteLinks = (body, guideUrl = (slug) => withBase(`/${slug}/`)) => {
   let fenced = false;
   return body
     .split("\n")
@@ -77,7 +78,9 @@ const rewriteLinks = (body) => {
         fenced = !fenced;
         return line;
       }
-      return fenced ? line : line.replace(/\]\(([^)\s]+)\)/g, (_, url) => `](${rewriteLink(url)})`);
+      return fenced
+        ? line
+        : line.replace(/\]\(([^)\s]+)\)/g, (_, url) => `](${rewriteLink(url, guideUrl)})`);
     })
     .join("\n");
 };
@@ -171,11 +174,14 @@ const writeReference = async (title, rest) => {
 
 await rm(target, { recursive: true, force: true });
 await mkdir(target, { recursive: true });
+await rm(markdown, { recursive: true, force: true });
+await mkdir(markdown, { recursive: true });
 let referencePages = 0;
 
 for (const name of files) {
   const slug = name.slice(0, -".md".length);
   const text = await readFile(path.join(source, name), "utf8");
+  await writeFile(path.join(markdown, name), rewriteLinks(text, markdownUrl));
   const lines = text.split("\n");
   const heading = lines.findIndex((line) => line.startsWith("# "));
   if (heading === -1) throw new Error(`docs/${name} has no level-one heading`);
@@ -189,6 +195,20 @@ for (const name of files) {
   const page = `${frontmatter(slug, title, describe(rest))}\n${body}`;
   await writeFile(path.join(target, name), page.endsWith("\n") ? page : `${page}\n`);
 }
+
+const { version } = JSON.parse(
+  await readFile(path.resolve(website, "../packages/sewed/package.json"), "utf8"),
+);
+const index = [
+  `# Sewed ${version}`,
+  "",
+  "> Build desktop apps with Effect and TypeScript. Use @sewed/core/desktop for shared code and choose @sewed/electron or @sewed/electrobun at startup.",
+];
+for (const group of docsGroups) {
+  index.push("", `## ${group.label}`, "");
+  for (const item of group.items) index.push(`- [${item.label}](${markdownUrl(item.slug)})`);
+}
+await writeFile(path.join(website, "public/llms.txt"), index.join("\n") + "\n");
 
 console.log(
   `Synced ${files.length} guides from docs/ into website/src/content/docs/, the API reference as ${referencePages} pages`,

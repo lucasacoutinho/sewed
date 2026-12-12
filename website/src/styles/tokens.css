@@ -1,5 +1,4 @@
-/* Sewed design tokens: linen surfaces, ink text, an indigo thread accent
-   and a copper secondary. Light mode first; dark mode inverts the ink scale. */
+/* Shared colors, type and spacing for the homepage and guides. */
 
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/source-serif-4/opsz.css";
@@ -8,27 +7,27 @@
 
 :root {
   /* Brand: indigo thread */
-  --sw-accent: #4453b8;
-  --sw-accent-deep: #2f3c92;
+  --sw-accent: #4e3cde;
+  --sw-accent-deep: #4434cc;
   --sw-accent-warm: #6d7bd6;
   --sw-accent-bright: #8f9df2;
-  --sw-accent-soft: color-mix(in srgb, #4453b8 16%, transparent);
-  --sw-accent-60: color-mix(in srgb, #4453b8 60%, transparent);
-  --sw-accent-40: color-mix(in srgb, #4453b8 40%, transparent);
-  --sw-accent-12: color-mix(in srgb, #4453b8 12%, transparent);
+  --sw-accent-soft: color-mix(in srgb, #4e3cde 16%, transparent);
+  --sw-accent-60: color-mix(in srgb, #4e3cde 60%, transparent);
+  --sw-accent-40: color-mix(in srgb, #4e3cde 40%, transparent);
+  --sw-accent-12: color-mix(in srgb, #4e3cde 12%, transparent);
 
   /* Secondary: copper */
   --sw-copper: #b8672f;
   --sw-copper-deep: #8f4d20;
   --sw-copper-soft: color-mix(in srgb, #b8672f 18%, transparent);
 
-  /* Surfaces: linen */
-  --sw-bg: #f4f2ec;
-  --sw-bg-nav: #ece9e1;
-  --sw-bg-elev-1: #faf8f3;
+  /* Light surfaces */
+  --sw-bg: #ffffff;
+  --sw-bg-nav: #f4f7fc;
+  --sw-bg-elev-1: #ffffff;
   --sw-bg-elev-2: #fffdf8;
-  --sw-bg-code: #1f2230;
-  --sw-bg-sunk: #e6e2d8;
+  --sw-bg-code: #182443;
+  --sw-bg-sunk: #eff2f9;
 
   /* Neutrals: ink scale */
   --sw-ink-50: #f7f6f2;
@@ -44,20 +43,20 @@
   --sw-ink-950: #151513;
 
   /* Text */
-  --sw-fg-1: #232320;
-  --sw-fg-2: #45443e;
-  --sw-fg-3: #7c7970;
-  --sw-fg-4: #9f9c92;
+  --sw-fg-1: #152442;
+  --sw-fg-2: #475976;
+  --sw-fg-3: #546585;
+  --sw-fg-4: #556783;
   --sw-fg-invert: #f7f6f2;
   --sw-fg-on-accent: #f7f6f2;
 
   /* Hairlines */
-  --sw-hairline: rgba(35, 35, 32, 0.08);
-  --sw-hairline-2: rgba(35, 35, 32, 0.14);
-  --sw-hairline-3: rgba(35, 35, 32, 0.22);
+  --sw-hairline: #e1e6f1;
+  --sw-hairline-2: #d5dcee;
+  --sw-hairline-3: #c9d0e1;
 
   /* Semantic */
-  --sw-success: #4f7a4a;
+  --sw-success: #087b70;
   --sw-warn: #c79a2a;
   --sw-danger: #b5443a;
   --sw-info: #3f7f96;
@@ -73,10 +72,8 @@
   --sw-code-literal: #fda4af;
 
   /* Type */
-  --sw-font-sans:
-    "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --sw-font-serif:
-    "Source Serif 4 Variable", "Source Serif Pro", Georgia, "Times New Roman", serif;
+  --sw-font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sw-font-serif: "Source Serif 4 Variable", "Source Serif Pro", Georgia, "Times New Roman", serif;
   --sw-font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Radius */
@@ -134,7 +131,7 @@
   --sw-fg-1: #f1f0ea;
   --sw-fg-2: #cfcdc4;
   --sw-fg-3: #9a9890;
-  --sw-fg-4: #6f6e67;
+  --sw-fg-4: #a3aabd;
   --sw-fg-invert: #15161c;
   --sw-fg-on-accent: #15161c;
 
@@ -146,7 +143,7 @@
   --sw-warn: #e0b95a;
   --sw-danger: #e08079;
   --sw-info: #7fb7c9;
-  --sw-muted: #6f6e67;
+  --sw-muted: #a3aabd;
 
   --sw-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --sw-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);

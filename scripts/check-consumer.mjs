@@ -82,26 +82,43 @@ try {
         );
     }
   }
-  run("tar", ["-xzf", tarballOf("@sewed/create"), "-C", toolsDirectory]);
-  run(process.execPath, [
-    join(toolsDirectory, "package", "bin", "create-sewed.mjs"),
-    consumerDirectory,
-    "--name",
-    "sewed-packed-consumer",
-    "--local-packages",
-    tarballsDirectory,
-  ]);
-
+  // Exercise npm's scoped initializer and the packed bin link without fetching a published CLI.
+  writeFileSync(join(toolsDirectory, "package.json"), JSON.stringify({ private: true }));
+  run(
+    "npm",
+    [
+      "install",
+      "--offline",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      tarballOf("@sewed/create"),
+    ],
+    toolsDirectory,
+  );
+  /** @param {string} directory @param {readonly string[]} options */
+  const create = (directory, options) =>
+    run(
+      "npm",
+      [
+        "--offline",
+        "create",
+        "@sewed",
+        directory,
+        "--",
+        ...options,
+        "--local-packages",
+        tarballsDirectory,
+      ],
+      toolsDirectory,
+    );
+  create(consumerDirectory, ["--name", "sewed-packed-consumer"]);
   const electrobunDirectory = join(temporaryDirectory, "electrobun-starter");
-  run(process.execPath, [
-    join(toolsDirectory, "package", "bin", "create-sewed.mjs"),
-    electrobunDirectory,
-    "--runtime",
-    "electrobun",
-    "--local-packages",
-    tarballsDirectory,
-  ]);
+  create(electrobunDirectory, ["--runtime", "electrobun"]);
   run("pnpm", ["install", "--prefer-offline"], electrobunDirectory);
+  run("pnpm", ["typecheck"], electrobunDirectory);
+  run("pnpm", ["build"], electrobunDirectory);
+  materializeWalkthrough(join(root, "docs", "electrobun.md"), electrobunDirectory);
   run("pnpm", ["typecheck"], electrobunDirectory);
   run("pnpm", ["build"], electrobunDirectory);
 

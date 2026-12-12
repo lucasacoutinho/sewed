@@ -2,15 +2,19 @@
 
 Sewed lets you write one desktop application against `@sewed/core/desktop`, `@sewed/core`, and `@sewed/react`, then run it on either **Electron** (`@sewed/electron`) or **Electrobun 2.x** (`@sewed/electrobun`).
 
+Start with the [Electron walkthrough](getting-started.md) or the [Electrobun walkthrough](electrobun.md). Both apps stream ticks from a worker to a React window.
+
 ## Portable core and host contexts
 
-Sewed preserves host placement in the Effect type system:
+Choose an import based on where the program needs to run. The host runner supplies the context required by each operation.
 
-- Portable desktop operations in `@sewed/core/desktop` (`App`, `BrowserWindow`, `WindowControls`, `Dialog`, `Tray`, `Screen`, `GlobalShortcut`, `Clipboard`, `Shell`, `Notification`, `Session`, `Cookies`, `Worker`, `Utility`, `Capability`, `host`, including `webContents.capture`, `webContents.downloads`, `webContents.find`/`findNext`, and zoom) require `DesktopContext` (`MainContext | DesktopHost`).
-- Chromium-only operations in `@sewed/electron` (`Session.fromPath`, `SafeStorage`, `Protocol`, `CommandLine`, `Gpu`, `BaseWindow`, `WebContentsView`, `DesktopCapturer`, `NativeTheme`, `PowerMonitor`, `TouchBar`, `GuestView`, etc.) require `ElectronContext`.
-- Electrobun-only operations in `@sewed/electrobun` (`Updater`, `Screen.captureRegion`, `Dock`, `BuildConfig`, `GpuWindow`, `WGPUView`, `BrowserView`) require `ElectrobunContext`.
+| Import                | Required context    | Examples                                                                  |
+| --------------------- | ------------------- | ------------------------------------------------------------------------- |
+| `@sewed/core/desktop` | `DesktopContext`    | Windows, dialogs, the tray, clipboard, sessions, workers and utilities    |
+| `@sewed/electron`     | `ElectronContext`   | `SafeStorage`, `DesktopCapturer`, `NativeTheme`, `WebContentsView`        |
+| `@sewed/electrobun`   | `ElectrobunContext` | `Updater`, `Screen.captureRegion`, `GpuWindow`, `WGPUView`, `BrowserView` |
 
-Calling an Electron-only API inside a program passed to `@sewed/electrobun`'s `run`, or an Electrobun-only API inside a program passed to `@sewed/electron`'s `run`, fails at compile time.
+TypeScript rejects a program that requires `ElectronContext` when you pass it to the Electrobun runner. The same check works in reverse. See the [API reference](reference.md) for all exports.
 
 ## Shared application program
 
@@ -35,7 +39,7 @@ export const program = Effect.gen(function* () {
 
 ## Booting on Electron or Electrobun
 
-Both hosts share the exact same `run(program, options?)` entrypoint — switching runtimes changes only the package import:
+Use the same program in both entry points. Change the import to select a host.
 
 ```ts
 // Electron
@@ -53,12 +57,12 @@ import { program } from "./program.js";
 run(program);
 ```
 
-Both `run` functions accept optional host options in the second argument:
+Both runners accept `renderers` and `assetsDir` as options in the second argument to `run`.
 
-- On `@sewed/electron`: `run(program, { declarations, renderers, assetsDir })` (Electron's existing `App.run` in `@sewed/core/main` also provides `DesktopHost` and `ElectronContext` with zero hot-path overhead).
-- On `@sewed/electrobun`: `run(program, { renderers, assetsDir, renderer, dialogs, appInfo, runtime, utilitySerialization })`. `@sewed/electrobun` auto-loads `"electrobun/main"` from `.hutch/devkit` lazily when `run` starts, injects a preload script that connects over a per-window authenticated binary and text loopback WebSocket (`127.0.0.1`), and carries Sewed's `Binary.protocol` MessagePack frames without base64 overhead.
+- **Electron** also accepts `declarations`. Existing apps can keep using `App.run` from `@sewed/core/main`. It supplies both `DesktopHost` and `ElectronContext`.
+- **Electrobun** also accepts `renderer`, `dialogs`, `appInfo`, `runtime` and `utilitySerialization`. At startup the runner loads `electrobun/main` from `.hutch/devkit`. Each window connects to its own authenticated WebSocket on `127.0.0.1`. The connection carries text and binary frames directly.
 
-Sewed's `Worker.spawn` and `Utility.spawn` self-bootstrap standalone bundled entries without needing `node_modules` inside the app bundle.
+Bundled workers and utilities can start without a separate `node_modules` directory.
 
 ## Electron production bundles
 
@@ -90,9 +94,9 @@ For independent reads, `Effect.forEach(rows, row => client.read(row), { concurre
 
 ## AOT compilation for Electrobun
 
-Electrobun 2.x bundles Bun 1.4+, which supports ahead-of-time JavaScriptCore bytecode compilation (`--bytecode`) and single-executable compilation (`--compile --bytecode --format=esm`). Every Sewed package ships `"aot"` TypeScript source exports in `package.json`, and `@sewed/core` uses a built-in pure-TypeScript canonical MessagePack codec with zero external runtime dependencies, no `new Function`, and no native addons, preparing bundles for both Bun 1.4 bytecode AOT and Bun's native machine-code AOT (`--aot` / `--trim`).
+Start with a [built Electrobun app](electrobun.md#build-a-local-bundle). Run `buildAot` on a copy of the bundle because it replaces files in place. The helper uses the app’s bundled Bun binary by default so the bytecode matches its runtime.
 
-`@sewed/electrobun/aot` compiles your Electrobun bundle with its own shipped Bun binary so bytecode ABI always matches, and disables runtime `.env`/`bunfig.toml` autoloading and deprecated namespace setters by default:
+Choose `compile` for a single executable or `bytecode` to keep the Electrobun launcher. Use `native` only if your Bun build supports `--aot` and `checkAot` succeeds. Run each example on a fresh bundle and adjust the entry paths to match your project.
 
 ```ts
 import { buildAot, checkAot, recordBytecodeOrder } from "@sewed/electrobun/aot";

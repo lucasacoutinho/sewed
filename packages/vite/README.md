@@ -1,6 +1,9 @@
 # @sewed/vite
 
-Sewed integrates Electron development and production bundling with Vite.
+Sewed runs Electron or Electrobun alongside Vite. For Electrobun, set `runtime: "electrobun"` in the `sewed` options. See the [Electrobun development guide](https://lucasacoutinho.github.io/sewed/development/#electrobun) for the starter configuration.
+
+## Electron development
+
 The `sewed` plugin runs only for `vite serve`, compiles the Electron main,
 worker and shared TypeScript sources with the consumer's TypeScript compiler,
 and restarts Electron when those sources change.

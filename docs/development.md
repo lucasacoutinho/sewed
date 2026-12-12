@@ -1,5 +1,23 @@
 # Vite development integration
 
+Use `@sewed/vite` to start your desktop app alongside Vite. The plugin uses Electron by default. Set `runtime: "electrobun"` for an Electrobun project.
+
+## Electrobun
+
+The [Electrobun starter](electrobun.md) sets the Vite root to `src/renderer` and registers the plugin in `vite.config.ts` with these options.
+
+```ts
+sewed({
+  main: "src/main/app.ts",
+  runtime: "electrobun",
+  tsconfig: "tsconfig.electron.json",
+});
+```
+
+Both starters use the filename `tsconfig.electron.json` for the main and worker TypeScript project. The `runtime` option selects the host. The plugin launches `electrobun dev` and passes the Vite URL to `App.renderer` through `SEWED_RENDERER_URL`. Use `electrobunPath` to select a local CLI or `electrobunArgs` to replace the default `["dev"]` arguments.
+
+## Electron
+
 Keep your usual renderer tooling and add `@sewed/vite` to run Electron alongside it. React Fast Refresh handles renderer changes; Sewed compiles your main and worker code and restarts Electron after a successful build.
 
 ```ts

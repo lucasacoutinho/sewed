@@ -8,6 +8,8 @@ The guides are not authored here. `scripts/sync-docs.mjs` copies every file in t
 
 `src/sidebar.ts` lists every guide by slug and group. The sync script fails when a guide is missing from the sidebar or the sidebar names a guide that no longer exists, so adding a document to `docs/` means adding one line there.
 
+The same script builds `/llms.txt` from the sidebar and serves the guides as plain Markdown under `/markdown/`. These files include the API reference and use the same base URL as the HTML pages. Edit the sources in `docs/` to update both formats.
+
 ## Commands
 
 From the repository root:

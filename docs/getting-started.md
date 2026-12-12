@@ -1,23 +1,18 @@
-# Build an application with Sewed
+# Build an Electron app
 
-Build an application with one worker, one window, and a clock stream in React. You will declare the shared contract, implement the worker, connect it in main, and display its values in a component.
+Build an Electron app with one worker, one window and a clock stream in React. For the Bun main process and native webview, follow the [Electrobun walkthrough](electrobun.md).
 
-React continues to own your interface, and your router handles navigation. Sewed connects those components to the running owners and manages the lifetime of their work.
-
-## Start from the scaffold
-
-`@sewed/create` writes the wiring below into a new directory: shared contracts and slots, a clock worker, a main entry that spawns it and loads one window, the React bootstrap adapter, the Vite integration, and both compiler projects. Follow the [installation guide](installation.md) to use a GitHub release or the npm registry. From a Sewed checkout, you can also build the packages locally.
+## Run the starter
 
 ```sh
+npm create @sewed@1.0.1 my-app
+cd my-app
 pnpm install
-pnpm release:pack
-node packages/create/bin/create-sewed.mjs ../my-app --local-packages .artifacts
-pnpm --dir ../my-app install
-pnpm --dir ../my-app typecheck
-pnpm --dir ../my-app dev
+pnpm typecheck
+pnpm dev
 ```
 
-The local package directory must contain `@sewed/core`, `@sewed/react`, and `@sewed/vite` tarballs named for the same version as `@sewed/create`. Missing archives fail before the project is placed, leaving an existing empty destination intact. Paths are resolved from the command's working directory, including paths with spaces; use `--name` if the destination's name is not a valid package name. The generated app references the archives by absolute `file:` paths, so keep the package directory in place for subsequent installs.
+The window shows the worker’s counter. If the registry lacks this version, use the [release archives](installation.md#start-with-the-github-release).
 
 ## Read the application in this order
 

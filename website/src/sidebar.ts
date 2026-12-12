@@ -14,7 +14,9 @@ export const docsGroups: readonly DocGroup[] = [
     label: "Start",
     items: [
       { label: "Installation", slug: "installation" },
-      { label: "Getting started", slug: "getting-started" },
+      { label: "Electron walkthrough", slug: "getting-started" },
+      { label: "Electrobun walkthrough", slug: "electrobun" },
+      { label: "Desktop hosts", slug: "desktop-hosts" },
       { label: "API and lifecycle", slug: "api" },
     ],
   },
@@ -71,7 +73,6 @@ export const docsGroups: readonly DocGroup[] = [
     label: "Processes and distribution",
     items: [
       { label: "Utility processes", slug: "utility-processes" },
-      { label: "Desktop hosts (Electron and Electrobun)", slug: "desktop-hosts" },
       { label: "Remote resources", slug: "remote-resources" },
       { label: "Electron Forge", slug: "forge" },
     ],

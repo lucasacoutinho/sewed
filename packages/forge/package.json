@@ -1,8 +1,8 @@
 {
   "name": "@sewed/forge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Electron Forge bindings for Sewed: updates, crash reporting, and packaging configuration",
-  "homepage": "https://github.com/lucasacoutinho/sewed",
+  "homepage": "https://lucasacoutinho.github.io/sewed/",
   "bugs": {
     "url": "https://github.com/lucasacoutinho/sewed/issues"
   },
@@ -42,7 +42,7 @@
     "electron": "45.5.0"
   },
   "peerDependencies": {
-    "@sewed/core": "1.0.0",
+    "@sewed/core": "1.0.1",
     "effect": "4.1.7",
     "electron": ">=44"
   }

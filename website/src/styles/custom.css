@@ -5,9 +5,9 @@
 :root {
   --sl-font: var(--sw-font-sans);
   --sl-font-mono: var(--sw-font-mono);
-  --sl-font-headings: var(--sw-font-serif);
+  --sl-font-headings: var(--sw-font-sans);
   --sl-sidebar-width: 19rem;
-  --sl-nav-height: 4rem;
+  --sl-nav-height: 4.5rem;
   --sl-nav-pad-x: 2rem;
   --sl-nav-pad-y: 0;
   --sw-shell-max: 92rem;
@@ -74,15 +74,6 @@
   --sl-color-text-invert: var(--sw-bg);
 }
 
-/* Faint accent wash across the top of every docs page. */
-.page {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--sw-accent) 5%, transparent),
-    transparent 24rem
-  );
-}
-
 @media (min-width: 50rem) {
   .sidebar-pane {
     inset-inline-start: var(--sw-shell-gutter);
@@ -100,26 +91,23 @@
   }
 }
 
-/* Headings in the serif face, body in the sans. */
-.sl-markdown-content h1,
-.sl-markdown-content h2,
-.sl-markdown-content h3,
-.sl-markdown-content h4,
-.content-panel h1 {
-  font-family: var(--sw-font-serif);
-  letter-spacing: -0.01em;
+.header {
+  background: var(--sw-bg);
+}
+.content-panel h1,
+.sl-markdown-content h2 {
+  letter-spacing: -0.045em;
+  font-weight: 610;
+  line-height: 1.2;
 }
 .content-panel h1 {
-  font-weight: 500;
+  font-size: clamp(2rem, 3.5vw, 3rem);
 }
 .sl-markdown-content h2 {
-  font-weight: 500;
+  font-size: clamp(1.4rem, 2vw, 1.68rem);
 }
-/* Starlight wraps each heading with its anchor link in a flex row; the rule
-   belongs to the wrapper so the line spans the full column. */
 .sl-markdown-content .sl-heading-wrapper.level-h2 {
-  border-top: 1px solid var(--sw-hairline);
-  padding-top: 1.25rem;
+  margin-top: 2.25rem;
 }
 .sl-markdown-content h3,
 .sl-markdown-content h4 {
@@ -127,36 +115,40 @@
 }
 .sl-markdown-content code:not(:where(.expressive-code *)) {
   font-size: 0.85em;
-  border: 1px solid var(--sw-hairline);
   border-radius: var(--sw-radius-sm);
 }
-.sl-markdown-content table {
+.sl-markdown-content table,
+.sidebar-content .large,
+.sidebar-content summary .large {
   font-size: 0.9rem;
 }
-.sl-markdown-content th {
-  font-family: var(--sw-font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--sw-fg-3);
-  font-weight: 500;
-}
-
-/* Sidebar entries truncate instead of wrapping. */
-.sidebar-content a {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sidebar-content summary .large,
-.sidebar-content .large {
-  font-family: var(--sw-font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--sw-fg-3);
-  font-weight: 500;
+.sidebar-content .large,
+.sidebar-content summary .large {
+  font-weight: 620;
+  color: var(--sw-fg-1);
 }
 .sidebar-content a[aria-current="page"] {
+  color: var(--sw-accent-deep);
+  background: var(--sw-accent-12);
   font-weight: 500;
+}
+.sl-markdown-content .expressive-code .frame.is-terminal:not(.has-title) .header {
+  display: none;
+}
+.sl-markdown-content .expressive-code .frame.is-terminal:not(.has-title) pre {
+  border-radius: var(--sw-radius-md);
+}
+.sl-markdown-content .expressive-code pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sl-markdown-content li a code,
+.sl-markdown-content .sl-heading-wrapper h2 code {
+  background: none;
+  padding: 0;
+}
+@media (min-width: 65rem) {
+  :root {
+    --sl-sidebar-width: 17.5rem;
+  }
 }

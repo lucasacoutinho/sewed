@@ -1,8 +1,8 @@
 {
   "name": "@sewed/vite",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Vite development and production builds for Sewed desktop applications",
-  "homepage": "https://github.com/lucasacoutinho/sewed",
+  "homepage": "https://lucasacoutinho.github.io/sewed/",
   "bugs": {
     "url": "https://github.com/lucasacoutinho/sewed/issues"
   },

@@ -1,6 +1,6 @@
 # API reference
 
-Generated from the built declaration files by `scripts/api-reference.mjs`. Run `pnpm docs:reference` to refresh it. Inline import types use their module name when it is a valid identifier. Declarations keep their original names, followed by any public export aliases; constructor result aliases keep their declared form.
+Find an entry point and choose a module to see its exported types and functions. Each declaration lists its public aliases.
 
 ## `@sewed/core`
 

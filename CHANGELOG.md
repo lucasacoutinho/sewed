@@ -1,6 +1,10 @@
 # Changelog
 
-What each wave of work added, newest first. The guides under `docs/` describe how the library behaves now; this file is the dated record.
+## 1.0.1 (2026-12-12)
+
+- The Electrobun starter now builds its worker and renderer, uses the correct Vite root and follows the system theme through CSS. Packed consumer checks build both starters.
+- Added separate [Electron](docs/getting-started.md) and [Electrobun](docs/electrobun.md) walkthroughs and a [Markdown index](https://lucasacoutinho.github.io/sewed/llms.txt) for agents.
+- Updated Effect to 4.1.7 across both hosts, adapters and starters. Also updated the React Vite plugin, Node and React types, Astro and Starlight in [#12](https://github.com/lucasacoutinho/sewed/pull/12).
 
 ## 1.0.0 (2026-12-12)
 

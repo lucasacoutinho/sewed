@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 
 /** @type {ReadonlyMap<string, ReadonlySet<string>>} */
 const files = new Map([
+  ["electrobun.md", new Set(["src/main/app.ts"])],
   [
     "getting-started.md",
     new Set([

@@ -1,14 +1,29 @@
 # Sewed
 
-Build Electron and Electrobun applications with [Effect](https://effect.website) v4. Start with the [installation guide](docs/installation.md) and [desktop host API](docs/desktop-hosts.md).
+Build Electron and Electrobun apps with TypeScript and [Effect](https://effect.website). Write the window and worker code against [one desktop API](docs/desktop-hosts.md). Each window can call only the services you bind to it.
 
-Electron gives you `ipcMain`, `ipcRenderer`, manual preload scripts, and global event listeners whose cleanup you track yourself. Sewed replaces those with Effect scopes, typed RPC bindings over private `MessagePort` channels, and data-driven native policies you can test in Node without starting Electron.
+[Documentation](https://lucasacoutinho.github.io/sewed/) · [API reference](https://lucasacoutinho.github.io/sewed/reference/) · [Markdown for agents](https://lucasacoutinho.github.io/sewed/llms.txt)
 
-Sewed 1.0 targets Effect 4.1.6, Electron 45 (`>=41 <46`) and Electrobun 2.x. Unit tests, packed consumer checks, and Electron Forge packaging run in CI on Linux, macOS, and Windows. Deep native-surface verification runs on Linux.
+## Quick start
 
-## Example
+Use Node 24 or later and pnpm 11. Electrobun also needs Bun. Choose a starter below. If npm lacks version 1.0.1, [use the release archives](docs/installation.md#start-with-the-github-release).
 
-Main owns every native resource and decides which running owners each window, worker, or utility process can reach:
+| Host       | Create an app                                            | Walkthrough                                                          |
+| ---------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| Electron   | `npm create @sewed@1.0.1 my-app`                         | [Connect a worker to a window](docs/getting-started.md)              |
+| Electrobun | `npm create @sewed@1.0.1 my-app -- --runtime electrobun` | [Run the app with Bun and build a native bundle](docs/electrobun.md) |
+
+```sh
+cd my-app
+pnpm install
+pnpm dev
+```
+
+For an existing app, see [installation](docs/installation.md#add-sewed-to-an-existing-app). Sewed 1.0.1 uses Effect 4.1.7 and supports Electron 41 through 45 and Electrobun 2.x.
+
+## Electron example
+
+The main process opens a window and gives it a clock, window controls and the native theme.
 
 ```ts
 import { Effect } from "effect";
@@ -38,6 +53,10 @@ App.run(
       Effect.provide(WindowControls.native(window)),
     );
 
+    const url = new URL(
+      process.env.SEWED_RENDERER_URL ?? "../renderer/index.html",
+      import.meta.url,
+    );
     yield* window.webContents.load(Renderer.entry(url, { bindings }), {
       bindings: [
         Binding.to(Clock, clock),
@@ -62,22 +81,6 @@ Operations carry their runtime requirement in the type system (`MainContext`, `W
 
 Transport and native failures use `SewedError` codes `Startup`, `Protocol`, `Native`, `Closed`, `Limit`, and `Unknown`, with the original cause preserved. `Unknown` means the request left the client without a usable reply, so do not automatically retry side-effecting calls on `Unknown`. Native rules for permissions, navigation, cookies, certificates, and clipboard access are plain data and Effect deciders that run in Node tests via `@sewed/core/testing` and `memory` capability layers.
 
-## Quick start
-
-Packages ship as packed tarballs on [GitHub Releases](https://github.com/lucasacoutinho/sewed/releases), or you can pack and scaffold straight from a local checkout. Requires Node 24+ and pnpm 11.
-
-```sh
-pnpm install
-pnpm release:pack
-node packages/create/bin/create-sewed.mjs ../my-app --local-packages .artifacts
-pnpm --dir ../my-app install
-pnpm --dir ../my-app dev
-```
-
-When npm has all matching 1.0.0 packages, use `npx @sewed/create@1.0.0 my-app` for registry dependencies. For Electrobun, use the corrected CLI from this branch with `--runtime electrobun`. The [installation guide](https://lucasacoutinho.github.io/sewed/installation/) covers both starters.
-
-`--local-packages` wires the scaffold to the `.tgz` files in `.artifacts` using absolute `file:` paths, so keep `.artifacts` in place for later installs. See [the application walkthrough](docs/getting-started.md) for a file-by-file tour of the generated app.
-
 ## Packages
 
 | Package             | Role                                                                                                                                                            |
@@ -86,15 +89,15 @@ When npm has all matching 1.0.0 packages, use `npx @sewed/create@1.0.0 my-app` f
 | `@sewed/electron`   | Electron host runner (`run`) and Chromium-only APIs typed with `ElectronContext`                                                                                |
 | `@sewed/electrobun` | Electrobun 2.x host runner (`run`), authenticated binary loopback bridge, Vite aliases, and Electrobun-only APIs typed with `ElectrobunContext`                 |
 | `@sewed/react`      | `mount`, `useClient`, `useCapability`, `useAction`, `useStream`, and `useResource`                                                                              |
-| `@sewed/vite`       | Vite dev server integration with Electron restarts and React Fast Refresh                                                                                       |
+| `@sewed/vite`       | Vite development integration for Electron and Electrobun with React Fast Refresh                                                                                |
 | `@sewed/devtools`   | Headless scoped diagnostic snapshots and Effect tracing                                                                                                         |
 | `@sewed/forge`      | Electron Forge config helper (`makeConfig`), auto-updater, and crash reporting                                                                                  |
-| `@sewed/mcp`        | Baked-in Model Context Protocol servers over Streamable HTTP and stdio, built on `effect/ai`                                                                    |
-| `@sewed/create`     | Project scaffold with a worker, window, theme capability, and Vite setup                                                                                        |
+| `@sewed/mcp`        | Model Context Protocol servers over Streamable HTTP and stdio, built on `effect/ai`                                                                             |
+| `@sewed/create`     | Electron and Electrobun starters with a worker, a React window and Vite                                                                                         |
 
 ## Documentation
 
-- Getting started: [application walkthrough](docs/getting-started.md), [API guide](docs/api.md)
+- Getting started: [installation](docs/installation.md), [Electron](docs/getting-started.md), [Electrobun](docs/electrobun.md), [API guide](docs/api.md)
 - Runtime model: [native decisions and policies](docs/native-policy.md), [binding composition](docs/binding-composition.md), [worker dependencies](docs/worker-bindings.md), [stream transport](docs/transport.md), [binary streams](docs/binary-streams.md)
 - Surfaces and tooling: [desktop hosts (Electron and Electrobun)](docs/desktop-hosts.md), [Electron coverage plan](docs/electron-coverage.md), [testing](docs/testing.md), [Vite integration](docs/development.md), [Electron Forge](docs/forge.md), [headless DevTools](docs/devtools.md), [MCP servers](docs/mcp.md)
 - Reference: [generated API reference](docs/reference.md), [changelog](CHANGELOG.md)

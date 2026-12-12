@@ -1,6 +1,6 @@
 # @sewed/electrobun
 
-Electrobun 2.x host runtime for [Sewed](../../README.md).
+Electrobun 2.x host runtime for [Sewed](../../README.md). [Create an Electrobun project](https://lucasacoutinho.github.io/sewed/installation/#start-an-electrobun-project) and follow the [Electrobun walkthrough](https://lucasacoutinho.github.io/sewed/electrobun/) to run the worker and build the app.
 
 Write your application once against `@sewed/core/desktop`, `@sewed/core`, and `@sewed/react`, then boot it inside an Electrobun main entrypoint:
 

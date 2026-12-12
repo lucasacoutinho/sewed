@@ -17,7 +17,9 @@ const columns: readonly FooterColumn[] = [
     heading: "Docs",
     links: [
       { label: "Installation", href: "/installation/" },
-      { label: "Getting started", href: "/getting-started/" },
+      { label: "Electron walkthrough", href: "/getting-started/" },
+      { label: "Electrobun walkthrough", href: "/electrobun/" },
+      { label: "Desktop hosts", href: "/desktop-hosts/" },
       { label: "API and lifecycle", href: "/api/" },
       { label: "API reference", href: "/reference/" },
       { label: "Electron coverage", href: "/electron-coverage/" },
@@ -29,6 +31,7 @@ const columns: readonly FooterColumn[] = [
       { label: "GitHub", href: repository },
       { label: "Electron Forge", href: "/forge/" },
       { label: "Testing", href: "/testing/" },
+      { label: "Markdown for agents", href: "/llms.txt" },
       { label: "Origin", href: "/upstream/" },
     ],
   },
@@ -42,7 +45,7 @@ const columns: readonly FooterColumn[] = [
       <p class="sw-footer__tag">
         Build Electron and Electrobun apps with Effect and TypeScript.
       </p>
-      <div class="sw-footer__copy">Apache-2.0 · © 2026 Lucas Coutinho</div>
+      <div class="sw-footer__copy"><a href={repository + "/blob/main/LICENSE"}>Apache-2.0</a> © 2026 Lucas Coutinho</div>
     </div>
     {
       columns.map((column) => (
@@ -105,15 +108,12 @@ const columns: readonly FooterColumn[] = [
   }
   .sw-footer__copy {
     margin-top: 16px;
-    font-family: var(--sw-font-mono);
-    font-size: 11px;
+    font-size: 14px;
     color: var(--sw-fg-4);
   }
   .sw-footer__heading {
-    font-family: var(--sw-font-mono);
-    font-size: 11px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    font-size: 14px;
+    font-weight: 600;
     color: var(--sw-fg-4);
     margin-bottom: 12px;
   }
