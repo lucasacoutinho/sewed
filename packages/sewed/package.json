@@ -1,6 +1,6 @@
 {
   "name": "@sewed/core",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Typed desktop applications with Effect, Electron and Electrobun",
   "homepage": "https://lucasacoutinho.github.io/sewed/",
   "bugs": {

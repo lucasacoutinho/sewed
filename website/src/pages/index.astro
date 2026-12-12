@@ -115,7 +115,7 @@ const chapters = [
         {hosts.map(({ name }, i) => <button type="button" aria-controls={name} aria-pressed={i === 0 ? "true" : "false"}>{name}</button>)}
       </div>
       <p class="requirements">Use Node.js 24 or later. Electrobun also requires Bun.</p>
-      <p class="requirements"><a href={href("/installation/#use-the-npm-registry")}>Sewed {version} is pending on npm.</a></p>
+      <p class="requirements"><a href={href("/installation/#use-the-npm-registry")}>Check npm availability for Sewed {version}</a></p>
     </div>
     {hosts.map(({name,guide,runtime,runner},i) => (
       <div id={name} hidden={i !== 0}>

@@ -8,12 +8,12 @@ Build Electron and Electrobun apps with TypeScript and [Effect](https://effect.w
 
 Use Node.js 24 or later. Choose your package manager to create an Electron app, or follow the [Electrobun instructions](docs/installation.md#start-an-electrobun-project) to use Bun and a native webview.
 
-Sewed 1.0.1 is pending publication on public npm. The version pin keeps these commands from installing the prototype.
+Check that npm has this release with `npm view @sewed/create@1.1.0 version`. The commands below pin the version to avoid installing an older prototype.
 
 ### npm
 
 ```sh
-npm create @sewed@1.0.1 my-app
+npm create @sewed@1.1.0 my-app
 cd my-app
 npm install
 npm run dev
@@ -22,7 +22,7 @@ npm run dev
 ### pnpm
 
 ```sh
-pnpm dlx @sewed/create@1.0.1 my-app
+pnpm dlx @sewed/create@1.1.0 my-app
 cd my-app
 pnpm install
 pnpm run dev
@@ -31,7 +31,7 @@ pnpm run dev
 ### Bun
 
 ```sh
-bunx @sewed/create@1.0.1 my-app
+bunx @sewed/create@1.1.0 my-app
 cd my-app
 bun install
 bun run dev
@@ -39,7 +39,7 @@ bun run dev
 
 [How Sewed works](docs/overview.md) · [Electron walkthrough](docs/getting-started.md) · [Electrobun walkthrough](docs/electrobun.md)
 
-Sewed 1.0.1 uses Effect 4.1.7 and supports Electron 41 through 45 and Electrobun 2.x.
+Sewed 1.1.0 uses Effect 4.2.1 and supports Electron 41 through 45 and Electrobun 2.x.
 
 ## Electron example
 

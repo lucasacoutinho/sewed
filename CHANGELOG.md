@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 (2026-12-12)
+
+- Electrobun apps can now call `checkAot(appDir)` and `buildAot(appDir, options)`. The existing single-object calls still work. The [Electrobun AOT guide](docs/desktop-hosts.md#aot-compilation-for-electrobun) covers the build modes.
+- The starter uses your package manager for its scripts and setup instructions. The [installation guide](docs/installation.md) includes npm, pnpm and Bun commands for both desktop hosts.
+- Closing an Electrobun driver during startup prevents callers from receiving a stale loopback port. A failed tray menu replacement keeps the previous commands active.
+- Protocol handlers share request limits and cleanup. Renderer and worker diagnostics ignore late acknowledgements after shutdown. React runtime listeners receive a single notification when a connection closes.
+- The homepage and documentation share navigation. The guides include Mermaid diagrams and a searchable API reference.
+- Update all `@sewed/*` packages together and pin Effect to `4.2.1`. The Electron starter uses Electron `45.7.0` and Vite `8.4.2`.
+
 ## 1.0.1 (2026-12-12)
 
 - The Electrobun starter now builds its worker and renderer, uses the correct Vite root and follows the system theme through CSS. Packed consumer checks build both starters.
