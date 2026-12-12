@@ -1,6 +1,6 @@
 # @sewed/create
 
-Create an app with a React window, a worker and Vite. Choose one host.
+Create an app with a React window, a worker and Vite. Start with the [GitHub release archives](https://lucasacoutinho.github.io/sewed/installation/#start-with-the-github-release). If your registry has all matching 1.0.1 packages, you can also use the scoped initializer.
 
 ```sh
 # Electron

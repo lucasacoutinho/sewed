@@ -4,12 +4,13 @@ Run a Bun main process, a clock worker and a React window with Electrobun 2.x. M
 
 ## Run the starter
 
-Install Node 24 or later, pnpm 11 and Bun. If the registry lacks this version, use the [release archives](installation.md#start-with-the-github-release).
+Install Node 24 or later and pnpm 11 plus Bun. [Download the v1.0.1 archives](installation.md#start-with-the-github-release), then run these commands from the directory that contains `sewed-packages`.
 
 ```sh wrap
-npm create @sewed@1.0.1 my-bun-app -- --runtime electrobun
+npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-bun-app --runtime electrobun --local-packages ./sewed-packages
 cd my-bun-app
 pnpm install
+pnpm typecheck
 pnpm dev
 ```
 

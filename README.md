@@ -6,20 +6,23 @@ Build Electron and Electrobun apps with TypeScript and [Effect](https://effect.w
 
 ## Quick start
 
-Use Node 24 or later and pnpm 11. Electrobun also needs Bun. Choose a starter below. If npm lacks version 1.0.1, [use the release archives](docs/installation.md#start-with-the-github-release).
+Sewed 1.0.1 is available on [GitHub](https://github.com/lucasacoutinho/sewed/releases/tag/v1.0.1). Use Node 24 or later and pnpm 11. Electrobun also needs Bun.
 
-| Host       | Create an app                                            | Walkthrough                                                          |
-| ---------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
-| Electron   | `npm create @sewed@1.0.1 my-app`                         | [Connect a worker to a window](docs/getting-started.md)              |
-| Electrobun | `npm create @sewed@1.0.1 my-app -- --runtime electrobun` | [Run the app with Bun and build a native bundle](docs/electrobun.md) |
+- [Create an Electron app](docs/installation.md#start-an-electron-project) and [connect a worker to the window](docs/getting-started.md).
+- [Create an Electrobun app](docs/installation.md#start-an-electrobun-project) and [build a native bundle](docs/electrobun.md).
+- [Install with npm in an existing app](docs/installation.md#add-sewed-to-an-existing-app) using the public release URLs.
+
+For a new project, download the packages once with the GitHub CLI or [save the archives manually](docs/installation.md#start-with-the-github-release). This example creates an Electron app. Add `--runtime electrobun` to the `npx` command to use Bun.
 
 ```sh
+gh release download v1.0.1 --repo lucasacoutinho/sewed --pattern '*.tgz' --dir sewed-packages
+npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
 cd my-app
 pnpm install
 pnpm dev
 ```
 
-For an existing app, see [installation](docs/installation.md#add-sewed-to-an-existing-app). Sewed 1.0.1 uses Effect 4.1.7 and supports Electron 41 through 45 and Electrobun 2.x.
+Keep `sewed-packages` in place for reinstalls. Sewed 1.0.1 uses Effect 4.1.7 and supports Electron 41 through 45 and Electrobun 2.x.
 
 ## Electron example
 

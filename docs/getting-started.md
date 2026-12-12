@@ -4,15 +4,17 @@ Build an Electron app with one worker, one window and a clock stream in React. F
 
 ## Run the starter
 
-```sh
-npm create @sewed@1.0.1 my-app
+Install Node 24 or later and pnpm 11. [Download the v1.0.1 archives](installation.md#start-with-the-github-release), then run these commands from the directory that contains `sewed-packages`.
+
+```sh wrap
+npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
 cd my-app
 pnpm install
 pnpm typecheck
 pnpm dev
 ```
 
-The window shows the worker’s counter. If the registry lacks this version, use the [release archives](installation.md#start-with-the-github-release).
+The window shows the worker’s counter.
 
 ## Read the application in this order
 
