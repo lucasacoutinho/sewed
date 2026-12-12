@@ -1,6 +1,6 @@
-# Desktop surfaces
+# Theme, notifications and system services
 
-Use desktop capabilities to connect your application to the operating system. The same contract lets main perform an operation directly, a bound renderer call it, and a Node test exercise it in memory.
+A window can read the native theme, show a notification or use the clipboard through a binding. Main chooses the operations and policy. You can run the same contract against a memory layer in a [Node test](testing.md).
 
 Each capability has a `native` layer for main, a `client` layer for bindings, and a `memory` layer for tests. The native and memory layers apply the selected policy. `Capability.serve` turns the layer you provide into an owner that other runtimes can call.
 

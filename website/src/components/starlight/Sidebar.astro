@@ -1,0 +1,39 @@
+---
+import Sidebar from "@astrojs/starlight/components/Sidebar.astro";
+import { getCollection } from "astro:content";
+import { href } from "../../paths.ts";
+import { entries, referenceTitle } from "../../reference.ts";
+
+const {id,entry} = Astro.locals.starlightRoute;
+const reference = id === "reference" || id.startsWith("reference/");
+const active = referenceTitle(entry.data.title).path;
+const modules = reference
+  ? (await getCollection("docs", ({id}) => id.startsWith("reference/")))
+      .map((page) => ({id:page.id,...referenceTitle(page.data.title)}))
+      .sort((a,b) => a.module.localeCompare(b.module))
+  : [];
+---
+<nav class="section-links" aria-label="Documentation sections">
+  <a href={href("/overview/")} aria-current={!reference ? "true" : undefined}>
+    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 5Q6 2 2 4v12q4-2 8 1 4-3 8-1V4q-4-2-8 1v12"/></svg>
+    Guides
+  </a>
+  <a href={href("/reference/")} aria-current={reference ? "true" : undefined}>
+    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3C3 3 8 10 2 10c6 0 1 7 6 7m4 0c5 0 0-7 6-7-6 0-1-7-6-7"/></svg>
+    API reference
+  </a>
+</nav>
+{reference ? (
+  <nav class="modules" aria-label="API entry points">
+    {Object.keys(entries).map((path) => {
+      const items = modules.filter((page) => page.path === path);
+      if (items.length === 1 && !items[0].module) {
+        return <a href={href(`/${items[0].id}/`)} aria-current={id === items[0].id ? "page" : undefined}>{path}</a>
+      }
+      return <details open={active === path}>
+        <summary>{path}</summary>
+        {items.map((item) => <a href={href(`/${item.id}/`)} aria-current={id === item.id ? "page" : undefined}>{item.module}</a>)}
+      </details>
+    })}
+  </nav>
+) : <Sidebar />}

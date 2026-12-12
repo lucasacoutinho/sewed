@@ -1,6 +1,6 @@
-# Platform-specific surfaces
+# Platform-specific APIs
 
-Add platform features such as system preferences, a dock, or a Touch Bar through `@sewed/core/main`. The APIs share types across platforms, so your application can compile once.
+The Dock, Touch Bar and some system preferences depend on the operating system. The shared types let you compile the application once. Check platform availability before calling an operation.
 
 Availability follows Electron. An unsupported operation fails with `Native`, which you can handle where you choose the feature's fallback.
 

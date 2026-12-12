@@ -1,6 +1,6 @@
-# Browser session isolation
+# Isolate browser sessions
 
-Keep account data and previews separate by choosing a session for each window. Windows using the same session share its cookies and origin storage; different sessions keep those stores apart.
+Choose the session when you create each window. Windows using the same session share cookies and origin storage. Use separate sessions for different accounts or for a preview that should start empty.
 
 ```ts
 import { Effect } from "effect";

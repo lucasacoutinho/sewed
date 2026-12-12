@@ -1,6 +1,6 @@
-# @sewed/devtools
+# Trace calls with @sewed/devtools
 
-See which owners are running, where calls go, and how work moves through your application with `@sewed/devtools`. This optional package collects diagnostic snapshots and Effect traces.
+Use `@sewed/devtools` to connect an Effect trace to the owner that handled a request. The package collects snapshots and spans. You supply the viewer or exporter.
 
 DevTools is headless. You can read snapshots, log changes, or connect Effect tracing to your development tools. The collector follows its Effect scope.
 

@@ -1,6 +1,6 @@
-# The decision model
+# Decide how to handle native events
 
-Electron asks your application to make decisions: can a window close, can a page navigate, or can an origin use the camera? Sewed gives those decisions a common model so separate features can contribute their own rules.
+When a window asks to close, your app might need to check for unsaved changes. When a page requests the camera, you might need to check its origin. Sewed routes each question to the object that owns the event.
 
 A **decidable** describes the question and how answers combine. A **decider** supplies an answer. Install the decider on the event's **owner** for an Effect scope, and its rule stays active for that scope. This guide explains the model used throughout the native APIs.
 
@@ -20,15 +20,11 @@ about the question that does not depend on who answers it:
 | `timing`      | `"sync"` when Electron needs the answer inside its own callback              |
 | `composition` | how several deciders combine: `first`, `restrictive`, or `chain`             |
 
-A declaration is inert. Importing `Decidables` creates no native object, installs nothing, and reads
-the same in main, in a renderer bundle, and in a Node test. `Decision.decidable` is public, but a
-decidable declared outside the catalog has no native event behind it: Sewed resolves the catalog's
-and nothing else. Through `decide`, one you declare yourself installs cleanly and is never
-consulted; through a session's `intercept` it is refused outright, since a request stage with no
-native listener behind it could never be resolved at all. So declaring your own is for a test
-against a [stand-in](testing.md): `Testing.owner` and `Testing.contents` install and answer one, and
-`Testing.requests` refuses it with `Protocol` exactly as the real `intercept` does, because its door
-is the production door. No real owner ever answers one.
+Importing `Decidables` creates no native objects or listeners. You can use the same declarations in main, a renderer bundle or a Node test.
+
+Use a catalog entry for a native event. If you create your own question with `Decision.decidable`, a native owner can accept a rule through `decide`, but no native event will trigger it. Session `intercept` rejects a custom request stage with `Protocol`.
+
+To test a custom question, use `Testing.owner` or `Testing.contents`. Both let you install and resolve it. `Testing.requests` uses the production interception checks, so it rejects the same custom request stages. See [testing](testing.md).
 
 ## Owners
 

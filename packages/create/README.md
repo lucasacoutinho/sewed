@@ -1,16 +1,43 @@
 # @sewed/create
 
-Create an app with a React window, a worker and Vite. Start with the [GitHub release archives](https://lucasacoutinho.github.io/sewed/installation/#start-with-the-github-release). If your registry has all matching 1.0.1 packages, you can also use the scoped initializer.
+Create an app with a React window, a worker and Vite.
+
+Use Node.js 24 or later and npm, pnpm 11 or Bun. Download the [1.0.1 release archives](https://github.com/lucasacoutinho/sewed/releases/tag/v1.0.1) into `sewed-packages` with the GitHub CLI or save them there manually.
 
 ```sh
-# Electron
-npm create @sewed@1.0.1 my-app
-
-# Electrobun
-npm create @sewed@1.0.1 my-bun-app -- --runtime electrobun
+gh release download v1.0.1 -R lucasacoutinho/sewed -p '*.tgz' -D sewed-packages
 ```
 
-Run `pnpm install` and `pnpm dev` inside the app. Follow the [installation guide](https://lucasacoutinho.github.io/sewed/installation/) for v1. Choose the [Electron walkthrough](https://lucasacoutinho.github.io/sewed/getting-started/) or the [Electrobun walkthrough](https://lucasacoutinho.github.io/sewed/electrobun/).
+Choose one set of commands to create an Electron app. For Electrobun, install Bun and add `--runtime electrobun` after `my-app` on the first line.
+
+### npm
+
+```sh
+npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
+cd my-app
+npm install
+npm run dev
+```
+
+### pnpm
+
+```sh
+pnpm dlx "$PWD/sewed-packages/sewed-create-1.0.1.tgz" my-app --local-packages ./sewed-packages
+cd my-app
+pnpm install
+pnpm run dev
+```
+
+### Bun
+
+```sh
+bunx --package "$PWD/sewed-packages/sewed-create-1.0.1.tgz" create-sewed my-app --local-packages ./sewed-packages
+cd my-app
+bun install
+bun run dev
+```
+
+Keep `sewed-packages` in place for reinstalls. Follow the [installation guide](https://lucasacoutinho.github.io/sewed/installation/) for v1. Choose the [Electron walkthrough](https://lucasacoutinho.github.io/sewed/getting-started/) or the [Electrobun walkthrough](https://lucasacoutinho.github.io/sewed/electrobun/).
 
 ## From a local checkout
 

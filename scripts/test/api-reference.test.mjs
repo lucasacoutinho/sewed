@@ -32,6 +32,16 @@ test("the API reference covers every typed public package entry", () => {
   }
 });
 
+test("a note for a removed export fails before replacing the accepted reference", () => {
+  fixture(({ root, run }) => {
+    writeFileSync(join(root, "packages/fixture/lib/index.d.ts"), "export type Renamed = string;\n");
+    const result = run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Unknown reference exports: fixture:Value/);
+    assert.equal(readFileSync(join(root, "docs/reference.md"), "utf8"), "Accepted reference\n");
+  });
+});
+
 test("reference generation preserves the existing guide when formatting fails", () => {
   fixture(({ root, run }) => {
     const file = join(root, "docs/reference.md");
@@ -116,6 +126,7 @@ test("reference generation and checking own their paths when called from another
       assert.equal(readFileSync(join(elsewhere, "docs/reference.md"), "utf8"), "Keep this guide\n");
       const output = readFileSync(join(root, "docs/reference.md"), "utf8");
       assert.match(output, /## `fixture`/);
+      assert.match(output, /### `Value`\n\nA fixture value\.\n\n```ts/);
       assert.match(output, /type Value = string/);
       execFileSync(process.execPath, [script, "--check"], { cwd: elsewhere, encoding: "utf8" });
       writeFileSync(join(root, "docs/reference.md"), "Stale reference\n");
@@ -200,6 +211,10 @@ function fixture(runTest) {
     mkdirSync(join(root, "scripts/internal"), { recursive: true });
     for (const file of ["api-reference.mjs", "internal/package-manifest.mjs"])
       cpSync(join(workspace, "scripts", file), join(root, "scripts", file));
+    writeFileSync(
+      join(root, "scripts/internal/reference-notes.mjs"),
+      'export const referenceNotes = new Map([["fixture:Value", ["A fixture value."]]]);\n',
+    );
     mkdirSync(join(root, "docs"));
     writeFileSync(join(root, "docs/reference.md"), "Accepted reference\n");
     writeFileSync(

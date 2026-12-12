@@ -1,75 +1,125 @@
-# Install Sewed
+# Installation
 
-For a new app, choose [Electron](#start-an-electron-project) or [Electrobun](#start-an-electrobun-project). Both starters include a React window, a clock worker and Vite. Use Node 24 or later, pnpm 11 and a new or empty directory. Electrobun also needs Bun. For an app you already have, [install the host packages directly](#add-sewed-to-an-existing-app).
+Choose **Electron** for a Chromium window or **Electrobun** for a Bun process and a native webview. Both starters open a React window and stream a counter from a worker.
+
+Already have a project? [Add Sewed to an existing app](#add-sewed-to-an-existing-app).
+
+## Before you start
+
+- Install Node.js 24 or later. The starter uses Node even when you choose Bun as your package manager.
+- Use npm, pnpm 11 or Bun. Install Bun for the Electrobun host regardless of your package manager.
+- Pick an empty project directory. Run the commands in a POSIX shell such as Bash or zsh.
 
 ## Start with the GitHub release
 
-Download the nine `.tgz` archives from [v1.0.1](https://github.com/lucasacoutinho/sewed/releases/tag/v1.0.1) into `sewed-packages`. If you use the GitHub CLI, run this command in the directory where you want to create the project.
+Sewed 1.0.1 ships as [nine release archives](https://github.com/lucasacoutinho/sewed/releases/tag/v1.0.1). Download them into a folder called `sewed-packages`. If you have the GitHub CLI, one command downloads them all.
 
 ```sh wrap
-gh release download v1.0.1 --repo lucasacoutinho/sewed --pattern '*.tgz' --dir sewed-packages
+gh release download v1.0.1 -R lucasacoutinho/sewed -p '*.tgz' -D sewed-packages
 ```
 
-Keep the archives in place. The starter writes absolute `file:` paths to `package.json`. For a project you plan to share, use the [release URLs](#add-sewed-to-an-existing-app) for each Sewed dependency.
+Keep this folder in place. The generated project records the absolute path to each archive. For a shared project, use [release URLs](#add-sewed-to-an-existing-app) so teammates can install the same versions.
 
 ## Start an Electron project
 
-[Download the archives](#start-with-the-github-release) first. Run these commands next to the `sewed-packages` directory.
+Run this in the directory that contains `sewed-packages`. The starter creates `my-app`.
 
-```sh wrap
+```sh title="npm"
 npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
 cd my-app
-pnpm install
-pnpm typecheck
-pnpm dev
+npm install
+npm run dev
 ```
 
-The [Electron walkthrough](getting-started.md) shows how to connect the worker to the window.
+```sh title="pnpm"
+pnpm dlx "$PWD/sewed-packages/sewed-create-1.0.1.tgz" my-app --local-packages ./sewed-packages
+cd my-app
+pnpm install
+pnpm run dev
+```
+
+```sh title="bun"
+bunx --package "$PWD/sewed-packages/sewed-create-1.0.1.tgz" create-sewed my-app --local-packages ./sewed-packages
+cd my-app
+bun install
+bun run dev
+```
+
+When the window opens, look for **Worker ticks**. [Connect the worker to the window](getting-started.md) to see how each tick reaches React.
 
 ## Start an Electrobun project
 
-[Download the archives](#start-with-the-github-release) first. Run these commands next to the `sewed-packages` directory.
+The `--runtime electrobun` flag selects the Bun entry point and writes `electrobun.config.ts`.
 
-```sh wrap
+```sh title="npm"
 npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-bun-app --runtime electrobun --local-packages ./sewed-packages
 cd my-bun-app
-pnpm install
-pnpm typecheck
-pnpm dev
+npm install
+npm run dev
 ```
 
-Follow the [Electrobun walkthrough](electrobun.md) to change the clock and build a native bundle.
+```sh title="pnpm"
+pnpm dlx "$PWD/sewed-packages/sewed-create-1.0.1.tgz" my-bun-app --runtime electrobun --local-packages ./sewed-packages
+cd my-bun-app
+pnpm install
+pnpm run dev
+```
+
+```sh title="bun"
+bunx --package "$PWD/sewed-packages/sewed-create-1.0.1.tgz" create-sewed my-bun-app --runtime electrobun --local-packages ./sewed-packages
+cd my-bun-app
+bun install
+bun run dev
+```
+
+Open [the Electrobun walkthrough](electrobun.md) to change the clock and build a native bundle.
 
 ## Add Sewed to an existing app
 
-npm can install Sewed straight from GitHub. Install one host with `@sewed/core` and its exact Effect peer. Import shared APIs from `@sewed/core/desktop` and the host runner from the package you chose.
+Install the core, one host and the matching Effect version. These commands fetch Sewed directly from the public GitHub release. They work without a local archive directory.
 
 ### Electron
 
-```sh wrap
-npm install --save-exact effect@4.1.7 https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-core-1.0.1.tgz https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-electron-1.0.1.tgz
-npm install --save-dev --save-exact electron@45.5.0
+```sh title="npm"
+npm install -E effect@4.1.7 https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-core-1.0.1.tgz https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-electron-1.0.1.tgz
+npm install -D -E electron@45.5.0
+```
+
+```sh title="pnpm"
+pnpm add -E effect@4.1.7 https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-core-1.0.1.tgz https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-electron-1.0.1.tgz
+pnpm add -D -E electron@45.5.0
+```
+
+```sh title="bun"
+bun add -E effect@4.1.7 https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-core-1.0.1.tgz https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-electron-1.0.1.tgz
+bun add -D -E electron@45.5.0
 ```
 
 ### Electrobun
 
-```sh wrap
-npm install --save-exact effect@4.1.7 https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-core-1.0.1.tgz https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-electrobun-1.0.1.tgz
-npm install --save-dev electrobun@^2.0.8
+```sh title="npm"
+npm install -E effect@4.1.7 https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-core-1.0.1.tgz https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-electrobun-1.0.1.tgz
+npm install -D -E electrobun@2.0.8
 ```
 
-See [desktop hosts](desktop-hosts.md) for the same window program running on both hosts.
+```sh title="pnpm"
+pnpm add -E effect@4.1.7 https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-core-1.0.1.tgz https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-electrobun-1.0.1.tgz
+pnpm add -D -E electrobun@2.0.8
+```
+
+```sh title="bun"
+bun add -E effect@4.1.7 https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-core-1.0.1.tgz https://github.com/lucasacoutinho/sewed/releases/download/v1.0.1/sewed-electrobun-1.0.1.tgz
+bun add -D -E electrobun@2.0.8
+```
+
+Import window and worker operations from `@sewed/core/desktop`. Import `run` from the host package. The [desktop hosts guide](desktop-hosts.md) shows both entry points for the same program.
 
 ## Use the npm registry
 
-Sewed 1.0.1 is available on GitHub. If your registry only lists prototype versions, use the commands above. Check with `npm view @sewed/create@1.0.1 version` before using the shorter commands below. All Sewed dependencies in your project must come from the same release.
+Check that your registry offers the same version of `@sewed/create`, `@sewed/core`, `@sewed/vite`, `@sewed/react` and your host before switching to package names. If it only lists prototype releases or returns `ETARGET`, use the [GitHub release](#start-with-the-github-release).
 
-```sh wrap
-# Electron
-npm create @sewed@1.0.1 my-app
+## Troubleshooting
 
-# Electrobun
-npm create @sewed@1.0.1 my-bun-app -- --runtime electrobun
-```
-
-The first `--` passes the runtime choice through npm to the starter.
+- **Archive not found**. From the parent directory, check that `sewed-packages/sewed-create-1.0.1.tgz` exists. Keep `"$PWD"` in the pnpm and Bun commands. Both tools can unpack the CLI in a temporary directory.
+- **Directory is not empty**. Choose a new name or move the files you want to keep. The CLI leaves an existing project alone.
+- **Window stays blank**. Check the Vite terminal for a build error, then verify the renderer path in [Vite development](development.md).

@@ -1,6 +1,6 @@
-# Session cookies, interception, and settings
+# Cookies, requests and session settings
 
-Manage cookies, intercept requests, and configure browser behavior through a selected `Session.Handle`. These operations run in main, so each change applies to the session you chose.
+Start with the `Session.Handle` for the account or window you want to change. Main uses it to read cookies, intercept requests and change browser settings. Windows using that session share the result.
 
 Inputs are checked before Electron runs. Invalid input fails with `Protocol`, native failures with `Native`, and an overflowing observer queue with `Limit`.
 

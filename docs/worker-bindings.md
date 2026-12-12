@@ -1,6 +1,6 @@
-# Worker binding dependencies
+# Give a worker access to another service
 
-A worker can call another worker or a main-owned service through a binding. Main chooses the running instance, and the worker declares the client it needs.
+A worker can ask a second worker for data or call a service in main. Declare the client the worker needs, then choose the running instance when main starts the worker.
 
 The dependency is available while the worker builds its handler layer as well as during requests. Calls execute in the selected owner's runtime, and each owner keeps its own lifetime.
 
@@ -49,18 +49,21 @@ A forwarding operation declares `SewedError` in its error schema so dependency f
 
 `Worker.spawn(entry, { bindings })` retains its `MainContext | Scope` requirement. `Binding.to` checks the selected owner's protocol locally. Startup rejects missing, extra, and duplicate dependency keys before building handlers; an entry typed from the worker module or from an explicit `bindings` declaration reports missing and undeclared keys at compile time first. RPC schemas validate calls across runtimes; declarations do not prove that a handler uses only the slots it listed.
 
-The worker bootstrap installs a client environment before building handler Layers. Each client acquisition creates a MessageChannel and transfers one port to main. Main resolves the requested slot in that worker's binding environment. A main-owned host receives the native port directly and validates its RPC envelopes; worker and utility owners receive validated envelopes through a relay in main. Requests, responses, stream acknowledgements, and interruption use the existing RPC protocol. Control messages use separate schemas. Connection counts are limited per consuming worker.
+## How calls reach a dependency
 
-The public options hide channel creation, transfer, validation, and scoped connection cleanup. Callers choose owners and scopes; they do not coordinate transport stages.
+Before the worker builds its handler Layers, it installs a client environment. Each client acquisition creates a MessageChannel and transfers a port to main. Main looks up the slot in the consuming worker's binding list.
 
-## Decision
+| Dependency owner  | How a request travels                                                         |
+| ----------------- | ----------------------------------------------------------------------------- |
+| Main              | The host receives the port and validates the RPC envelope directly.           |
+| Worker or utility | Main relays validated messages to the owning runtime. The handler runs there. |
 
-Use a port per client acquisition, resolved in main. Main-owned hosts receive the port directly; worker and utility owners retain a relay to their owning runtime. Closing a client or consuming worker closes its downstream connections and interrupts pending handlers. Owner shutdown also retires its attachments and releases connection capacity. Dependency owners retain the scopes that acquired them. Exited owners are not replaced or retried.
+Connection limits apply per consuming worker. Requests, responses, stream acknowledgments and interruptions use the RPC protocol. Control messages use separate schemas.
 
-Each spawned worker has a child scope that closes on exit or failed startup. Inside the worker, the dependency environment has its own child scope, acquired before handler Layers. Handler finalizers therefore run before dependency connections close. Main keeps that dependency environment available until the consuming worker exits. Shutdown can interrupt handler startup as well as a running server.
+## Shutdown order
 
-## Tradeoffs
+Closing a client or consuming worker interrupts pending handlers and closes its downstream connections. The dependency keeps its own scope. When the owner exits, Sewed releases the connection capacity. It never replaces the owner or retries the call.
 
-Dependencies owned by a worker or utility process cross a relay in main, adding a hop while CPU work remains in the target runtime. Main-owned dependencies use one native channel and validate packets at the owner, without an in-process pair or duplicate envelope decoding.
+Each worker's child scope closes on exit or startup failure. The worker acquires the dependency environment before the handler Layers, so handler finalizers can still use their dependencies. Main keeps that environment available until the worker exits.
 
 The separate playground uses a compute worker bound to a clock worker. It exposes their actual thread IDs and observes stream continuity, cancellation, worker exit, and application shutdown.

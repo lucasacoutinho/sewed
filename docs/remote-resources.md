@@ -1,6 +1,6 @@
-# Remote resources
+# Open a resource in another runtime
 
-Use `Remote` when a caller needs to open, use, and release a resource owned by another runtime. The example below exposes a reader through an ordinary `RpcGroup`.
+Use `Remote` when a caller needs several operations on the same resource. In this example, a reader stays with its owner while the client opens it, reads data and releases it through an RPC group.
 
 The definition describes the acquisition payload, methods, and acquisition errors. Sewed acquires the resource when called and keeps its middleware and service requirements intact.
 

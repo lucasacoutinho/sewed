@@ -1,6 +1,6 @@
-# Testing through public APIs
+# Test without launching Electron
 
-Exercise your contracts and handlers in Node with `@sewed/core/testing`. Tests run the real Sewed schemas and JSON RPC path, so you can check payloads, answers, and cleanup without launching Electron.
+Use `@sewed/core/testing` to exercise handlers in Node. The tests use the same schemas and JSON RPC transport as the app, so you can check payloads, replies and cleanup before opening a window.
 
 ```ts
 import { Effect, Schema } from "effect";

@@ -1,6 +1,6 @@
-# Stream transport and request failures
+# Stream results and handle failed requests
 
-Handlers return ordinary Effect Streams. Sewed divides their encoded batches into ordered RPC messages that fit the 256 KiB limit. A forwarding handler can map an incoming client stream directly; it does not need to know the transport's chunk size.
+Return an Effect Stream from the handler. Sewed splits encoded batches into ordered RPC messages of at most 256 KiB. If a handler forwards another client's stream, it can map the values directly.
 
 For ordinary protocols, the limit counts UTF-8 bytes after JSON encoding, including the envelope, request ID, punctuation and escaping. Each individual value must fit with its envelope. Sewed does not divide a string or object into pieces or reassemble bulk objects on the receiver. Opt-in [binary protocols](binary-streams.md) count MessagePack bytes instead; `Binary.chunks` lazily divides a byte source into stream values before encoding.
 
@@ -46,9 +46,26 @@ Framing bounds individual outgoing messages. It does not bound the size of a bat
 
 Renderer RPC packets use a scoped DOM MessagePort handed off by the preload, without crossing `contextBridge` for each request or reply. Main-frame, document, session, slot and connection checks still authorize the port. The renderer accepts a handoff only from its current window, for its current session and an outstanding connection ID; duplicate, stale and cancelled transfers close their ports. `contextBridge` retains handshakes, connection-close notifications, diagnostics and file-path disclosure. Each runtime still validates envelopes and payloads, and document revocation still closes the native connection.
 
+## How clients share a connection
+
+Deferred clients reuse one connection per slot. The first caller starts the connection in the runtime scope. Interrupting that caller stops its wait while other callers can still use the connection. If setup fails, all waiting calls receive the failure. The next call can start a new connection.
+
+A per-call connection repeats the renderer handshake for every request. Both modes report the same failure reasons and preserve the Effect RPC client error as `cause`.
+
 ## Oversized values and defects
 
-Deferred clients reuse one connection per slot by default. The first call on a slot starts building that connection in the runtime's own scope, and every call, the first included, waits for it: a caller interrupted mid-build, such as a React component unmounting mid-connect, stops waiting and the build carries on for the others, and a failed build answers every waiting call with its failure and lets the next call build again. The benchmark also measures the per-call alternative, whose extra renderer handshake dominates small calls. An oversized outgoing request fails locally with `SewedError` code `Limit`; on an operation declared bulk, the same happens against its declared field, and the message names that field and its bound. Transport failures reach callers as `SewedError`, with the Effect RPC client error retained as `cause`: `Closed` for a lost connection, `Limit` for an exceeded byte or queue limit, and `Protocol` otherwise. A request already in flight when the connection is lost answers typed too, both on the default shared connection and per-call: one still queued — the bytes never left, whether it is an ordinary request or a bulk one still sending parts — fails `Closed` with `reason: "transport/closed-before-send"`; one already sent, with no answer back, fails `Unknown` with `reason: "transport/lost-after-send"`, because whether the handler ran is genuinely unknown. Nothing retries either: a caller that retried on a bare interruption before must not retry an `Unknown`, since the handler may already have run. An oversized response value fails the affected request typed, not as a defect: `SewedError` code `Unknown`, `reason: "transport/answer-over-limit"` — the handler ran and its answer did not fit the envelope, so the caller must not retry it. A stream may have delivered earlier fragments before a later value fails the same way, and the stream's handler is interrupted, so its finalizers run. This typed failure needs an operation whose `error` schema admits `SewedError`: on one declared with no `error`, or with an error schema that excludes `SewedError`, the refusal cannot decode as the operation's error, and the caller reads `Protocol` with a message such as `<tag>: Expected never`, typed, on a connection that stays usable. Declare `error: SewedError` (alone or in a union) on an operation whose answer may exceed the envelope.
+For an operation that may return a large value, include `SewedError` in the operation's `error` schema. A schema that excludes it can turn a transport error into `Protocol` with a message such as `<tag>: Expected never`. The connection remains usable.
+
+| What happened                                                                           | What the caller receives                             | Recovery                                                               |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| The outgoing request exceeded its byte limit.                                           | `Limit`. A bulk operation names the field and bound. | Reduce the payload before sending.                                     |
+| The connection closed while the request was queued or the bulk transfer was incomplete. | `Closed` with `transport/closed-before-send`.        | The handler never received a complete request. Restore the connection. |
+| The request left but the connection closed before the reply arrived.                    | `Unknown` with `transport/lost-after-send`.          | Check whether the operation took effect.                               |
+| The handler produced a value that exceeded the reply limit.                             | `Unknown` with `transport/answer-over-limit`.        | The handler ran. Retrieve the result another way.                      |
+
+Sewed does not replay a request. A stream may have delivered earlier values before a later value exceeds the limit. In that case Sewed interrupts the handler so its finalizers run.
+
+### What a client reuses
 
 Deferred bindings prepare their acquisition Effect once and replay it for each operation. The shared value is the program, not its execution result: `Binding.pending` still resolves its context on every Effect or Stream execution, and per-call connections still open in the current invocation's scope. Runtime placement and closed-client checks remain per-call; schema and middleware services come from the executing caller.
 

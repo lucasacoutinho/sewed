@@ -1,6 +1,6 @@
-# Networking, power, logging, and tracing
+# Networking, power and logging
 
-Use Effect programs for networking, power management, logging, and tracing through `@sewed/core/main`. The layers and resources below connect those programs to Electron's native services.
+In Electron main, use `Net.layer` for HTTP requests, subscribe to power events and collect logs or traces from the host. Import these operations from `@sewed/core/main`.
 
 ## Networking
 

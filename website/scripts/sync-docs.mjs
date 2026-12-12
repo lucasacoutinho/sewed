@@ -1,6 +1,8 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { commandGroups, commandPanel } from "../src/commands.ts";
+import { entries as entryGuides } from "../src/reference.ts";
 import { docsGroups } from "../src/sidebar.ts";
 import { site, withBase } from "../src/site.ts";
 
@@ -125,9 +127,15 @@ const raise = (lines, by) =>
   lines.map((line) => (/^#{3,6} /.test(line) ? line.slice(by) : line)).join("\n");
 const writeReference = async (title, rest) => {
   const { preamble, found: entries } = sections(rest, "## ");
-  const index = [...preamble, ""];
+  const index = [
+    "Start with [the portable desktop API](#sewedcoredesktop) for windows and workers. Use [the shared contracts](#sewedcore) to connect them to a renderer.",
+    "",
+  ];
+  const modulesIndex = ["# Sewed API modules", ""];
   const directory = path.join(target, "reference");
   await mkdir(directory, { recursive: true });
+  const raw = path.join(markdown, "reference");
+  await mkdir(raw, { recursive: true });
   const taken = new Set();
   const claim = (slug) => {
     let unique = slug;
@@ -139,15 +147,23 @@ const writeReference = async (title, rest) => {
   for (const entry of entries) {
     const entrySlug = pageSlug(entry.name);
     const label = entry.name.replace(/`/g, "");
-    index.push(`## ${entry.name}`, "");
+    const [summary, guide] = entryGuides[label] ?? [];
+    if (!summary || !slugs.has(guide)) throw new Error(`Missing documentation for ${label}`);
+    index.push(`## ${entry.name}`, "", summary, "");
+    modulesIndex.push(`## ${entry.name}`, "", summary, "");
+    const writePage = async (slug, title, body) => {
+      await writeFile(path.join(directory, `${slug}.md`), referencePage(title, body));
+      await writeFile(
+        path.join(raw, `${slug}.md`),
+        `# ${title}\n\n${summary} [Read the guide](${markdownUrl(guide)}).\n\n${body.trim()}\n`,
+      );
+      modulesIndex.push(`- [${title}](${markdownUrl("reference/" + slug)})`);
+    };
     const size = entry.lines.reduce((sum, line) => sum + line.length + 1, 0);
     if (size <= splitAbove) {
       const slug = claim(entrySlug);
-      await writeFile(
-        path.join(directory, `${slug}.md`),
-        referencePage(label, raise(entry.lines, 1)),
-      );
-      index.push(`- [Everything in ${entry.name}](${withBase(`/reference/${slug}/`)})`, "");
+      await writePage(slug, label, raise(entry.lines, 1));
+      index.push(`[Browse exports](${withBase(`/reference/${slug}/`)})`, "");
       pages += 1;
       continue;
     }
@@ -155,15 +171,13 @@ const writeReference = async (title, rest) => {
     index.push(...lead);
     for (const module of modules) {
       const slug = claim(`${entrySlug}-${pageSlug(module.name)}`);
-      await writeFile(
-        path.join(directory, `${slug}.md`),
-        referencePage(`${module.name.replace(/`/g, "")} (${label})`, raise(module.lines, 2)),
-      );
+      await writePage(slug, `${module.name.replace(/`/g, "")} (${label})`, raise(module.lines, 2));
       index.push(`- [${module.name}](${withBase(`/reference/${slug}/`)})`);
       pages += 1;
     }
     index.push("");
   }
+  await writeFile(path.join(raw, "index.md"), modulesIndex.join("\n") + "\n");
   const body = index.join("\n");
   await writeFile(
     path.join(target, "reference.md"),
@@ -191,7 +205,7 @@ for (const name of files) {
     referencePages = await writeReference(title, rest);
     continue;
   }
-  const body = rewriteLinks(rest.join("\n")).replace(/^\n+/, "");
+  const body = commandGroups(rewriteLinks(rest.join("\n")).trimStart(), commandPanel);
   const page = `${frontmatter(slug, title, describe(rest))}\n${body}`;
   await writeFile(path.join(target, name), page.endsWith("\n") ? page : `${page}\n`);
 }
@@ -203,6 +217,8 @@ const index = [
   `# Sewed ${version}`,
   "",
   "> Build desktop apps with Effect and TypeScript. Use @sewed/core/desktop for shared code and choose @sewed/electron or @sewed/electrobun at startup.",
+  "",
+  `- [API by module](${markdownUrl("reference/index")})`,
 ];
 for (const group of docsGroups) {
   index.push("", `## ${group.label}`, "");

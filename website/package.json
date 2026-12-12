@@ -10,7 +10,7 @@
     "dev": "node scripts/sync-docs.mjs && astro dev",
     "build": "node scripts/sync-docs.mjs && astro build",
     "preview": "astro preview",
-    "check": "node scripts/sync-docs.mjs && astro check"
+    "check": "node --test scripts/*.test.mjs && node scripts/sync-docs.mjs && astro check"
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.2",

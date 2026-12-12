@@ -4,11 +4,13 @@ The landing page and documentation site for Sewed, built with Astro and Starligh
 
 ## Content
 
-The guides are not authored here. `scripts/sync-docs.mjs` copies every file in the repository's `docs/` directory into `src/content/docs/`, turns the first heading into the page title, derives a description from the first paragraph, rewrites relative links into site routes, and points each page's edit link at the source file. The generated directory is ignored by git and recreated by every `dev`, `build`, and `check` run.
+Write guides in the repository’s `docs/` directory. `scripts/sync-docs.mjs` copies every file in the repository's `docs/` directory into `src/content/docs/`, turns the first heading into the page title, derives a description from the first paragraph, rewrites relative links into site routes, and points each page's edit link at the source file. The generated directory is ignored by git and recreated by every `dev`, `build`, and `check` run.
 
 `src/sidebar.ts` lists every guide by slug and group. The sync script fails when a guide is missing from the sidebar or the sidebar names a guide that no longer exists, so adding a document to `docs/` means adding one line there.
 
-The same script builds `/llms.txt` from the sidebar and serves the guides as plain Markdown under `/markdown/`. These files include the API reference and use the same base URL as the HTML pages. Edit the sources in `docs/` to update both formats.
+The same script builds `/llms.txt` from the sidebar and serves the guides as plain Markdown under `/markdown/`. These files include the API reference and use the same base URL as the HTML pages. The module index at `/markdown/reference/index.md` links to a separate Markdown file for each reference page. Update usage examples in `scripts/internal/reference-notes.mjs` at the repository root, then run `pnpm docs:reference` to regenerate `docs/reference.md`.
+
+For commands that vary by package manager, write three consecutive `sh` code blocks with titles `title="npm"`, `title="pnpm"` and `title="bun"` in that order, separated by one blank line. See `docs/installation.md` for examples. The site remembers the reader’s choice across pages. The home page uses the same starter commands. GitHub and the Markdown downloads show all three versions.
 
 ## Commands
 
@@ -31,9 +33,11 @@ Set `SEWED_SITE_URL` to the site's public URL when building for deployment. Its 
 | Path                                 | Role                                                             |
 | ------------------------------------ | ---------------------------------------------------------------- |
 | `src/pages/index.astro`              | The landing page, rendered through `src/layouts/Marketing.astro` |
-| `src/components/marketing/`          | Nav, footer, logo mark, section, eyebrow, button, and code block |
+| `src/components/marketing/`          | Navigation, footer, logo and code blocks                         |
 | `src/components/starlight/`          | Starlight component overrides                                    |
 | `src/components/ThemeProvider.astro` | Pre-paint theme script shared by the docs and marketing pages    |
+| `src/commands.ts`                    | Package manager command groups and HTML                          |
+| `src/reference.ts`                   | Import paths and related guides                                  |
 | `src/styles/tokens.css`              | The design tokens and font imports                               |
 | `src/styles/custom.css`              | Maps the tokens onto Starlight's variables                       |
 | `src/styles/marketing.css`           | Landing page primitives                                          |

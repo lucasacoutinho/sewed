@@ -11,8 +11,9 @@ export interface DocGroup {
 /** Every guide in `docs/` appears exactly once; `scripts/sync-docs.mjs` checks the two agree. */
 export const docsGroups: readonly DocGroup[] = [
   {
-    label: "Start",
+    label: "Get started",
     items: [
+      { label: "How Sewed works", slug: "overview" },
       { label: "Installation", slug: "installation" },
       { label: "Electron walkthrough", slug: "getting-started" },
       { label: "Electrobun walkthrough", slug: "electrobun" },
@@ -21,13 +22,18 @@ export const docsGroups: readonly DocGroup[] = [
     ],
   },
   {
-    label: "Concepts",
+    label: "Services and calls",
     items: [
-      { label: "The decision model", slug: "native-policy" },
+      { label: "Native events and policies", slug: "native-policy" },
       { label: "Binding composition", slug: "binding-composition" },
       { label: "Worker dependencies", slug: "worker-bindings" },
       { label: "Stream transport", slug: "transport" },
       { label: "Binary streams", slug: "binary-streams" },
+    ],
+  },
+  {
+    label: "Development",
+    items: [
       { label: "Testing", slug: "testing" },
       { label: "Vite development", slug: "development" },
       { label: "Diagnostics", slug: "diagnostics" },
@@ -63,8 +69,8 @@ export const docsGroups: readonly DocGroup[] = [
     items: [
       { label: "Application lifecycle", slug: "app-lifecycle" },
       { label: "Tray and shortcuts", slug: "desktop-resources" },
-      { label: "Desktop surfaces", slug: "desktop-surfaces" },
-      { label: "Platform-specific surfaces", slug: "platform-surfaces" },
+      { label: "System services", slug: "desktop-surfaces" },
+      { label: "Platform APIs", slug: "platform-surfaces" },
       { label: "Displays", slug: "screen" },
       { label: "Network, power, logging", slug: "operations" },
     ],
@@ -81,7 +87,7 @@ export const docsGroups: readonly DocGroup[] = [
     label: "Reference",
     items: [
       { label: "API reference", slug: "reference" },
-      { label: "Electron coverage plan", slug: "electron-coverage" },
+      { label: "Electron API coverage", slug: "electron-coverage" },
       { label: "Origin", slug: "upstream" },
     ],
   },

@@ -1,6 +1,6 @@
-# Native message dialogs
+# Ask for confirmation
 
-Ask for a confirmation or choice with `window.dialog.message(options)`. The dialog belongs to that window and to the request that opened it.
+Call `window.dialog.message(options)` to ask a question in the context of one window. The dialog belongs to that window and the request that opened it. For file paths, use a [file picker](file-dialogs.md).
 
 Main selects the parent and the operations a renderer may call. Closing the parent or interrupting the request dismisses the message dialog, so its lifetime follows the interaction.
 

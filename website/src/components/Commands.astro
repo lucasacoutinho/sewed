@@ -1,0 +1,51 @@
+---
+import "../styles/commands.css";
+---
+<script>
+  import { managers, type Manager } from "../commands.ts";
+
+  const key = "sewed:package-manager";
+  let manager: Manager = "npm";
+  try {
+    const saved = localStorage.getItem(key);
+    manager = managers.find((name) => name === saved) ?? manager;
+  } catch {}
+
+  function select(name: Manager) {
+    manager = name;
+    for (const element of document.querySelectorAll<HTMLElement>(".cmd-panel")) {
+      for (const button of element.querySelectorAll<HTMLButtonElement>("[data-manager]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.manager === manager));
+      }
+      for (const code of element.querySelectorAll<HTMLElement>("[data-command]")) {
+        code.hidden = code.dataset.command !== manager;
+      }
+    }
+  }
+
+  for (const element of document.querySelectorAll(".cmd-panel")) {
+    const controls = element.querySelector<HTMLElement>(".cmd-controls")!;
+    controls.hidden = false;
+    for (const name of managers) {
+      controls.querySelector(`[data-manager="${name}"]`)?.addEventListener("click", () => {
+        select(name);
+        try { localStorage.setItem(key, name); } catch {}
+      });
+    }
+    const copy = element.querySelector<HTMLButtonElement>(".copy-command")!;
+    let timer: number;
+    copy.addEventListener("click", async () => {
+      const code = element.querySelector<HTMLElement>("pre:not([hidden]) code")!;
+      try {
+        await navigator.clipboard.writeText(code.textContent ?? "");
+        copy.textContent = "Copied";
+      } catch {
+        window.getSelection()?.selectAllChildren(code);
+        copy.textContent = "Selected";
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => (copy.textContent = "Copy"), 1800);
+    });
+  }
+  select(manager);
+</script>

@@ -1,6 +1,6 @@
-# Explicit browser storage clearing
+# Clear browser data
 
-Clear browser data for one origin or selected storage kinds across a session. Main chooses the session and the data to remove, whether you are signing an account out or resetting a preview.
+When a person signs out, select their session in main and choose which data to remove. You can target a single origin or clear selected storage types across that session.
 
 ```ts
 yield *

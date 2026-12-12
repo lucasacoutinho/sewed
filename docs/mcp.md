@@ -1,8 +1,8 @@
-# MCP servers (`@sewed/mcp`)
+# Expose tools through MCP
 
-`@sewed/mcp` turns a Sewed desktop application into a Model Context Protocol (MCP) server using Effect's built-in `effect/ai` `McpServer`.
+Use `@sewed/mcp` to expose selected desktop operations to a Model Context Protocol client. Sewed builds on `McpServer` from `effect/ai`.
 
-It projects your existing Sewed `RpcGroup` protocols, `Capability` services, `Binding.Owner` handles (workers, utility processes, and hosts), and state streams into MCP tools and resources while staying composable with raw `McpServer` registration layers (`McpServer.toolkit`, `McpServer.resource`, `McpServer.prompt`, `McpServer.skill`, and `McpServer.middleware`).
+You can publish RPC operations as tools and state streams as resources. Owners can be workers, utility processes or services in main. Combine these registrations with `McpServer.toolkit`, `resource`, `prompt`, `skill` or `middleware` when you need custom handlers.
 
 ## Live desktop server
 

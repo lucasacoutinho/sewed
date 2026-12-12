@@ -1,6 +1,6 @@
-# Window geometry and fullscreen
+# Resize a window and enter fullscreen
 
-Move and resize a window, or switch it to fullscreen, through its existing handle. The same operations are available to a renderer bound to that window's controls.
+Use the window handle in main to move, resize or enter fullscreen. A renderer can request the same changes through the controls bound to that window. For placement across multiple monitors, see [displays](screen.md).
 
 The desktop environment decides the final position and size. Observe the window's state when later work depends on the result of a resize or fullscreen transition.
 

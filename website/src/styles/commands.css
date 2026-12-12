@@ -1,0 +1,88 @@
+.cmd-panel {
+  display: block;
+  background: var(--sw-bg-sunk);
+  border: 1px solid var(--sw-hairline-2);
+  border-radius: 9px;
+  overflow: hidden;
+  color: var(--sw-fg-1);
+  text-align: left;
+  min-width: 0;
+}
+.cmd-panel :where(button, pre, code, .cmd-controls) {
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  border: none;
+  border-radius: 0;
+}
+.cmd-panel [hidden] {
+  display: none;
+}
+.cmd-panel .cmd-controls:not([hidden]) {
+  display: flex;
+  border-bottom: 1px solid var(--sw-hairline);
+  gap: 1.2rem;
+  padding: 0 1rem;
+}
+.cmd-panel button {
+  cursor: pointer;
+  color: var(--sw-fg-3);
+  font: 510 0.84rem/2.9 var(--sw-font-sans);
+  border-bottom: 2px solid transparent;
+}
+.cmd-panel button[aria-pressed="true"] {
+  border-color: var(--sw-accent);
+  color: var(--sw-fg-1);
+}
+.cmd-panel button:hover {
+  color: var(--sw-accent);
+}
+.cmd-panel .copy-command {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.copy-command::before {
+  content: "";
+  width: 0.65rem;
+  height: 0.7rem;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  box-shadow:
+    -3px -3px 0 -1px var(--sw-bg-sunk),
+    -3px -3px currentColor;
+}
+.cmd-panel pre[data-command] {
+  padding: 1rem 1.15rem;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.cmd-panel pre[data-command] code {
+  font: 400 0.835rem/1.7 var(--sw-font-mono);
+  color: var(--sw-fg-1);
+  white-space: inherit;
+  background: none;
+  padding: 0;
+}
+.cmd-panel .cmd-controls[hidden] ~ pre::before {
+  content: attr(data-command);
+  display: block;
+  font: 550 0.83rem/2 var(--sw-font-sans);
+  color: var(--sw-accent);
+}
+@media (max-width: 400px) {
+  .cmd-panel .cmd-controls:not([hidden]) {
+    gap: 0.9rem;
+    padding: 0 0.75rem;
+  }
+  .cmd-panel pre[data-command] {
+    padding: 0.75rem;
+  }
+  .cmd-panel pre[data-command] code {
+    font-size: 0.78rem;
+  }
+}

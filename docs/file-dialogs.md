@@ -1,6 +1,6 @@
-# Native file pickers
+# Open and save files
 
-Let the user choose files or a save destination through a window's `dialog` handle. The window provides the native parent, and main chooses which operations a renderer can call through a binding.
+Use `window.dialog.open` to choose an existing file or directory and `window.dialog.save` to choose a destination. Main supplies the parent window and decides which operations a renderer can call.
 
 ```ts
 const selected =
@@ -28,7 +28,19 @@ Both methods return Effects requiring `MainContext`, with `SewedError` in their 
 
 `Dialog.SaveOptions` accepts optional `title`, `defaultPath`, `buttonLabel`, `filters`, and `properties`. Sewed requests native overwrite confirmation on Linux by default; backends can ignore that hint. Selecting a destination does not write, open, reserve, or truncate a file. The application still owns any later filesystem operation, overwrite policy, and errors.
 
-`properties` is Electron's own dialog flags: `Dialog.OpenProperty` is `showHiddenFiles`, `createDirectory`, `promptToCreate`, `noResolveAliases`, `treatPackageAsDirectory`, or `dontAddToRecent`; `Dialog.SaveProperty` is `showHiddenFiles`, `createDirectory`, `treatPackageAsDirectory`, `showOverwriteConfirmation`, or `dontAddToRecent`. Neither accepts the mode or multiplicity flags (`openFile`, `openDirectory`, `multiSelections`) — `mode` and `multiple` already model those, and Sewed builds them itself. For `open`, a given list reaches Electron exactly as written, including an empty array; omitted, it adds none beyond the mode flag. For `save`, `showOverwriteConfirmation` is always kept: a given list is merged with it rather than replacing it, deduplicated, even when given empty — there is no door to turn the prompt off, naming other flags included; omitted, `save` keeps its `["showOverwriteConfirmation"]` default. A download's own save-as prompt (`decision.dialog` in a `WebContents.Download` decider) forwards `properties` verbatim instead, with no default of its own — that native dialog is Electron's `setSaveDialogOptions`, a separate door from `window.dialog.save`.
+### Choose native dialog flags
+
+Use `mode` and `multiple` for file, directory and multi-selection behavior. Sewed builds those native flags for you. Use `properties` for the remaining options.
+
+| Dialog    | Accepted properties                                                                |
+| --------- | ---------------------------------------------------------------------------------- |
+| Both      | `showHiddenFiles`, `createDirectory`, `treatPackageAsDirectory`, `dontAddToRecent` |
+| Open only | `promptToCreate`, `noResolveAliases`                                               |
+| Save only | `showOverwriteConfirmation`                                                        |
+
+`open` forwards the supplied list, even if empty. `save` always includes `showOverwriteConfirmation`. It merges the supplied list and removes duplicates. A download decider's `decision.dialog` uses Electron's separate `setSaveDialogOptions` API and passes your list through unchanged.
+
+### Filter files and read the result
 
 Each `Dialog.FileFilter` has a nonempty `name` and nonempty `extensions` array. Extensions exclude dots, separators, whitespace, and wildcard patterns; `"*"` alone is supported. Omit `filters` for unrestricted selection. Sewed copies filter objects and their arrays before native invocation. Undeclared native options, including alternate parents and security-scoped bookmarks, are not forwarded.
 

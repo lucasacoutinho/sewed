@@ -6,23 +6,46 @@ Build Electron and Electrobun apps with TypeScript and [Effect](https://effect.w
 
 ## Quick start
 
-Sewed 1.0.1 is available on [GitHub](https://github.com/lucasacoutinho/sewed/releases/tag/v1.0.1). Use Node 24 or later and pnpm 11. Electrobun also needs Bun.
-
-- [Create an Electron app](docs/installation.md#start-an-electron-project) and [connect a worker to the window](docs/getting-started.md).
-- [Create an Electrobun app](docs/installation.md#start-an-electrobun-project) and [build a native bundle](docs/electrobun.md).
-- [Install with npm in an existing app](docs/installation.md#add-sewed-to-an-existing-app) using the public release URLs.
-
-For a new project, download the packages once with the GitHub CLI or [save the archives manually](docs/installation.md#start-with-the-github-release). This example creates an Electron app. Add `--runtime electrobun` to the `npx` command to use Bun.
+Use Node.js 24 or later and npm, pnpm 11 or Bun. Download the [1.0.1 release archives](https://github.com/lucasacoutinho/sewed/releases/tag/v1.0.1) into `sewed-packages` with the GitHub CLI or save them there manually.
 
 ```sh
-gh release download v1.0.1 --repo lucasacoutinho/sewed --pattern '*.tgz' --dir sewed-packages
-npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
-cd my-app
-pnpm install
-pnpm dev
+gh release download v1.0.1 -R lucasacoutinho/sewed -p '*.tgz' -D sewed-packages
 ```
 
-Keep `sewed-packages` in place for reinstalls. Sewed 1.0.1 uses Effect 4.1.7 and supports Electron 41 through 45 and Electrobun 2.x.
+Choose one set of commands to create an Electron app. For Electrobun, install Bun and add `--runtime electrobun` after `my-app` on the first line.
+
+### npm
+
+```sh
+npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
+cd my-app
+npm install
+npm run dev
+```
+
+### pnpm
+
+```sh
+pnpm dlx "$PWD/sewed-packages/sewed-create-1.0.1.tgz" my-app --local-packages ./sewed-packages
+cd my-app
+pnpm install
+pnpm run dev
+```
+
+### Bun
+
+```sh
+bunx --package "$PWD/sewed-packages/sewed-create-1.0.1.tgz" create-sewed my-app --local-packages ./sewed-packages
+cd my-app
+bun install
+bun run dev
+```
+
+Keep `sewed-packages` in place for reinstalls. For a shared project, [use the release URLs](docs/installation.md#add-sewed-to-an-existing-app).
+
+[How Sewed works](docs/overview.md) · [Electron walkthrough](docs/getting-started.md) · [Electrobun walkthrough](docs/electrobun.md)
+
+Sewed 1.0.1 uses Effect 4.1.7 and supports Electron 41 through 45 and Electrobun 2.x.
 
 ## Electron example
 
@@ -102,7 +125,7 @@ Transport and native failures use `SewedError` codes `Startup`, `Protocol`, `Nat
 
 - Getting started: [installation](docs/installation.md), [Electron](docs/getting-started.md), [Electrobun](docs/electrobun.md), [API guide](docs/api.md)
 - Runtime model: [native decisions and policies](docs/native-policy.md), [binding composition](docs/binding-composition.md), [worker dependencies](docs/worker-bindings.md), [stream transport](docs/transport.md), [binary streams](docs/binary-streams.md)
-- Surfaces and tooling: [desktop hosts (Electron and Electrobun)](docs/desktop-hosts.md), [Electron coverage plan](docs/electron-coverage.md), [testing](docs/testing.md), [Vite integration](docs/development.md), [Electron Forge](docs/forge.md), [headless DevTools](docs/devtools.md), [MCP servers](docs/mcp.md)
+- Surfaces and tooling: [desktop hosts (Electron and Electrobun)](docs/desktop-hosts.md), [Electron API coverage](docs/electron-coverage.md), [testing](docs/testing.md), [Vite integration](docs/development.md), [Electron Forge](docs/forge.md), [headless DevTools](docs/devtools.md), [MCP servers](docs/mcp.md)
 - Reference: [generated API reference](docs/reference.md), [changelog](CHANGELOG.md)
 
 ## Developing

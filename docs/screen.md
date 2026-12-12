@@ -1,6 +1,6 @@
-# Displays and screen coordinates
+# Find a display and place a window
 
-Find a suitable display, read its work area, or follow display changes through `Screen`. Queries return the operating system's current view, and an Effect scope owns each change subscription.
+Use `Screen` to locate the display nearest a point or check the work area before placing a window. Subscribe to changes if your app needs to follow a display as it moves or disconnects. The subscription ends with its scope.
 
 Run these operations in main after `App.run` reaches application readiness. You can expose selected queries to a renderer through a host and an explicit binding.
 

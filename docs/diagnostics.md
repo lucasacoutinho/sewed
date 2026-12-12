@@ -1,6 +1,6 @@
-# Runtime diagnostics
+# Inspect running owners and requests
 
-Follow the owners, bindings, and requests in your application with `Diagnostics.make({ capacity: 256 })`. Read a snapshot when you need an overview, or subscribe to changes as work runs.
+Start with `Diagnostics.make({ capacity: 256 })`. Take a snapshot to see the current owners and bindings, or subscribe to follow requests as they run. For spans and export options, see [DevTools](devtools.md).
 
 Provide the collector's `layer` around the owners and binding environments you want to observe. Create it in an outer scope so it can record their cleanup too.
 

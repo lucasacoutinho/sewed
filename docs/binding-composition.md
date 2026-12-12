@@ -1,6 +1,6 @@
-# Binding composition
+# Call a bound service from main
 
-Call a worker or host from your main program with `Binding.layer`. You choose the running owner with `Binding.to`, then use its client through ordinary Effect composition.
+Start with an owner that main already knows, such as a running worker. Use `Binding.to` to connect it to a slot. Supply that pair through `Binding.layer` so the main program can call the same typed client as a renderer.
 
 The client environment has its own scope. It can end independently of the worker or host, which lets you make a one-off call or keep an application-owned stream running.
 
@@ -239,7 +239,26 @@ export function App() {
 }
 ```
 
-Run `pnpm typecheck` and `pnpm dev` or `pnpm start` in the app. Incrementing in either window updates both; renaming or closing one affects only its native owner. Closing one window ends that window's served capability and document bindings, not the application-owned worker.
+### Check both windows
+
+From the application directory, check the types and launch the two windows.
+
+```sh title="npm"
+npm run typecheck
+npm run dev
+```
+
+```sh title="pnpm"
+pnpm run typecheck
+pnpm run dev
+```
+
+```sh title="bun"
+bun run typecheck
+bun run dev
+```
+
+Increment the counter in one window. Both windows should update. Rename a window and only its title should change. Close one window and increment again in the other. The application still owns the worker, so it keeps running after the first window releases its controls and bindings.
 
 Both documents may declare the same controls slot because each receives a different `Binding.to` list. Do not merge their window-specific binding environments into one global `ClientContext` or reuse one served controls owner for every window. Sharing a renderer entry does not share its owners.
 

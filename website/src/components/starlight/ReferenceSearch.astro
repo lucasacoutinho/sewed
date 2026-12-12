@@ -1,0 +1,68 @@
+---
+import { getCollection, render } from "astro:content";
+import { href } from "../../paths.ts";
+import { objectMembers, referenceTitle } from "../../reference.ts";
+
+const pages = await getCollection("docs", ({id}) => id.startsWith("reference/"));
+const symbols = (await Promise.all(pages.map(async (page) => {
+  const { module, path } = referenceTitle(page.data.title);
+  const url = href(`/${page.id}/`);
+  const { headings } = await render(page);
+  const methods = module ? objectMembers(module, page.body ?? "") : [];
+  return [
+    [module || path, path, url],
+    ...methods.map((name) => [name, path, url]),
+    ...headings.map(({text,slug}) => [text, path, `${url}#${slug}`]),
+  ];
+}))).flat();
+---
+<div class="ref-search" data-pagefind-ignore hidden>
+  <label>
+    <svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg>
+    <input type="search" aria-label="Find an export or package" placeholder="Find an export or package" autocomplete="off" />
+  </label>
+  <span role="status"></span>
+  <div class="results"></div>
+  <script type="application/json" set:html={JSON.stringify(symbols).replaceAll("<", "\\u003c")} />
+</div>
+<script>
+  const search = document.querySelector<HTMLElement>(".ref-search");
+  if (search) {
+    const input = search.querySelector("input")!;
+    const status = search.querySelector("[role=status]")!;
+    const results = search.querySelector(".results")!;
+    const entries: [string, string, string][] = JSON.parse(search.querySelector("script")!.textContent ?? "[]");
+    const find = () => {
+      const value = input.value.trim();
+      const query = value.toLowerCase();
+      const rank = (name: string) => {
+        if (name === value) return 0;
+        if (name.toLowerCase() === query) return 1;
+        return name.toLowerCase().startsWith(query) ? 2 : 3;
+      };
+      const terms = query.split(/\s+/);
+      const matches = query ? entries.filter(([name, path]) => {
+        const text = `${name} ${path}`.toLowerCase();
+        return terms.every((term) => text.includes(term));
+      }).sort(([a],[b]) => rank(a) - rank(b) || a.localeCompare(b)) : [];
+      status.textContent = !query ? "" : matches.length === 0 ? "No matches. Try a shorter name or an import path." : `${matches.length} ${matches.length === 1 ? "result" : "results"}`;
+      results.replaceChildren();
+      for (const [name, path, url] of matches) {
+        const link = document.createElement("a");
+        link.href = url;
+        const label = document.createElement("code");
+        label.textContent = name;
+        const source = document.createElement("span");
+        source.textContent = name === path ? "Entry point" : path;
+        link.append(label,source);
+        results.append(link);
+      }
+    };
+    search.hidden = false;
+    input.addEventListener("input",find);
+    input.addEventListener("keydown",(event) => {
+      if (event.key === "Enter") results.querySelector("a")?.click();
+    });
+    find();
+  }
+</script>

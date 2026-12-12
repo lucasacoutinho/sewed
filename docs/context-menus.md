@@ -1,6 +1,6 @@
-# Native context menus
+# Show a context menu
 
-Use `window.menu.popup(options)` to offer native commands for a particular window. The result tells you whether the user selected a command or dismissed the menu.
+Call `window.menu.popup(options)` from main when someone opens a context menu. The result distinguishes a selected command from a dismissal. To keep commands available across windows, use the [application menu](application-menus.md).
 
 The popup belongs to that request. Interrupting the Effect closes its native menu. Main selects the window, and the operation requires `MainContext`.
 
@@ -32,29 +32,47 @@ App.run(
 );
 ```
 
-## Data and placement
+## Build the menu
 
-The root `@sewed/core` export contains inert `Menu.Item`, `Menu.PopupOptions`, and `Menu.PopupResult` schemas. Items form a tree of commands, checkboxes, radio items, separators, and submenus. Commands, checkboxes, and radio items have unique, nonempty IDs across the whole tree. Submenus have nonempty `items`; a menu cannot consist entirely of separators. Selectable items and submenus accept `enabled: false`. Checkbox and radio items require an initial `checked` value. Electron groups adjacent radio items; selecting one returns its ID. The caller owns any state retained for the next invocation.
+Use the `Menu.Item`, `Menu.PopupOptions` and `Menu.PopupResult` schemas from `@sewed/core`. Sewed validates the options when you run the Effect.
 
-`position` supplies both coordinates in integer device-independent pixels, relative to the parent window's content area. Omit it to use the current cursor position. Negative coordinates are rejected because Electron treats `-1` as a cursor-position sentinel. Native placement can adjust the popup to fit the screen.
+- Give each command, checkbox and radio item a unique, nonempty ID across the tree.
+- Put at least one item in each submenu. A menu of separators alone is invalid.
+- Supply an initial `checked` value for checkboxes and radio items. Adjacent radio items form a group.
+- Use `enabled: false` to disable an item or submenu.
 
-Creating an Effect or importing a schema does not create or show a native menu. The options are decoded when the Effect runs. Native menu objects, click callbacks, and the parent remain in main. Applications expose chosen menu operations through an ordinary `host` protocol and explicit `Binding.to` instance. A protocol can use `Menu.PopupResult` as its result schema; it need not accept arbitrary menu definitions from the renderer. Window controls do not implicitly grant menu access.
+Omit `position` to open at the cursor. For a fixed position, pass both coordinates as nonnegative integers in device-independent pixels relative to the window's content area. Electron can move the popup to keep it on screen.
 
-React uses the bound client from an ordinary feature hook with `useAction`. No component subscription or cleanup hook is needed. Cancellation and document disconnection reach the handler through the existing RPC request lifetime.
+## Handle the result
+
+| Action                        | Result                              |
+| ----------------------------- | ----------------------------------- |
+| Select a command              | `{ kind: "command", id }`           |
+| Toggle a checkbox             | `{ kind: "checkbox", id, checked }` |
+| Select a radio item           | `{ kind: "radio", id }`             |
+| Press Escape or click outside | `{ kind: "dismissed" }`             |
+
+Save the returned state if you want to reuse it next time. For native roles and keyboard shortcuts, use an [application menu](application-menus.md). Electron handles roles directly, so they cannot return a custom selection.
+
+## Open a menu from React
+
+Define an operation on a main-owned host and give it `Menu.PopupResult` as the result schema. Bind it to the document with `Binding.to`. The component can invoke it through `useAction`. Main keeps the menu definition, native callbacks and parent window. Giving a window access to its controls grants no menu operations.
 
 ## Completion and ownership
 
-A command returns `{ kind: "command", id }`; a checkbox also returns its native `checked` value; a radio item returns `{ kind: "radio", id }`. Escape, clicking outside, and other native dismissals return `{ kind: "dismissed" }`. Interruption stays interruption. Closing the parent fails a pending direct request with `SewedError` code `Closed`; later calls on that handle also fail with `Closed`. Electron can call the popup completion callback partway through `BrowserWindow.destroy()`. Sewed defers completion to a microtask so that synchronous parent destruction finishes before classifying the result.
+Only one popup can be active across all windows. A competing call fails with `Limit`. On X11 a second popup can dismiss the first without reporting completion, so Sewed rejects the second call immediately.
 
-Sewed admits one native popup at a time across its window handles. A competing request fails with `SewedError` code `Limit`; it cannot dismiss the active menu. Admission remains occupied after interruption until Electron calls the native close callback or the parent is destroyed. A late callback from an old invocation cannot release a newer one. Each accepted invocation builds its own native menu. Sewed does not queue or reopen menus. Native construction or popup failures become `SewedError` code `Native` with the original cause.
+Interrupting the Effect closes the popup. A new call can start once the native close callback runs or the parent is destroyed. Closing the parent fails pending and later calls with `Closed`. Native construction or display errors return `Native` with the original cause.
 
-## Design decision
+## Share an item on macOS
 
-The existing path is `BrowserWindow.make` -> main-owned handle -> application `host` -> explicitly bound client. Window scope closure destroys its native window; document disconnection interrupts its pending RPC handlers. The popup adapter listens for native parent closure and converts selection, dismissal, and parent closure into one Effect result. Its close listener remains until native completion or parent destruction, even if the request was interrupted.
+Call `window.menu.share` with at least one URL, file path or text value. The second argument optionally positions the share sheet.
 
-Two shapes were considered. A standalone `Menu.make` handle with `popup`, a selection stream, and explicit closing would require callers to coordinate subscription and display lifetimes for a single choice. A request on the window handle hides that coordination, preserves the chosen parent, and leaves command execution as ordinary Effect composition after the result. This is the selected design. A persistent application menu has a different lifetime and needs its own API. The initial design allowed concurrent independent popups. A real X11 run dismissed the first popup while the second emitted no show event or completion callback. Exclusive admission replaces that design, with no implicit replacement policy.
+```ts
+yield * window.menu.share({ texts: ["Export complete"] });
+```
 
-Native roles are excluded from this command-result API: Electron executes a role instead of calling the item's click handler, so the role's selection is not reported through the same callback contract. [Application menus](application-menus.md) support native roles and custom accelerators with application ownership and separate selection observers. Context popup accelerators, icons, and automatic WebContents context-menu event integration remain separate work.
+An empty sharing item fails with `Protocol`. On other platforms the operation fails with `Native`.
 
 ## Verification and limits
 

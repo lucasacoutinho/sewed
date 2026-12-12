@@ -697,6 +697,10 @@ function fixture(declarations, runTest) {
       mkdirSync(join(root, directory), { recursive: true });
     for (const file of ["api-reference.mjs", "internal/package-manifest.mjs"])
       cpSync(join(workspace, "scripts", file), join(root, "scripts", file));
+    writeFileSync(
+      join(root, "scripts/internal/reference-notes.mjs"),
+      "export const referenceNotes = new Map();\n",
+    );
     writeFileSync(join(root, "docs/reference.md"), "Accepted reference\n");
     writeFileSync(
       join(root, "tsconfig.json"),

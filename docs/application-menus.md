@@ -1,6 +1,6 @@
-# Application menus
+# Build an application menu
 
-Give your application a native menu with `App.menu(options)`. Acquire the menu in your application scope, then handle selections through its `selections` stream.
+Use `App.menu(options)` for commands shared across the application. Keep the menu in the application scope and read its `selections` stream. For commands tied to a right-click in one window, use a [context menu](context-menus.md).
 
 Acquiring the resource installs the menu. The stream delivers future custom selections, and the scope handles cleanup.
 
@@ -50,9 +50,26 @@ The command deliberately targets the captured window owner. Using it after that 
 
 Top-level items are labeled submenus or standard menu roles: `appMenu`, `fileMenu`, `editMenu`, `viewMenu`, and `windowMenu`. Submenus accept commands, checkboxes, radio items, separators, nested submenus, and supported native roles. Custom IDs are nonempty and unique across the entire tree. Menus are nonempty and cannot contain only separators. Checkbox and radio items require an initial `checked` value. Options are decoded and copied at startup; later mutation does not update the menu.
 
-Custom selectable items accept an optional nonempty Electron accelerator string. Electron parses key names and applies platform behavior; Sewed does not detect shortcut conflicts. Supported leaf roles are `undo`, `redo`, `cut`, `copy`, `paste`, `pasteAndMatchStyle`, `delete`, `selectAll`, `reload`, `forceReload`, `toggleDevTools`, `resetZoom`, `zoomIn`, `zoomOut`, `togglefullscreen`, `minimize`, `close`, `about`, `quit`, `services`, `hide`, `hideOthers`, `unhide`, `front`, `zoom`, `help`, `window`, `recentDocuments`, `clearRecentDocuments`, `toggleTabBar`, `selectNextTab`, `selectPreviousTab`, `showAllTabs`, `mergeAllWindows`, `moveTabToNewWindow`, `toggleSpellChecker`, `showSubstitutions`, `toggleSmartQuotes`, `toggleSmartDashes`, `toggleTextReplacement`, `startSpeaking`, and `stopSpeaking` — every role Electron defines except `shareMenu`, which needs a `SharingItem` and stays with the context menu's own `share` operation. Roles use Electron's default labels, shortcuts, and focused-window behavior; a role a platform ignores still builds as an inert item carrying Electron's own label (the tab roles build with an empty label off macOS). Their behavior varies by platform.
+### Keyboard shortcuts and roles
 
-A submenu may also carry a role: `help`, `window`, `services`, or `recentDocuments`. `help` and `window` keep their own items alongside whatever the platform adds. `services` and `recentDocuments` are filled entirely by the OS on macOS, so Sewed refuses a submenu with either role and a nonempty `items` list at decode, with `Protocol` — on Linux, Electron silently keeps custom items the OS would otherwise drop, which is the platform difference this refusal closes. A submenu carrying a role may omit `label`, since Electron supplies its own ("Services", "Open Recent", …); a role-less submenu still needs one. Contributing items to a library-owned menu skeleton with named anchors is the redesign's own step; `App.menu`'s whole-template replacement remains this wave's composition mechanism.
+Give a custom item an `accelerator` such as `CommandOrControl+Shift+S`. Electron interprets the shortcut for the current platform. Check for conflicts in your application.
+
+Choose a native role when you want Electron to supply the label, shortcut and focused-window behavior. Availability varies by platform. For example, tab roles can have empty labels outside macOS.
+
+| Task              | Leaf roles                                                                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Edit              | `undo`, `redo`, `cut`, `copy`, `paste`, `pasteAndMatchStyle`, `delete`, `selectAll`                                                           |
+| Inspect or reload | `reload`, `forceReload`, `toggleDevTools`                                                                                                     |
+| Zoom              | `resetZoom`, `zoomIn`, `zoomOut`, `togglefullscreen`                                                                                          |
+| Manage windows    | `minimize`, `close`, `front`, `zoom`, `window`                                                                                                |
+| Manage the app    | `about`, `quit`, `services`, `hide`, `hideOthers`, `unhide`, `help`                                                                           |
+| Recent documents  | `recentDocuments`, `clearRecentDocuments`                                                                                                     |
+| Organize tabs     | `toggleTabBar`, `selectNextTab`, `selectPreviousTab`, `showAllTabs`, `mergeAllWindows`, `moveTabToNewWindow`                                  |
+| Text and speech   | `toggleSpellChecker`, `showSubstitutions`, `toggleSmartQuotes`, `toggleSmartDashes`, `toggleTextReplacement`, `startSpeaking`, `stopSpeaking` |
+
+A submenu with a role can use Electron's default label. Give every other submenu a label. The `help` and `window` roles allow additional items. For `services` and `recentDocuments`, macOS supplies the items. A nonempty custom list fails with `Protocol` on every platform.
+
+To show the macOS share sheet, use [the window's share operation](context-menus.md#share-an-item-on-macos).
 
 A role item has no command ID or custom handler and emits no selection. Custom commands emit `{ kind: "command", id }`, checkboxes include their actual native `checked` value, and radio selections emit their ID. There is no dismissal event for a persistent menu. Unknown native callbacks and options are stripped before constructing the native template.
 
@@ -72,13 +89,19 @@ Invalid options fail acquisition with `Protocol`; native construction or install
 
 Invalid options fail with `Protocol` and leave the current menu installed. A native construction or installation failure fails with `Native`. After the menu's scope closes, `replace` also fails with `Closed`.
 
-## Design decision
+## Change one item
 
-`App.menu` acquires the ready main capability and the caller's scope. It constructs the native template once and returns a handle with `replace` and `selections`, instead of installing a private observation service into `setup`'s environment. Custom callbacks publish into each observer's bounded queue; roles remain in Electron. The observer's scope owns only registration, while the acquiring scope owns the native menu.
+Use `menu.item(id)` to read the current label, enabled state, visibility, check state, command ID and user accelerator. Use `menu.update` to change a label, sublabel, visibility, enabled state or check state without closing an open submenu.
 
-A stream-owned installation was implemented and rejected after a real X11 test. Restoring the previous menu bar left an already-open submenu visible. Clearing the menu bar before restoration had the same result. Electron's menu-bar submenu uses a different native runner from `Menu.closePopup`, so callback guards alone cannot revoke native roles. Tying installation to application lifetime avoids promising independent native teardown that the public API cannot provide.
+```ts
+yield * menu.update("show", { label: "Show main window", enabled: true });
+```
 
-A scoped handle reuses ordinary Effect streams for observation, matching the native ownership boundary the X11 finding requires. This keeps resource identity and native callbacks private while leaving command handling and failure policy in application Effects. The scoped handle here therefore does not restore on release; it stops the menu's callbacks and leaves the native menu in place. It is the interim path between this step and the contribution model, which replaces it.
+An unknown ID or invalid change fails with `Protocol`. A closed menu fails with `Closed`. On platforms that report menu visibility, `menu.visibility` emits `"will-show"` and `"will-close"` in main.
+
+## Why the app owns the menu
+
+An open submenu can remain visible after replacing the menu bar on X11. Closing an observer stops its callbacks but cannot dismiss that native submenu. Keep the installation in the application scope and let each consumer own its subscription.
 
 ## Verification and limits
 

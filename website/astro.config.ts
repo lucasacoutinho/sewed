@@ -19,6 +19,9 @@ export default defineConfig({
       components: {
         ThemeProvider: "./src/components/ThemeProvider.astro",
         Header: "./src/components/starlight/Header.astro",
+        Sidebar: "./src/components/starlight/Sidebar.astro",
+        MobileMenuFooter: "./src/components/starlight/MobileMenuFooter.astro",
+        PageTitle: "./src/components/starlight/PageTitle.astro",
       },
       prerender: true,
       social: [{ icon: "github", label: "GitHub", href: repository }],

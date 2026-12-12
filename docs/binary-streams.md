@@ -1,9 +1,6 @@
-# Binary streams
+# Send bytes over a binding
 
-Use `Binary.protocol(group)` for a binding that carries bytes, and `Binary.Bytes`
-for its byte fields. The protocol remains an ordinary Effect `RpcGroup`: payload
-validation, declared errors, middleware, tracing, cancellation and explicit owner
-selection still apply.
+For images, files or other byte arrays, wrap the RPC group with `Binary.protocol(group)` and declare byte fields with `Binary.Bytes`. The group keeps its Effect RPC schemas, typed errors, middleware, tracing and cancellation. Main still chooses the owner.
 
 ```ts
 const FileMethods = Binary.protocol(

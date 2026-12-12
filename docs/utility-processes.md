@@ -1,6 +1,6 @@
-# Utility processes
+# Run a service in a utility process
 
-Run an RPC owner in an Electron utility process with `Utility`. Define its handlers in the utility entry, then let main spawn it and provide the bindings it needs.
+Use `Utility` to run RPC handlers in a separate Electron process. Define the handlers in the utility entry. Main starts the process and supplies its bindings. For a thread in the same process, see [worker dependencies](worker-bindings.md).
 
 Utility entries use file URLs and the same protocol and handler-layer checks as workers. Their runtime service is `UtilityContext`.
 

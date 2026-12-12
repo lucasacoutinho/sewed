@@ -1,6 +1,6 @@
-# Window visibility and focus
+# Control a window
 
-Show a window, hide it for later, or request focus through the window handle. Hiding preserves its document and bindings; closing the native window ends its scope.
+Hide a window to keep its document and bindings for later. Close the native window to release its scope. Main can also show or focus the window through its handle.
 
 To offer these controls to a renderer, serve `WindowControls.capability` for the window main selects. Its state stream keeps the renderer informed about native visibility and focus.
 

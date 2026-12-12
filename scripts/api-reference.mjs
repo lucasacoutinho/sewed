@@ -12,6 +12,7 @@ import {
   skipTrivia,
   tokenIsIdentifierOrKeyword,
 } from "typescript/unstable/ast/scanner";
+import { referenceNotes } from "./internal/reference-notes.mjs";
 import { API, SymbolFlags } from "typescript/unstable/sync";
 import { readManifest, readObject, typedExports } from "./internal/package-manifest.mjs";
 
@@ -418,13 +419,17 @@ try {
   const lines = [
     "# API reference",
     "",
-    "Find an entry point and choose a module to see its exported types and functions. Each declaration lists its public aliases.",
+    "Choose an import path, then find an export by name. Start with `@sewed/core/desktop` for portable windows and workers, `@sewed/core` for shared contracts, and `@sewed/react` for renderer hooks.",
     "",
   ];
+  const notes = new Map(referenceNotes);
   for (const [name, file] of entries) {
     lines.push(`## \`${name}\``, "");
     for (const [exportName, member] of exportsOf(file)) {
       lines.push(`### \`${exportName}\``, "");
+      const key = `${name}:${exportName}`;
+      for (const paragraph of notes.get(key) ?? []) lines.push(paragraph, "");
+      notes.delete(key);
       if (member.kind === "namespace") {
         if (member.typeOnly) lines.push("Type-only export.", "");
         renderNamespace(exportName, member.file, lines, new Map([[resolve(file), name]]));
@@ -432,6 +437,7 @@ try {
     }
   }
 
+  if (notes.size > 0) throw new Error(`Unknown reference exports: ${[...notes.keys()].join(", ")}`);
   const candidate = join(directory, "reference.md");
   writeFileSync(candidate, `${lines.join("\n").trimEnd()}\n`);
   await format(candidate);

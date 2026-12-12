@@ -1,6 +1,6 @@
-# Electron Forge bindings
+# Package an Electron app
 
-Package your Sewed application with Electron Forge, then add updates and crash reporting when you need them. `@sewed/forge/config` configures `forge.config.js`; `@sewed/forge` provides the main-process runtime integration.
+Use `makeConfig` from `@sewed/forge/config` in `forge.config.js` to build an installer. Import `@sewed/forge` in main if the installed app needs update checks or crash reporting.
 
 ## Packaging configuration
 

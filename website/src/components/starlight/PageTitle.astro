@@ -1,0 +1,34 @@
+---
+import PageTitle from "@astrojs/starlight/components/PageTitle.astro";
+import { href } from "../../paths.ts";
+import { docsGroups } from "../../sidebar.ts";
+import { entries, referenceTitle } from "../../reference.ts";
+import ReferenceSearch from "./ReferenceSearch.astro";
+
+const { id, entry } = Astro.locals.starlightRoute;
+const detail = id.startsWith("reference/");
+const { module, path } = referenceTitle(entry.data.title);
+const guide = docsGroups.find((group) => group.items.some((item) => item.slug === id));
+const related = detail ? entries[path]?.[1] : undefined;
+const label = docsGroups.flatMap((group) => group.items).find((item) => item.slug === related)?.label;
+---
+{(guide || detail) && (
+  <div class="page-tools" data-pagefind-ignore>
+    <div class="trail">
+      {detail ? <><a href={href("/reference/")}>API reference</a>{module && <><span>/</span><code>{path}</code></>}</> : guide?.label}
+    </div>
+    <a class="raw" href={href(`/markdown/${id}.md`)} aria-label="View this page as Markdown">
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+        <rect x="1.5" y="3.5" width="17" height="13" rx="2"/><path d="M5 13V7l2.5 3L10 7v6M14 7v6m-2-2 2 2"/>
+      </svg>Markdown
+    </a>
+  </div>
+)}
+{detail && module ? <h1 id="_top">{module}</h1> : <PageTitle />}
+{detail && related && (
+  <div class="ref-context" data-pagefind-ignore>
+    {!module && <p>{entries[path][0]}</p>}
+    <a href={href(`/${related}/`)}>{label} <span aria-hidden="true">→</span></a>
+  </div>
+)}
+{id === "reference" && <ReferenceSearch />}

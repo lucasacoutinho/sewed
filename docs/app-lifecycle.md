@@ -1,6 +1,6 @@
-# Application lifecycle
+# Start and stop an Electron app
 
-Start your application with `App.run(declarations, program)`. Sewed applies the startup declarations, waits for Electron to be ready, and runs your program in the application scope.
+Pass startup declarations and a program to `App.run`. Sewed applies the declarations before Electron becomes ready, then runs the program in the application scope. A window can close while that scope stays open.
 
 When an accepted quit ends that scope, active work is interrupted and its finalizers finish before Electron exits. Launch and quit listeners are installed before startup declarations run, so early events can be handled too.
 
@@ -19,9 +19,15 @@ App.run(
 );
 ```
 
-A declaration is an inert value: making one runs nothing, and it is not an Effect, so a program cannot yield one after readiness. `App.run` applies the list in order, synchronously, before it waits for readiness, and fails with `Startup` naming the first declaration that cannot apply; nothing after it is applied. An entry may be a synchronous thunk, called where it stands, for a value the entry computes — the OS locale above; a throw inside it fails `Startup` with the thunk's position. Asynchronous work belongs in the program. An application with nothing to declare writes `App.run([], program)`.
+Pass `App.run([], program)` when there is nothing to configure. Otherwise, give `App.run` an ordered list of declarations.
 
-`App.preferredSystemLanguages()` is exactly that kind of value: a plain function, not an Effect, safe to call before Electron is ready — unlike `App.info`'s `systemLocale`, which throws there, and its `locale`, which answers `""`. It returns the OS's own preferred languages, in the order it reports them and unmapped: a POSIX `C` locale answers `["c"]`. Turning one into a Chromium `--lang` value, as the declaration above does, is the application's own decision.
+1. Construct the declarations. Creating a value leaves Electron untouched.
+2. `App.run` applies each entry synchronously before it waits for readiness. Use a synchronous function for a value that depends on an earlier entry, such as the language flag above.
+3. If an entry fails, `Startup` names the declaration or the position of the function that threw. Later entries do not run.
+
+Keep asynchronous work in the program. Once Electron is ready, it is too late to apply a startup declaration.
+
+Read `App.preferredSystemLanguages()` before readiness. It returns the operating system’s list in order, including values such as `["c"]` for the POSIX `C` locale. Your app chooses how to map that list to Chromium’s `--lang` flag. At this stage `App.info` cannot provide the same information. Its `systemLocale` throws and `locale` returns an empty string.
 
 `App.appPath()` and `App.defaultPath(name)` are the same kind of value: plain functions, not Effects, safe to call before Electron is ready, for an entry's first pass. `App.appPath()` reads the application's own path. `App.defaultPath(name)` reads the path Electron uses for `name` with nothing declared — a pre-readiness `Paths.declare` of `userData` moves `sessionData`, `logs` and `crashDumps` with it, so once such a declaration has applied, `App.defaultPath` for one of those names keeps answering what Electron would have used with nothing declared, while `App.path` inside the program reflects the declaration. An invalid name throws `Protocol`; a name Electron cannot answer on this platform (`recent` outside Windows) throws `Native`.
 

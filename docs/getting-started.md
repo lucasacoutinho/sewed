@@ -1,22 +1,26 @@
 # Build an Electron app
 
-Build an Electron app with one worker, one window and a clock stream in React. For the Bun main process and native webview, follow the [Electrobun walkthrough](electrobun.md).
+Connect an Electron window to a worker and display its counter in React. You will define a typed protocol, start the worker in main and give the renderer a client for that worker.
 
 ## Run the starter
 
-Install Node 24 or later and pnpm 11. [Download the v1.0.1 archives](installation.md#start-with-the-github-release), then run these commands from the directory that contains `sewed-packages`.
+[Create an Electron project](installation.md#start-an-electron-project) and open `my-app`. If you already installed the dependencies, start the app from that directory.
 
-```sh wrap
-npx --yes ./sewed-packages/sewed-create-1.0.1.tgz my-app --local-packages ./sewed-packages
-cd my-app
-pnpm install
-pnpm typecheck
-pnpm dev
+```sh title="npm"
+npm run dev
 ```
 
-The window shows the worker’s counter.
+```sh title="pnpm"
+pnpm run dev
+```
 
-## Read the application in this order
+```sh title="bun"
+bun run dev
+```
+
+The counter should advance four times a second. The thread button asks the worker for its thread ID. Maximize the window to exercise a different owner, the main process.
+
+## Find the code for each runtime
 
 | File                      | What it decides                           |
 | ------------------------- | ----------------------------------------- |
@@ -162,7 +166,24 @@ if (import.meta.hot) {
 }
 ```
 
-Run `pnpm typecheck`, `pnpm dev` or `pnpm start` from the application directory. `thread.cancel()` interrupts an invocation; unmount releases its resources. Use ordinary React state for local UI state and your router for navigation.
+Run the type checker, then start Vite in the app directory.
+
+```sh title="npm"
+npm run typecheck
+npm run dev
+```
+
+```sh title="pnpm"
+pnpm run typecheck
+pnpm run dev
+```
+
+```sh title="bun"
+bun run typecheck
+bun run dev
+```
+
+Use `thread.cancel()` to interrupt the current request. Unmounting the component releases its resources. Keep local UI state in React and use your router for navigation.
 
 ## Let scopes manage cleanup
 

@@ -2,16 +2,34 @@
 import Marketing from "../layouts/Marketing.astro";
 import CodeBlock from "../components/marketing/CodeBlock.astro";
 import { href } from "../paths.ts";
-import { docsGroups } from "../sidebar.ts";
+import { commandGroups, commandPanel, managers, type Commands } from "../commands.ts";
+import install from "../../../docs/installation.md?raw";
+import { version } from "../../../packages/sewed/package.json";
 
 const hosts = [
-  { name: "Electron", entry: "electron" },
-  { name: "Electrobun", entry: "electrobun" },
+  { name: "Electron", guide: "getting-started", runtime: "Node.js and Chromium" },
+  { name: "Electrobun", guide: "electrobun", runtime: "Bun and a native webview" },
 ];
+
+const starters = new Map<string, Commands>();
+const download = install.match(/^gh release download .+$/m)?.[0];
+if (!download) throw new Error("Missing release download command in the installation guide");
+commandGroups(install, (commands) => {
+  if (commands.npm.startsWith("npx ")) {
+    for (const manager of managers) commands[manager] = download + "\n" + commands[manager];
+    const host = commands.npm.includes("--runtime electrobun") ? "Electrobun" : "Electron";
+    if (starters.has(host)) throw new Error(`Duplicate starter for ${host}`);
+    starters.set(host, commands);
+  }
+  return "";
+});
+if (!hosts.every(({ name }) => starters.has(name))) throw new Error("Expected both starters in installation.md");
 
 const steps = [
   {
     title: "Protocol",
+    heading: "Define the clock",
+    description: "A window can ask for the worker’s thread ID or subscribe to ticks. The protocol describes both replies and checks each value that crosses the connection.",
     filename: "src/shared/contracts.ts",
     code: `export const ClockProtocol = RpcGroup.make(
   Rpc.make("thread", { success: Schema.Finite }),
@@ -20,6 +38,8 @@ const steps = [
   },
   {
     title: "Worker",
+    heading: "Run the clock in a worker",
+    description: "The worker sends a count every 250 milliseconds. It also answers requests for its thread ID, so you can check where the code ran.",
     filename: "src/worker/clock.ts",
     code: `export default Worker.define(ClockProtocol, (implement) =>
   implement({
@@ -32,6 +52,8 @@ const steps = [
   },
   {
     title: "Main",
+    heading: "Give a window its clock",
+    description: "Main starts the worker and binds it to the Clock slot. This example uses the portable desktop API. Two windows can call the same worker if main binds it to both.",
     filename: "src/main/app.ts",
     code: `const clock = yield* Worker.spawn(
   Worker.entry(yield* App.asset("worker/clock"), ClockProtocol),
@@ -43,6 +65,8 @@ yield* win.webContents.load(entry, {
   },
   {
     title: "Renderer",
+    heading: "Read ticks in React",
+    description: "The component subscribes to the stream and displays the latest count. A button can call thread.run() to request the worker’s ID.",
     filename: "src/renderer/App.tsx",
     code: `const clock = useClient(Clock);
 const ticks = useStream(() => clock.ticks(), [clock]);
@@ -50,158 +74,86 @@ const thread = useAction(() => clock.thread());`,
   },
 ];
 
-const packages = [
-  {
-    name: "@sewed/core",
-    purpose: "Contracts, bindings, portable desktop resources, workers, utilities and testing",
-  },
-  { name: "@sewed/electron", purpose: "Electron host runner and Chromium APIs" },
-  { name: "@sewed/electrobun", purpose: "Electrobun host runner, webview bridge and AOT builds" },
-  { name: "@sewed/react", purpose: "mount, useClient, useAction, useStream, and useResource" },
-  {
-    name: "@sewed/vite",
-    purpose: "Vite development server for both hosts and React Fast Refresh",
-  },
-  { name: "@sewed/mcp", purpose: "Model Context Protocol servers over HTTP and stdio" },
-  { name: "@sewed/devtools", purpose: "Diagnostic snapshots and Effect tracing" },
-  {
-    name: "@sewed/forge",
-    purpose: "Electron Forge configuration, the updater, and crash reporting",
-  },
-  {
-    name: "@sewed/create",
-    purpose: "Electron and Electrobun project templates",
-  },
+
+const chapters = [
+  ["Choose a host", "Compare portable APIs with the features each host adds.", "desktop-hosts"],
+  ["Window controls", "Let a renderer maximize its own window.", "window-controls"],
+  ["Bind a worker", "Give a worker access to another service.", "worker-bindings"],
+  ["Handle a stream", "Manage demand and cancellation across processes.", "transport"],
+  ["Test your app", "Exercise real workers and test windows in memory.", "testing"],
+  ["API reference", "Find imports, function signatures and return types.", "reference"],
 ];
 ---
-
-<Marketing
-  title="Sewed for Electron and Electrobun"
-  description="Build desktop apps with TypeScript and Effect. Share a desktop program across Electron and Electrobun."
->
-  <section class="intro">
-    <div>
-      <h1>One API for Electron and Electrobun</h1>
-      <p>
-        Build a desktop app with TypeScript and Effect. Open windows, run workers
-        and choose which calls each window can make.
-      </p>
-      <div class="actions">
-        <a class="install" href={href("/installation/")}>Install Sewed</a>
-        <a class="guide" href={href("/desktop-hosts/")}>Compare hosts</a>
-      </div>
-      <div class="walkthroughs">
-        <a href={href("/getting-started/")}>Electron guide</a>
-        <a href={href("/electrobun/")}>Electrobun guide</a>
-      </div>
-    </div>
-    <div class="switchboard">
-      <svg aria-hidden="true" viewBox="0 0 560 260" fill="none">
-        <defs>
-          <pattern id="grain" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="currentColor" opacity=".15"/></pattern>
-          <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><path d="M0 0V6" stroke="#8275eb" stroke-width="2" /></pattern>
-        </defs>
-        <path fill="url(#grain)" d="M0 0H560V260H0z"/>
-        <g stroke-linecap="round" stroke-linejoin="round">
-          <path class="wire" d="M-4 112 C53 112 75 57 117 69 S164 179 256 117" />
-          <path class="wire core" d="M-4 112 C53 112 75 57 117 69 S164 179 256 117" />
-          <path class="wire wire-a" d="M287 114 C364 108 362 26 423 38 S485 99 570 63" />
-          <path class="wire wire-b" d="M275 159 C355 139 381 222 429 215 S489 156 570 177" />
-          <g transform="translate(278 123) rotate(-12) skewX(8)">
-            <ellipse cy="26" rx="114" ry="83" fill="url(#hatch)"/>
-            <path d="M-106 0v14a106 80 0 1 0 212 0V0" fill="#34269f" stroke="#221772" stroke-width="3"/>
-            <ellipse rx="106" ry="80" fill="#5a4aec" stroke="#251b83" stroke-width="3"/>
-            <ellipse rx="94" ry="69" stroke="#c6bdff" stroke-dasharray="6 6" stroke-width="2.5"/>
-            <ellipse rx="79" ry="57" stroke="#938aff" stroke-width="3" fill="#4535ce"/>
-            <ellipse rx="78" ry="57" stroke="#37299e" stroke-width="2.5" cy="-2"/>
-            {[-25,25].map(x=>[-20,20].map(y=><g><ellipse cx={x} cy={y+2} rx="12" ry="9" fill="#998ef5"/><ellipse cx={x} cy={y} rx="12" ry="9" fill="#21196c"/></g>))}
-            <path d="M-25 -20Q-6 -40 25 20M25 -20Q10 -33 -25 20" stroke="#21196c" stroke-width="13"/>
-            <path d="M-25 -20Q-6 -40 25 20M25 -20Q10 -33 -25 20" stroke="#ddffcb" stroke-width="9"/>
-          </g>
-          <path class="wire" d="M245 148C146 228 159 94 102 136C72 158 116 191 117 151C119 97 35 201 -12 183" />
-          <path class="wire core" d="M245 148C146 228 159 94 102 136C72 158 116 191 117 151C119 97 35 201 -12 183" />
-        </g>
-      </svg>
-      <div class="example">
-        <div class="hosts" role="group" aria-label="Host import">
-          {hosts.map(({ name, entry }, i) => (
-            <button aria-pressed={i === 0 ? "true" : "false"} aria-controls={entry}>
-              {name}
-            </button>
+<Marketing title="Sewed · Desktop apps with Effect" description="Build Electron and Electrobun apps in TypeScript. Bind workers and native controls to individual windows with Effect.">
+  <section class="intro" aria-labelledby="home-title">
+    <div class="loom" aria-hidden="true">
+      {[false, true].map((flip) => (
+        <svg viewBox="0 0 420 410" class:list={[{ flip }]} fill="none">
+          {Array.from({length: 19}, (_, i) => (
+            <path d={`M-15 ${100 + i * 9} C110 ${100 + i * 9} 123 ${385 - i * 15} 236 ${257 - i * 6} S326 ${98 + i * 8} 430 ${118 + i * 8}`} stroke="currentColor" stroke-width={i % 6 === 0 ? 1.6 : 1} opacity={i % 6 === 0 ? 1 : .45} stroke-dasharray={i % 6 === 0 ? "4 3" : undefined} />
           ))}
-        </div>
-        <div aria-live="polite">
-          {hosts.map(({ entry }, i) => (
-            <pre id={entry} hidden={i !== 0}><code><b>import</b> &#123; run &#125; <b>from</b> <span>"@sewed/{entry}"</span>;
-<b>import</b> &#123; program &#125; <b>from</b> <span>"./program.js"</span>;
-
-run(program);</code></pre>
-          ))}
-        </div>
-      </div>
-    </div>
-  </section>
-  <section class="how" id="how">
-    <div class="walk">
-      <div>
-        <h2>Call a worker</h2>
-        <p>
-          Declare the clock protocol and implement it in a worker. Bind that worker
-          to the window so the React component can subscribe to ticks.
-        </p>
-        <a href={href("/worker-bindings/")}>Worker bindings</a>
-      </div>
-      <div class="files">
-        <div class="hosts" role="group" aria-label="Clock example">
-          {steps.map(({ title }, i) => (
-            <button aria-pressed={i === 0 ? "true" : "false"} aria-controls={`file-${i}`}>
-              {title}
-            </button>
-          ))}
-        </div>
-        {steps.map(({ filename, code }, i) => (
-          <div id={`file-${i}`} hidden={i !== 0}>
-            <CodeBlock filename={filename} code={code} />
-          </div>
-        ))}
-      </div>
-    </div>
-  </section>
-  <section class="links" id="coverage">
-    <h2>Guides</h2>
-    <div>
-      {docsGroups.map((group) => (
-        <div>
-          <h3>{group.label}</h3>
-          {group.items.map((item) => <a href={href(`/${item.slug}/`)}>{item.label}</a>)}
-        </div>
+        </svg>
       ))}
     </div>
+    <div class="opening">
+      <a class="release" href={`https://github.com/lucasacoutinho/sewed/releases/tag/v${version}`}>Sewed {version} <span aria-hidden="true">↗</span></a>
+      <h1 id="home-title">Desktop apps with Effect</h1>
+      <p>Build for Electron and Electrobun in TypeScript. Run tasks in workers and choose which services each window can call.</p>
+      <div class="actions">
+        <a href={href("/installation/")}>Get started</a>
+        <a href={href("/reference/")}>API reference</a>
+      </div>
+    </div>
+    <div class="starter">
+      <div class="choose" role="group" aria-label="Desktop host">
+        {hosts.map(({ name }, i) => <button type="button" aria-controls={name} aria-pressed={i === 0 ? "true" : "false"}>{name}</button>)}
+      </div>
+      {hosts.map(({name,guide,runtime},i) => (
+        <div id={name} hidden={i !== 0}>
+          <Fragment set:html={commandPanel(starters.get(name)!)} />
+          <div class="host-links">
+            <span>{runtime}</span>
+            <a href={href(`/${guide}/`)}>{name} walkthrough</a>
+          </div>
+        </div>
+      ))}
+      <p class="requirements">Requires Node.js 24+ and the GitHub CLI. <a href={href("/installation/#start-with-the-github-release")}>Download manually</a></p>
+    </div>
   </section>
-  <section id="packages" class="links">
-    <h2>Packages</h2>
-    <table>
-      <tbody>
-        {packages.map((entry) => (
-          <tr>
-            <th scope="row">{entry.name}</th>
-            <td>{entry.purpose}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+  <section class="guide-band" aria-labelledby="worker-story">
+    <h2 id="worker-story">How a window talks to a worker</h2>
+    <div class="choose" role="group" aria-label="Example source file">
+      {steps.map(({title}, i) => <button aria-controls={`file-${i}`} aria-pressed={i === 0 ? "true" : "false"}>{title}</button>)}
+    </div>
+    {steps.map(({filename, code, heading, description}, i) => (
+      <div id={`file-${i}`} class="walk" hidden={i !== 0}>
+        <CodeBlock filename={filename} code={code} />
+        <div>
+          <h3>{heading}</h3>
+          <p>{description}</p>
+          <a href={href(i === 2 ? "/overview/#connect-a-client-to-an-owner" : "/getting-started/#connect-the-worker-to-your-window")}>See the complete example</a>
+        </div>
+      </div>
+    ))}
+  </section>
+  <section class="next" aria-labelledby="chapters">
+    <h2 id="chapters">Explore Sewed</h2>
+    <div>{chapters.map(([name, description, slug]) => (
+      <a href={href(`/${slug}/`)}><h3>{name}</h3><p>{description}</p></a>
+    ))}</div>
   </section>
 </Marketing>
 
 <script>
-  for (const group of document.querySelectorAll(".hosts")) {
-    const buttons = group.querySelectorAll("button");
-    for (const button of buttons) {
+  for (const group of document.querySelectorAll(".choose")) {
+    const choices = group.querySelectorAll("button");
+    for (const button of choices) {
       button.addEventListener("click", () => {
-        for (const choice of buttons) {
+        for (const choice of choices) {
+          const selected = choice === button;
+          choice.setAttribute("aria-pressed", String(selected));
           const panel = document.getElementById(choice.getAttribute("aria-controls") ?? "");
-          choice.setAttribute("aria-pressed", String(choice === button));
-          if (panel) panel.hidden = choice !== button;
+          if (panel) panel.hidden = !selected;
         }
       });
     }

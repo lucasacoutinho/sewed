@@ -1,6 +1,6 @@
-# Native view composition
+# Compose views in one window
 
-Compose several documents in one native window with `BaseWindow` and `WebContentsView`. Each view owns its document, preload bridge, and bindings, so a sidebar and a main panel can receive different clients.
+Use `BaseWindow` with `WebContentsView` when a sidebar and a main panel need separate documents. Each view gets its own preload bridge and bindings. For third-party content, start with [guest views](guest-views.md).
 
 Acquire both through `@sewed/core/main` in a scope with `MainContext`. The composition works with your choice of UI framework.
 

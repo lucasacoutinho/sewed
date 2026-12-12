@@ -1,6 +1,6 @@
-# Tray and global shortcuts
+# Tray icons and global shortcuts
 
-Add a tray icon or an application-wide keyboard shortcut through `@sewed/core/main`. Both are scoped resources: acquire them while the application needs them, handle their events, and let the scope release them.
+Use `Tray.make` to put a command in the system tray or `GlobalShortcut.register` to handle a key combination outside the focused window. Both come from `@sewed/core/main`. Acquire them in the application scope if they should outlive individual windows.
 
 ```ts
 const tray = Tray.make({

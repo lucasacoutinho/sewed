@@ -9,7 +9,7 @@
 
 <meta name="color-scheme" content="light dark" />
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-<meta name="theme-color" content="#15161c" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#0b0b0e" media="(prefers-color-scheme: dark)" />
 
 <script is:inline>
   window.StarlightThemeProvider = (() => {
@@ -26,15 +26,15 @@
       return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     };
     const apply = () => {
-      document.documentElement.dataset.theme = resolve(read() || "auto");
+      document.documentElement.dataset.theme = resolve(read() || "dark");
     };
     apply();
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
       const stored = read();
-      if (!stored || stored === "auto") apply();
+      if (stored === "auto") apply();
     });
     return {
-      updatePickers(theme = read() || "auto") {
+      updatePickers(theme = read() || "dark") {
         document.querySelectorAll("starlight-theme-select").forEach((picker) => {
           const select = picker.querySelector("select");
           if (select) select.value = theme;

@@ -1,6 +1,6 @@
-# Guest views
+# Embed a third-party page
 
-Show a third-party page inside your application with `GuestView.make`: a job posting, a login page, or a document viewer. Main chooses the navigation rules and any automation the view needs when it creates the view.
+Use `GuestView.make` for a login page, document viewer or other content you do not control. Main chooses the navigation rules and automation when it creates the view. For documents you own, see [native views](native-views.md).
 
 Guest pages have no Sewed preload or bridge. Their handle exposes `navigate`, while an application renderer uses `load` and explicit bindings. A renderer window can also use automation when its composition declares it, for example in development tooling.
 
@@ -286,12 +286,7 @@ repeated `addChildView` on an already-attached view reorders it to the topmost p
 Electron's own doc comment on the method already promises, confirmed directly on real Electron),
 not an index: an index would lie the moment another attachment raised itself.
 
-Resource operations return Effects, with one exception this wave draws precisely: `setBounds`,
-`setVisible`, `raise`, and `detach` on an attachment are synchronous underneath (`getBounds` and
-`getVisible` answer with no await needed either — the same probe), and a test pins that each
-completes under `Effect.runSync`. Nothing here adds a `…Unsafe` variant; a native callback that
-must answer at once uses `Effect.runSyncWith(context)` over one of these operations instead, the
-same door the library's own internals use, never a bespoke synchronous method.
+Attachment operations return Effects. The native calls behind `setBounds`, `setVisible`, `raise` and `detach` are synchronous. In a native callback that must answer immediately, run the operation with `Effect.runSyncWith(context)`.
 
 ## Errors
 

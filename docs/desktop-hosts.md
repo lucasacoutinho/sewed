@@ -1,6 +1,6 @@
-# Desktop hosts (Electron and Electrobun)
+# Electron and Electrobun
 
-Sewed lets you write one desktop application against `@sewed/core/desktop`, `@sewed/core`, and `@sewed/react`, then run it on either **Electron** (`@sewed/electron`) or **Electrobun 2.x** (`@sewed/electrobun`).
+Keep the main program in `@sewed/core/desktop` and the shared contracts in `@sewed/core`. Choose `@sewed/electron` or `@sewed/electrobun` in the entry point. React components can use `@sewed/react` with either host.
 
 Start with the [Electron walkthrough](getting-started.md) or the [Electrobun walkthrough](electrobun.md). Both apps stream ticks from a worker to a React window.
 
@@ -66,7 +66,21 @@ Bundled workers and utilities can start without a separate `node_modules` direct
 
 ## Electron production bundles
 
-The Electron starter uses `bundleElectron` from `@sewed/vite` during `vite build`. In an existing ESM project, install the optional build dependency with `pnpm add -D esbuild@^0.28.2`. Add the plugin to your Vite config and list each worker and utility entry that main loads by URL.
+The Electron starter uses `bundleElectron` from `@sewed/vite` during `vite build`. In an existing ESM project, install the optional build dependency.
+
+```sh title="npm"
+npm install -D esbuild@^0.28.2
+```
+
+```sh title="pnpm"
+pnpm add -D esbuild@^0.28.2
+```
+
+```sh title="bun"
+bun add -D esbuild@^0.28.2
+```
+
+Add the plugin to your Vite config and list each worker and utility entry that main loads by URL.
 
 ```ts
 import { bundleElectron } from "@sewed/vite";

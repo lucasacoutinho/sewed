@@ -1,6 +1,6 @@
-# Web contents lifecycle
+# Track a document through reloads
 
-A window can stay open while its document reloads or its renderer process restarts. Use the web contents state stream to follow loading, failure, and process loss.
+A window can stay open when its document reloads or the renderer exits. Subscribe to `window.webContents.state` to tell a new load from a failed load or a lost renderer process.
 
 Main can reload or recover the renderer when your application chooses to. The separate responsiveness stream reports native health observations, while the window and independently owned workers keep their own lifetimes.
 

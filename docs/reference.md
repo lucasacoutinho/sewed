@@ -1,6 +1,6 @@
 # API reference
 
-Find an entry point and choose a module to see its exported types and functions. Each declaration lists its public aliases.
+Choose an import path, then find an export by name. Start with `@sewed/core/desktop` for portable windows and workers, `@sewed/core` for shared contracts, and `@sewed/react` for renderer hooks.
 
 ## `@sewed/core`
 
@@ -750,6 +750,8 @@ type Of<A extends Declaration> = Pick<Members<A>, Extract<keyof A, keyof Members
 
 ### `Binary`
 
+Use `Binary.protocol` on both ends of a binding that carries bytes. Split large byte sequences with `Binary.chunks` before sending them over a stream.
+
 #### `Binary.bulk`
 
 Declares that an operation's `field` may exceed the envelope limit, up to `maxBytes`. The
@@ -857,6 +859,16 @@ export { binary as protocol };
 ```
 
 ### `Binding`
+
+A slot names a service. Main connects it to a running instance with `Binding.to`. A consumer asks for the slot and gets a client for that instance.
+
+The slot belongs in shared code. In this example `ClockProtocol` is the RPC group shared by the worker and the window.
+
+```ts
+import { Binding } from "@sewed/core";
+
+export const Clock = Binding.slot("clock", ClockProtocol);
+```
 
 #### `Binding.Bound`
 
@@ -1002,6 +1014,8 @@ const to: <Rpcs extends Rpc.Any, Key extends string>(slot: Slot<Rpcs, Key>, owne
 ```
 
 ### `Capability`
+
+Use a capability when the same operation needs several implementations. A native layer can call the operating system, a client can send requests to an owner, and a memory layer can record calls in a test.
 
 #### `Capability.Capability`
 
@@ -5778,6 +5792,8 @@ const make: <Payload extends Schema.Top, Rpcs extends Rpc.Any, Failure extends S
 
 ### `Renderer`
 
+Declare what a document can call before you load it. Main supplies the instances for those slots. In the renderer, `Renderer.run` ties the UI to the lifetime of the document.
+
 #### `Renderer.entry`
 
 ```ts
@@ -6214,6 +6230,8 @@ const Storage: Schema.Literals<readonly ["cookies", "filesystem", "indexdb", "lo
 ```
 
 ### `SewedError`
+
+Handle failures by code. If the code is `Unknown`, the caller has no usable answer and the operation may have run. Check the result before repeating a write.
 
 ```ts
 class SewedError extends SewedError_base {
@@ -8677,6 +8695,14 @@ interface Activation {
 
 ### `App`
 
+Use `App.renderer` to resolve a document and `App.asset` to resolve a bundled worker or utility. The host chooses the development or packaged URL.
+
+```ts
+import { App } from "@sewed/core/desktop";
+
+const clockEntry = App.asset("worker/clock");
+```
+
 Portable application lifecycle and inventory operations backed by `DesktopHost`.
 
 ```ts
@@ -8754,6 +8780,14 @@ interface BridgeConnection {
 ```
 
 ### `BrowserWindow`
+
+Call `BrowserWindow.make` inside the program you pass to the host. The returned handle belongs to the current Effect scope. Closing the scope releases the window.
+
+```ts
+import { BrowserWindow } from "@sewed/core/desktop";
+
+const openWindow = BrowserWindow.make({ title: "Clock", width: 960, height: 640 });
+```
 
 Portable native browser window operations backed by `DesktopHost`.
 
@@ -10155,6 +10189,8 @@ interface WebContentsHandle extends WindowControlsCore.Contents<MainContext> {
 
 ### `WindowControls`
 
+Create the controls for a specific window in main. Bind those controls to its renderer so a button can request a resize or maximize operation without direct access to a native handle.
+
 Portable window-controls capability over any acquired `WindowHandle`.
 
 ```ts
@@ -10574,6 +10610,15 @@ type Wire = string | Uint8Array;
 ```
 
 ### `Worker`
+
+Call `Worker.spawn` in main. The worker file must default-export the definition for the same protocol. Pass the resulting owner to `Binding.to` for each window that needs the worker.
+
+Inside your main program, resolve the asset before creating the entry.
+
+```ts
+const url = yield * App.asset("worker/clock");
+const clock = yield * Worker.spawn(Worker.entry(url, ClockProtocol));
+```
 
 Portable worker-thread hosting (`node:worker_threads`, works on Node and Bun).
 
@@ -11370,6 +11415,8 @@ interface Options extends Window.Options {
 ```
 
 ### `BrowserWindow`
+
+Import this module in Electron main when you need Electron-specific window options. For a window that can run under either host, import `BrowserWindow` from `@sewed/core/desktop`.
 
 #### `BrowserWindow.AttachOptions`
 
@@ -14189,6 +14236,8 @@ const screenToDipRect: (bounds: Screen.Bounds) => Effect.Effect<{
 
 ### `Session`
 
+Choose a partition before opening the window. Windows in the same partition share browsing state. Use different partitions when accounts need separate cookies.
+
 #### `Session.Cookies`
 
 ```ts
@@ -15703,6 +15752,8 @@ type State = typeof State.Type;
 
 ### `Worker`
 
+Spawn workers in main. Two windows can share one worker by binding the same owner to both documents. Spawning the entry twice creates independent instances.
+
 #### `Worker.Definition`
 
 ```ts
@@ -15775,6 +15826,8 @@ const spawn: <Rpcs extends Rpc.Any, Keys extends string, const B extends readonl
 ## `@sewed/core/worker`
 
 ### `define`
+
+Default-export the definition from the worker entry file. The handlers start when main spawns the entry. Importing the definition alone starts no thread.
 
 ```ts
 function define<Rpcs extends Rpc.Any, E>(
@@ -15850,6 +15903,8 @@ const threadId: Effect.Effect<number, never, WorkerContext>;
 ## `@sewed/core/utility`
 
 ### `define`
+
+Default-export this definition from the utility entry. Main starts the process and binds the resulting owner to the clients that need it.
 
 ```ts
 function define<Rpcs extends Rpc.Any, E>(
@@ -16768,6 +16823,15 @@ const PushNotifications: ElectronScopedModule<typeof Main.PushNotifications>;
 
 ### `run`
 
+Start the shared desktop program in Electron main.
+
+```ts
+import { run } from "@sewed/electron";
+import { program } from "./program.js";
+
+run(program);
+```
+
 Runs a portable Sewed desktop program (or an Electron-specific program requiring
 `ElectronContext`) on the Electron host. Provides `MainContext`, `DesktopHost`, and
 `ElectronContext` in a single application scope.
@@ -17591,6 +17655,15 @@ const makeDriver: (runtime: ElectrobunModule, options?: ElectrobunDriverOptions)
 
 ### `run`
 
+Start the shared desktop program in Bun. The runner supplies the Electrobun driver and resolves the URLs for packaged views.
+
+```ts
+import { run } from "@sewed/electrobun";
+import { program } from "./program.js";
+
+run(program);
+```
+
 Boots a portable Sewed desktop program (or an Electrobun-specific program requiring
 `ElectrobunContext`) on Electrobun 2.x. Provides `MainContext`, `DesktopHost`, and
 `ElectrobunContext` inside one application scope and runs clean scope teardown on quit.
@@ -18134,6 +18207,8 @@ export type { State as StreamState };
 
 ### `useAction`
 
+Use an action for a button or another user event. Call `run` from the event handler and read the result from the action state.
+
 ```ts
 const useAction: <Args extends readonly unknown[], A, E>(factory: (...args: Args) => Effect.Effect<A, E, Action.ActionServices>, options?: {
     readonly mode?: "latest" | "exhaust";
@@ -18160,6 +18235,19 @@ const useCapability: <Rpcs extends Rpc.Any, Key extends string>(capability: Capa
 ```
 
 ### `useClient`
+
+Read the client for a slot bound to this document. The component below subscribes to ticks and displays the latest value.
+
+```tsx
+import { useClient, useStream } from "@sewed/react";
+import { Clock } from "../shared/bindings.js";
+
+function Counter() {
+  const clock = useClient(Clock);
+  const ticks = useStream(() => clock.ticks(), [clock]);
+  return <span>{ticks.status === "value" ? ticks.value : "Waiting"}</span>;
+}
+```
 
 ```ts
 const useClient: <Rpcs extends Rpc.Any>(slot: Binding.Slot<Rpcs>, options?: {
@@ -18272,6 +18360,8 @@ function resolveElectron(options?: {
 ```
 
 ### `sewed`
+
+Add the plugin to the renderer's Vite configuration. Set `runtime` to `"electrobun"` for Bun. The default host is Electron.
 
 ```ts
 function sewed(options: SewedViteOptions): Plugin;

@@ -10,7 +10,7 @@ and [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
 `Binding.ts`, `RuntimeContext.ts`, `Runtime.ts`, `InstanceId.ts`, and
 `Util/effect.ts`: the callable Context-service construction, Effect requirement
 propagation, instance identity, and scoped runtime assembly became the basis for
-the Electron host. Everything else in this repository was written for Electron.
+the Electron host. Sewed now supports both [Electron and Electrobun](desktop-hosts.md).
 
 Cloud providers, deployment reconciliation, persistent stack state, the cloud
 CLI, emulators and SDK submodules, release and deployment workflows, the website,

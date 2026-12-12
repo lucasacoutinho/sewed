@@ -1,6 +1,6 @@
-# Session protocols and downloads
+# Serve URLs and manage downloads
 
-Serve application URLs and handle downloads within a browser session. Declare shared protocol and download contracts through the `Protocol` and `Download` exports from `@sewed/core`.
+Choose the browser session that should handle an application URL or a download. Import `Protocol` and `Download` from `@sewed/core` to declare the contracts, then install the handlers in main.
 
 Register native handlers and perform session operations through `@sewed/core/main`. Those operations require `MainContext`; the shared definitions can be imported by renderers and workers too.
 
