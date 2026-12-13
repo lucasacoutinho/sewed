@@ -9,6 +9,7 @@ import type * as GlobalShortcut from "./GlobalShortcut.ts";
 import type { Source as ImageSource } from "./Image.ts";
 import type * as Launch from "./Launch.ts";
 import type * as Menu from "./Menu.ts";
+import type * as NativeTheme from "./NativeTheme.ts";
 import type { Entry as RendererEntry } from "./Renderer.ts";
 import type { MainContext } from "./RuntimeContext.ts";
 import type * as Screen from "./Screen.ts";
@@ -16,10 +17,12 @@ import type { Partition } from "./SessionPartition.ts";
 import type * as SessionStorage from "./SessionStorage.ts";
 import type { SewedError } from "./SewedError.ts";
 import type * as Tray from "./Tray.ts";
+import type * as Updater from "./Updater.ts";
 import type * as Utility from "./Utility.ts";
 import type * as WebContents from "./WebContents.ts";
 import type * as ClipboardPolicy from "./internal/ClipboardPolicy.ts";
 import type * as CookiePolicy from "./internal/CookiePolicy.ts";
+import type * as NativeThemePolicy from "./internal/NativeThemePolicy.ts";
 import type * as NotificationPolicy from "./internal/NotificationPolicy.ts";
 import type * as ShellPolicy from "./internal/ShellPolicy.ts";
 import type * as WindowControlsCore from "./internal/WindowControls.ts";
@@ -31,6 +34,12 @@ export interface Activation {
   readonly hasVisibleWindows: boolean;
 }
 
+export interface TitleBarOverlayOptions {
+  readonly color?: string;
+  readonly symbolColor?: string;
+  readonly height?: number;
+}
+
 /** Portable window creation options accepted by every `DesktopHost`. */
 export interface WindowOptions {
   readonly title?: string;
@@ -38,6 +47,8 @@ export interface WindowOptions {
   readonly y?: number;
   readonly width?: number;
   readonly height?: number;
+  readonly minWidth?: number;
+  readonly minHeight?: number;
   readonly show?: boolean;
   readonly resizable?: boolean;
   readonly movable?: boolean;
@@ -49,7 +60,11 @@ export interface WindowOptions {
   readonly fullScreen?: boolean;
   readonly transparent?: boolean;
   readonly frame?: boolean;
+  readonly backgroundColor?: string;
+  readonly autoHideMenuBar?: boolean;
   readonly titleBarStyle?: "default" | "hidden" | "hiddenInset";
+  readonly titleBarOverlay?: boolean | TitleBarOverlayOptions;
+  readonly trafficLightPosition?: { readonly x: number; readonly y: number };
   readonly session?: SessionHandle;
 }
 
@@ -130,6 +145,11 @@ export interface WindowHandle extends WindowControlsCore.Core<MainContext> {
   readonly id: string;
   readonly destroy: Effect.Effect<void, SewedError, MainContext>;
   readonly center: Effect.Effect<void, SewedError, MainContext>;
+  readonly setBackgroundColor: (color: string) => Effect.Effect<void, SewedError, MainContext>;
+  readonly setTitleBarOverlay: (
+    overlay: TitleBarOverlayOptions,
+  ) => Effect.Effect<void, SewedError, MainContext>;
+  readonly setMenuBarVisibility: (visible: boolean) => Effect.Effect<void, SewedError, MainContext>;
   readonly closed: Effect.Effect<boolean, never, MainContext>;
   readonly awaitClosed: Effect.Effect<void, never, MainContext>;
   readonly decide: <Event, Answer, Timing extends "sync" | "async", R = never>(
@@ -171,6 +191,21 @@ export interface SessionHandle {
   readonly clearData: (
     options?: SessionStorage.ClearData,
   ) => Effect.Effect<void, SewedError, MainContext>;
+}
+
+/** Portable auto-updater handle backed by the active desktop host (Electron or Electrobun). */
+export interface UpdaterHandle {
+  /** Replays the current updater state and emits every subsequent transition. */
+  readonly state: Stream.Stream<Updater.State, SewedError, MainContext>;
+  readonly current: Effect.Effect<Updater.State, SewedError, MainContext>;
+  readonly check: Effect.Effect<Updater.State, SewedError, MainContext>;
+  readonly download: Effect.Effect<Updater.State, SewedError, MainContext>;
+  readonly install: Effect.Effect<boolean, SewedError, MainContext>;
+}
+
+/** Portable native theme operations backed by the active desktop host. */
+export interface NativeThemeOperations extends NativeThemePolicy.Core<MainContext> {
+  readonly current: Effect.Effect<NativeTheme.State, SewedError, MainContext>;
 }
 
 /** Portable utility process handle. */
@@ -265,6 +300,12 @@ export interface DesktopDriver {
     readonly fromPartition: (
       partition: Partition,
     ) => Effect.Effect<SessionHandle, SewedError, MainContext>;
+  };
+  readonly nativeTheme: NativeThemeOperations;
+  readonly updater: {
+    readonly make: (
+      options?: Updater.Options,
+    ) => Effect.Effect<UpdaterHandle, SewedError, MainContext | Scope.Scope>;
   };
   readonly utility: {
     readonly spawn: <

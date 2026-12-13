@@ -177,6 +177,7 @@ jobs:
             "@sewed/electrobun:sewed-electrobun-${version}.tgz" \
             "@sewed/devtools:sewed-devtools-${version}.tgz" \
             "@sewed/forge:sewed-forge-${version}.tgz" \
+            "@sewed/builder:sewed-builder-${version}.tgz" \
             "@sewed/mcp:sewed-mcp-${version}.tgz" \
             "@sewed/react:sewed-react-${version}.tgz" \
             "@sewed/vite:sewed-vite-${version}.tgz" \

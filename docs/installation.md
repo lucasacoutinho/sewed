@@ -21,21 +21,21 @@ Already have a project? [Add Sewed to an existing app](#add-sewed-to-an-existing
 The starter creates `my-app` in the current directory.
 
 ```sh title="npm"
-npm create @sewed@1.1.0 my-app
+npm create @sewed@1.2.0 my-app
 cd my-app
 npm install
 npm run dev
 ```
 
 ```sh title="pnpm"
-pnpm dlx @sewed/create@1.1.0 my-app
+pnpm dlx @sewed/create@1.2.0 my-app
 cd my-app
 pnpm install
 pnpm run dev
 ```
 
 ```sh title="bun"
-bunx @sewed/create@1.1.0 my-app
+bunx @sewed/create@1.2.0 my-app
 cd my-app
 bun install
 bun run dev
@@ -48,21 +48,21 @@ When the window opens, look for **Worker ticks**. [Connect the worker to the win
 Use `--runtime electrobun` to generate a Bun entry point and `electrobun.config.ts`. With npm, the extra `--` forwards the flag to Sewed.
 
 ```sh title="npm"
-npm create @sewed@1.1.0 my-bun-app -- --runtime electrobun
+npm create @sewed@1.2.0 my-bun-app -- --runtime electrobun
 cd my-bun-app
 npm install
 npm run dev
 ```
 
 ```sh title="pnpm"
-pnpm dlx @sewed/create@1.1.0 my-bun-app --runtime electrobun
+pnpm dlx @sewed/create@1.2.0 my-bun-app --runtime electrobun
 cd my-bun-app
 pnpm install
 pnpm run dev
 ```
 
 ```sh title="bun"
-bunx @sewed/create@1.1.0 my-bun-app --runtime electrobun
+bunx @sewed/create@1.2.0 my-bun-app --runtime electrobun
 cd my-bun-app
 bun install
 bun run dev
@@ -77,34 +77,34 @@ Install `@sewed/core`, one host and the matching version of Effect. Keep all `@s
 ### Electron
 
 ```sh title="npm"
-npm install -E effect@4.2.1 @sewed/core@1.1.0 @sewed/electron@1.1.0
+npm install -E effect@4.2.1 @sewed/core@1.2.0 @sewed/electron@1.2.0
 npm install -D -E electron@45.7.0
 ```
 
 ```sh title="pnpm"
-pnpm add -E effect@4.2.1 @sewed/core@1.1.0 @sewed/electron@1.1.0
+pnpm add -E effect@4.2.1 @sewed/core@1.2.0 @sewed/electron@1.2.0
 pnpm add -D -E electron@45.7.0
 ```
 
 ```sh title="bun"
-bun add -E effect@4.2.1 @sewed/core@1.1.0 @sewed/electron@1.1.0
+bun add -E effect@4.2.1 @sewed/core@1.2.0 @sewed/electron@1.2.0
 bun add -D -E electron@45.7.0
 ```
 
 ### Electrobun
 
 ```sh title="npm"
-npm install -E effect@4.2.1 @sewed/core@1.1.0 @sewed/electrobun@1.1.0
+npm install -E effect@4.2.1 @sewed/core@1.2.0 @sewed/electrobun@1.2.0
 npm install -D -E electrobun@2.0.8
 ```
 
 ```sh title="pnpm"
-pnpm add -E effect@4.2.1 @sewed/core@1.1.0 @sewed/electrobun@1.1.0
+pnpm add -E effect@4.2.1 @sewed/core@1.2.0 @sewed/electrobun@1.2.0
 pnpm add -D -E electrobun@2.0.8
 ```
 
 ```sh title="bun"
-bun add -E effect@4.2.1 @sewed/core@1.1.0 @sewed/electrobun@1.1.0
+bun add -E effect@4.2.1 @sewed/core@1.2.0 @sewed/electrobun@1.2.0
 bun add -D -E electrobun@2.0.8
 ```
 

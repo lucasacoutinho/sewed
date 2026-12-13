@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 (2026-12-13)
+
+- Added a portable auto-updater (`Updater`) to `@sewed/core` and `@sewed/core/desktop`, wired to `electron-updater` (with `electron.autoUpdater` fallback) on Electron, native Zig `bsdiff` updates (`runtime.Updater`) on Electrobun, and programmable in-memory checks/downloads on `Testing.desktop()`.
+- Promoted `NativeTheme` and window chrome options/methods (`minWidth`, `minHeight`, `backgroundColor`, `autoHideMenuBar`, `titleBarOverlay`, `trafficLightPosition`, `setBackgroundColor`, `setTitleBarOverlay`, `setMenuBarVisibility`) to `@sewed/core/desktop` across all hosts.
+- Added `@sewed/builder` (`defineDesktopBuild`, `buildDesktop`, `buildElectron`, `buildElectrobun`, and the `sewed-build` CLI) to package Electron and Electrobun apps from one manifest with shared `extraResources`, `beforeBuild`/`afterPack` hooks, aligned updater metadata (`app-update.yml` and `Resources/version.json`), and Electrobun `postBuild` AOT support. See the [desktop builder guide](docs/builder.md).
+- Update all `@sewed/*` packages together to `1.2.0` (Effect `4.2.1`).
+
 ## 1.1.0 (2026-12-12)
 
 - Electrobun apps can now call `checkAot(appDir)` and `buildAot(appDir, options)`. The existing single-object calls still work. The [Electrobun AOT guide](docs/desktop-hosts.md#aot-compilation-for-electrobun) covers the build modes.

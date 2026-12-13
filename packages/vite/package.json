@@ -1,6 +1,6 @@
 {
   "name": "@sewed/vite",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Vite development and production builds for Sewed desktop applications",
   "homepage": "https://lucasacoutinho.github.io/sewed/",
   "bugs": {

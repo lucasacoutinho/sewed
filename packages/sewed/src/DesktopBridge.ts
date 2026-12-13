@@ -26,6 +26,13 @@ export type {
 } from "./internal/Bridge.ts";
 export { maxMessageBytes } from "./internal/Transport.ts";
 export { spawnSubprocess } from "./internal/SubprocessUtilityHost.ts";
+export {
+  formatUpdaterError,
+  makeUpdaterHandle,
+  validateUpdaterFeed,
+  type UpdaterBackend,
+  type UpdaterBackendEvent,
+} from "./internal/UpdaterRuntime.ts";
 export { CloseGate, DecisionRegistry };
 
 /** Nominal `MainContext` layer provided by desktop host entrypoints. */

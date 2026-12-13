@@ -6849,6 +6849,224 @@ const Options: Schema.Struct<{
 type Options = typeof Options.Type;
 ```
 
+### `Updater`
+
+#### `Updater.capability`
+
+Portable desktop auto-updater capability: `Updater.make` acquires an updater handle on either
+Electron or Electrobun, `Updater.native(handle)` serves it as a Sewed capability, and
+`Testing.desktop()` supplies a deterministic in-memory updater for tests.
+
+```ts
+const capability: Capability.Capability<Rpc.Rpc<"check", Schema.Void, Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>, typeof SewedError, never, never> | Rpc.Rpc<"current", Schema.Void, Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>, typeof SewedError, never, never> | Rpc.Rpc<"download", Schema.Void, Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>, typeof SewedError, never, never> | Rpc.Rpc<"install", Schema.Void, Schema.Boolean, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>, typeof SewedError>, Schema.Never, never, never>, "sewed/binding/updater">;
+```
+
+#### `Updater.electronUpdateFeedUrl`
+
+Electron Squirrel / `update.electronjs.org` feed URL for a GitHub repository.
+
+```ts
+const electronUpdateFeedUrl: (feed: GithubFeed, platform: string, arch: string, version: string) => string;
+```
+
+#### `Updater.Feed`
+
+```ts
+const Feed: Schema.Union<readonly [Schema.Struct<{
+    readonly provider: Schema.Literal<"github">;
+    readonly owner: Schema.String;
+    readonly repo: Schema.String;
+    readonly host: Schema.optionalKey<Schema.String>;
+    readonly channel: Schema.optionalKey<Schema.String>;
+    readonly prerelease: Schema.optionalKey<Schema.Boolean>;
+}>, Schema.Struct<{
+    readonly provider: Schema.Literal<"generic">;
+    readonly url: Schema.String;
+    readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+    readonly channel: Schema.optionalKey<Schema.String>;
+}>, Schema.Struct<{
+    readonly provider: Schema.Literal<"host">;
+    readonly channel: Schema.optionalKey<Schema.String>;
+}>]>;
+type Feed = typeof Feed.Type;
+```
+
+#### `Updater.GenericFeed`
+
+Generic HTTPS release bucket serving `latest*.yml` (Electron) and/or `update.json` (Electrobun).
+
+```ts
+const GenericFeed: Schema.Struct<{
+    readonly provider: Schema.Literal<"generic">;
+    readonly url: Schema.String;
+    readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+    readonly channel: Schema.optionalKey<Schema.String>;
+}>;
+type GenericFeed = typeof GenericFeed.Type;
+```
+
+#### `Updater.GithubFeed`
+
+GitHub Releases feed shared by Electron (`electron-updater` / Squirrel) and Electrobun (`bsdiff`).
+
+```ts
+const GithubFeed: Schema.Struct<{
+    readonly provider: Schema.Literal<"github">;
+    readonly owner: Schema.String;
+    readonly repo: Schema.String;
+    readonly host: Schema.optionalKey<Schema.String>;
+    readonly channel: Schema.optionalKey<Schema.String>;
+    readonly prerelease: Schema.optionalKey<Schema.Boolean>;
+}>;
+type GithubFeed = typeof GithubFeed.Type;
+```
+
+#### `Updater.githubReleaseBaseUrl`
+
+Base download URL on GitHub Releases shared by Electrobun's `release.baseUrl` and generic feeds.
+
+```ts
+const githubReleaseBaseUrl: (feed: GithubFeed) => string;
+```
+
+#### `Updater.HostFeed`
+
+Uses the host's packaged update metadata (`app-update.yml` on Electron, `version.json` on Electrobun).
+
+```ts
+const HostFeed: Schema.Struct<{
+    readonly provider: Schema.Literal<"host">;
+    readonly channel: Schema.optionalKey<Schema.String>;
+}>;
+type HostFeed = typeof HostFeed.Type;
+```
+
+#### `Updater.Options`
+
+```ts
+interface Options {
+  /** Where updates come from. Defaults to `{ provider: "host" }` using packaged metadata. */
+  readonly feed?: Feed;
+  /** Disable update checks for this instance (e.g. from an app-specific flag or env var). */
+  readonly enabled?: boolean;
+  /** Human-readable reason shown when `enabled` is `false`. */
+  readonly disabledReason?: string;
+  /** Override the current version reported in updater states (defaults to the running app version). */
+  readonly currentVersion?: string;
+  /** Automatically download updates once discovered (default `true`). */
+  readonly autoDownload?: boolean;
+  /** Automatically apply downloaded updates on quit when supported by the host (default `true`). */
+  readonly autoInstallOnAppQuit?: boolean;
+  /** Delay before the first background check, or `null` to disable (default `15000` ms). */
+  readonly initialCheckDelayMs?: number | null;
+  /** Interval between background checks, or `null` to disable (default `14400000` ms / 4 hours). */
+  readonly checkIntervalMs?: number | null;
+  /** Runs immediately before the host quits and installs an update (e.g. release single-instance lock / tray hide guard). */
+  readonly onBeforeInstall?: () => void;
+}
+```
+
+#### `Updater.protocol`
+
+```ts
+const protocol: RpcGroup.RpcGroup<Rpc.Rpc<"check", Schema.Void, Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>, typeof SewedError, never, never> | Rpc.Rpc<"current", Schema.Void, Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>, typeof SewedError, never, never> | Rpc.Rpc<"download", Schema.Void, Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>, typeof SewedError, never, never> | Rpc.Rpc<"install", Schema.Void, Schema.Boolean, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>, typeof SewedError>, Schema.Never, never, never>>;
+```
+
+#### `Updater.State`
+
+```ts
+const State: Schema.Struct<{
+    readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    readonly currentVersion: Schema.String;
+    readonly availableVersion: Schema.optionalKey<Schema.String>;
+    readonly releaseNotes: Schema.optionalKey<Schema.String>;
+    readonly percent: Schema.optionalKey<Schema.Finite>;
+    readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+    readonly error: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>;
+type State = typeof State.Type;
+```
+
+#### `Updater.Status`
+
+```ts
+const Status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+type Status = typeof Status.Type;
+```
+
 ### `UtilityContext`
 
 ```ts
@@ -9471,6 +9689,12 @@ Nominal `ElectrobunContext` layer provided by `@sewed/electrobun`.
 const electrobunLayer: Layer.Layer<ElectrobunContext>;
 ```
 
+#### `DesktopBridge.formatUpdaterError`
+
+```ts
+const formatUpdaterError: (cause: unknown) => string;
+```
+
 #### `DesktopBridge.Hello`
 
 ```ts
@@ -9500,6 +9724,15 @@ Creates a scoped host session bridge attached to the caller's Effect scope.
 
 ```ts
 const make: (options: SessionBridgeOptions) => Effect.Effect<SessionBridge, never, Scope.Scope>;
+```
+
+#### `DesktopBridge.makeUpdaterHandle`
+
+Shared state machine, concurrency guard, and background scheduler backing `Updater.make`
+across Electron, Electrobun, and `Testing.desktop()`.
+
+```ts
+const makeUpdaterHandle: (backend: UpdaterBackend, options?: Updater.Options) => Effect.Effect<UpdaterHandle, SewedError, MainContext | Scope.Scope>;
 ```
 
 #### `DesktopBridge.maxMessageBytes`
@@ -9581,6 +9814,66 @@ const spawnSubprocess: <Rpcs extends Rpc.Any, Keys extends string, const B exten
 }, serialization?: "json" | "advanced") => Effect.Effect<UtilityHandle<Rpcs>, SewedError, MainContext | Scope.Scope>;
 ```
 
+#### `DesktopBridge.UpdaterBackend`
+
+```ts
+interface UpdaterBackend {
+  readonly currentVersion: string;
+  readonly supported: boolean;
+  readonly unsupportedReason?: string;
+  readonly check: (emit: (event: UpdaterBackendEvent) => void) => Promise<{
+    readonly startedDownload?: boolean;
+    readonly available?: boolean;
+  } | void>;
+  readonly download: (emit: (event: UpdaterBackendEvent) => void) => Promise<void>;
+  readonly install: () => Promise<boolean> | boolean;
+  readonly subscribe?: (emit: (event: UpdaterBackendEvent) => void) => () => void;
+  readonly dispose?: () => void;
+}
+```
+
+#### `DesktopBridge.UpdaterBackendEvent`
+
+```ts
+type UpdaterBackendEvent =
+  | {
+      readonly kind: "checking";
+    }
+  | {
+      readonly kind: "available";
+      readonly version?: string;
+      readonly releaseNotes?: string;
+    }
+  | {
+      readonly kind: "up-to-date";
+    }
+  | {
+      readonly kind: "downloading";
+      readonly percent?: number;
+    }
+  | {
+      readonly kind: "downloaded";
+      readonly version?: string;
+      readonly releaseNotes?: string;
+    }
+  | {
+      readonly kind: "cancelled";
+    }
+  | {
+      readonly kind: "installing";
+    }
+  | {
+      readonly kind: "error";
+      readonly message: string;
+    };
+```
+
+#### `DesktopBridge.validateUpdaterFeed`
+
+```ts
+const validateUpdaterFeed: (feed: Updater.Feed | undefined) => Effect.Effect<Updater.Feed, SewedError>;
+```
+
 #### `DesktopBridge.Wire`
 
 ```ts
@@ -9643,6 +9936,12 @@ interface DesktopDriver {
     readonly fromPartition: (
       partition: Partition,
     ) => Effect.Effect<SessionHandle, SewedError, MainContext>;
+  };
+  readonly nativeTheme: NativeThemeOperations;
+  readonly updater: {
+    readonly make: (
+      options?: Updater.Options,
+    ) => Effect.Effect<UpdaterHandle, SewedError, MainContext | Scope.Scope>;
   };
   readonly utility: {
     readonly spawn: <
@@ -9796,6 +10095,64 @@ interface MenuHandle<O = Menu.ApplicationOptions> {
   readonly item: (id: string) => Effect.Effect<Menu.ItemState, SewedError>;
   readonly update: (id: string, change: Menu.ItemUpdate) => Effect.Effect<void, SewedError>;
   readonly visibility: Stream.Stream<"will-show" | "will-close", SewedError, MainContext>;
+}
+```
+
+### `NativeTheme`
+
+Portable native theme operations and capability layer backed by `DesktopHost`.
+
+```ts
+const NativeTheme: {
+    Source: Schema.Literals<readonly ["system", "light", "dark"]>;
+    State: Schema.Struct<{
+        readonly source: Schema.Literals<readonly ["system", "light", "dark"]>;
+        readonly shouldUseDarkColors: Schema.Boolean;
+        readonly shouldUseHighContrastColors: Schema.Boolean;
+        readonly shouldUseInvertedColorScheme: Schema.Boolean;
+        readonly inForcedColorsMode: Schema.Boolean;
+        readonly prefersReducedTransparency: Schema.Boolean;
+        readonly shouldDifferentiateWithoutColor: Schema.optionalKey<Schema.Boolean>;
+        readonly shouldUseDarkColorsForSystemIntegratedUI: Schema.optionalKey<Schema.Boolean>;
+    }>;
+    capability: CapabilityBase.Capability<Rpc.Rpc<"setSource", Schema.Struct<{
+        source: Schema.Literals<readonly ["system", "light", "dark"]>;
+    }>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Struct<{
+        readonly source: Schema.Literals<readonly ["system", "light", "dark"]>;
+        readonly shouldUseDarkColors: Schema.Boolean;
+        readonly shouldUseHighContrastColors: Schema.Boolean;
+        readonly shouldUseInvertedColorScheme: Schema.Boolean;
+        readonly inForcedColorsMode: Schema.Boolean;
+        readonly prefersReducedTransparency: Schema.Boolean;
+        readonly shouldDifferentiateWithoutColor: Schema.optionalKey<Schema.Boolean>;
+        readonly shouldUseDarkColorsForSystemIntegratedUI: Schema.optionalKey<Schema.Boolean>;
+    }>, typeof SewedError>, Schema.Never, never, never>, "sewed/binding/native-theme">;
+    protocol: RpcGroup.RpcGroup<Rpc.Rpc<"setSource", Schema.Struct<{
+        source: Schema.Literals<readonly ["system", "light", "dark"]>;
+    }>, Schema.Void, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Struct<{
+        readonly source: Schema.Literals<readonly ["system", "light", "dark"]>;
+        readonly shouldUseDarkColors: Schema.Boolean;
+        readonly shouldUseHighContrastColors: Schema.Boolean;
+        readonly shouldUseInvertedColorScheme: Schema.Boolean;
+        readonly inForcedColorsMode: Schema.Boolean;
+        readonly prefersReducedTransparency: Schema.Boolean;
+        readonly shouldDifferentiateWithoutColor: Schema.optionalKey<Schema.Boolean>;
+        readonly shouldUseDarkColorsForSystemIntegratedUI: Schema.optionalKey<Schema.Boolean>;
+    }>, typeof SewedError>, Schema.Never, never, never>>;
+    current: Effect.Effect<NativeThemeSchema.State, SewedError, DesktopContext>;
+    state: Stream.Stream<NativeThemeSchema.State, SewedError, DesktopContext>;
+    setSource: (source: NativeThemeSchema.Source) => Effect.Effect<void, SewedError, DesktopContext>;
+    native: (options?: NativeThemeSchema.Options) => Layer.Layer<typeof NativeThemeSchema.capability, SewedError, DesktopContext>;
+};
+```
+
+### `NativeThemeOperations`
+
+Portable native theme operations backed by the active desktop host.
+
+```ts
+interface NativeThemeOperations extends NativeThemePolicy.Core<MainContext> {
+  readonly current: Effect.Effect<NativeTheme.State, SewedError, MainContext>;
 }
 ```
 
@@ -10105,6 +10462,16 @@ const Shell: {
 };
 ```
 
+### `TitleBarOverlayOptions`
+
+```ts
+interface TitleBarOverlayOptions {
+  readonly color?: string;
+  readonly symbolColor?: string;
+  readonly height?: number;
+}
+```
+
 ### `Tray`
 
 Portable system tray operations backed by `DesktopHost`.
@@ -10128,6 +10495,153 @@ interface TrayHandle {
   readonly setVisible: (visible: boolean) => Effect.Effect<void, SewedError, MainContext>;
   readonly bounds: Effect.Effect<Screen.Bounds, SewedError, MainContext>;
   readonly events: Stream.Stream<Tray.Event, SewedError, MainContext>;
+}
+```
+
+### `Updater`
+
+Portable desktop auto-updater backed by Electron (`electron-updater` / Squirrel) or Electrobun (`bsdiff`).
+
+```ts
+const Updater: {
+    Status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+    State: Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>;
+    GithubFeed: Schema.Struct<{
+        readonly provider: Schema.Literal<"github">;
+        readonly owner: Schema.String;
+        readonly repo: Schema.String;
+        readonly host: Schema.optionalKey<Schema.String>;
+        readonly channel: Schema.optionalKey<Schema.String>;
+        readonly prerelease: Schema.optionalKey<Schema.Boolean>;
+    }>;
+    GenericFeed: Schema.Struct<{
+        readonly provider: Schema.Literal<"generic">;
+        readonly url: Schema.String;
+        readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+        readonly channel: Schema.optionalKey<Schema.String>;
+    }>;
+    HostFeed: Schema.Struct<{
+        readonly provider: Schema.Literal<"host">;
+        readonly channel: Schema.optionalKey<Schema.String>;
+    }>;
+    Feed: Schema.Union<readonly [Schema.Struct<{
+        readonly provider: Schema.Literal<"github">;
+        readonly owner: Schema.String;
+        readonly repo: Schema.String;
+        readonly host: Schema.optionalKey<Schema.String>;
+        readonly channel: Schema.optionalKey<Schema.String>;
+        readonly prerelease: Schema.optionalKey<Schema.Boolean>;
+    }>, Schema.Struct<{
+        readonly provider: Schema.Literal<"generic">;
+        readonly url: Schema.String;
+        readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+        readonly channel: Schema.optionalKey<Schema.String>;
+    }>, Schema.Struct<{
+        readonly provider: Schema.Literal<"host">;
+        readonly channel: Schema.optionalKey<Schema.String>;
+    }>]>;
+    capability: CapabilityBase.Capability<Rpc.Rpc<"check", Schema.Void, Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>, typeof SewedError, never, never> | Rpc.Rpc<"current", Schema.Void, Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>, typeof SewedError, never, never> | Rpc.Rpc<"download", Schema.Void, Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>, typeof SewedError, never, never> | Rpc.Rpc<"install", Schema.Void, Schema.Boolean, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>, typeof SewedError>, Schema.Never, never, never>, "sewed/binding/updater">;
+    protocol: RpcGroup.RpcGroup<Rpc.Rpc<"check", Schema.Void, Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>, typeof SewedError, never, never> | Rpc.Rpc<"current", Schema.Void, Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>, typeof SewedError, never, never> | Rpc.Rpc<"download", Schema.Void, Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>, typeof SewedError, never, never> | Rpc.Rpc<"install", Schema.Void, Schema.Boolean, typeof SewedError, never, never> | Rpc.Rpc<"state", Schema.Void, RpcSchema.Stream<Schema.Struct<{
+        readonly status: Schema.Literals<readonly ["unsupported", "idle", "checking", "available", "downloading", "downloaded", "up-to-date", "installing", "error"]>;
+        readonly currentVersion: Schema.String;
+        readonly availableVersion: Schema.optionalKey<Schema.String>;
+        readonly releaseNotes: Schema.optionalKey<Schema.String>;
+        readonly percent: Schema.optionalKey<Schema.Finite>;
+        readonly checkedAt: Schema.optionalKey<Schema.Finite>;
+        readonly error: Schema.optionalKey<Schema.String>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>, typeof SewedError>, Schema.Never, never, never>>;
+    githubReleaseBaseUrl: typeof UpdaterSchema.githubReleaseBaseUrl;
+    electronUpdateFeedUrl: typeof UpdaterSchema.electronUpdateFeedUrl;
+    make: (options?: UpdaterSchema.Options) => Effect.Effect<UpdaterHandle, SewedError, DesktopContext | Scope.Scope>;
+    native: (handle: UpdaterHandle) => Layer.Layer<typeof UpdaterSchema.capability, SewedError, MainContext>;
+};
+```
+
+### `UpdaterHandle`
+
+Portable auto-updater handle backed by the active desktop host (Electron or Electrobun).
+
+```ts
+interface UpdaterHandle {
+  /** Replays the current updater state and emits every subsequent transition. */
+  readonly state: Stream.Stream<Updater.State, SewedError, MainContext>;
+  readonly current: Effect.Effect<Updater.State, SewedError, MainContext>;
+  readonly check: Effect.Effect<Updater.State, SewedError, MainContext>;
+  readonly download: Effect.Effect<Updater.State, SewedError, MainContext>;
+  readonly install: Effect.Effect<boolean, SewedError, MainContext>;
 }
 ```
 
@@ -10564,6 +11078,11 @@ interface WindowHandle extends WindowControlsCore.Core<MainContext> {
   readonly id: string;
   readonly destroy: Effect.Effect<void, SewedError, MainContext>;
   readonly center: Effect.Effect<void, SewedError, MainContext>;
+  readonly setBackgroundColor: (color: string) => Effect.Effect<void, SewedError, MainContext>;
+  readonly setTitleBarOverlay: (
+    overlay: TitleBarOverlayOptions,
+  ) => Effect.Effect<void, SewedError, MainContext>;
+  readonly setMenuBarVisibility: (visible: boolean) => Effect.Effect<void, SewedError, MainContext>;
   readonly closed: Effect.Effect<boolean, never, MainContext>;
   readonly awaitClosed: Effect.Effect<void, never, MainContext>;
   readonly decide: <Event, Answer, Timing extends "sync" | "async", R = never>(
@@ -10587,6 +11106,8 @@ interface WindowOptions {
   readonly y?: number;
   readonly width?: number;
   readonly height?: number;
+  readonly minWidth?: number;
+  readonly minHeight?: number;
   readonly show?: boolean;
   readonly resizable?: boolean;
   readonly movable?: boolean;
@@ -10598,7 +11119,14 @@ interface WindowOptions {
   readonly fullScreen?: boolean;
   readonly transparent?: boolean;
   readonly frame?: boolean;
+  readonly backgroundColor?: string;
+  readonly autoHideMenuBar?: boolean;
   readonly titleBarStyle?: "default" | "hidden" | "hiddenInset";
+  readonly titleBarOverlay?: boolean | TitleBarOverlayOptions;
+  readonly trafficLightPosition?: {
+    readonly x: number;
+    readonly y: number;
+  };
   readonly session?: SessionHandle;
 }
 ```
@@ -16166,6 +16694,24 @@ const makeDesktop: (options?: MemoryDesktopOptions) => {
     triggerShortcut: (accelerator: string) => void;
     emitLaunch: (request: Parameters<(value: unknown) => void>[0]) => void;
     emitActivation: (hasVisibleWindows: boolean) => void;
+    setNativeTheme: (patch: Partial<NativeTheme.State>) => void;
+    updater: {
+        readonly checkCalls: number;
+        readonly downloadCalls: number;
+        readonly installCalls: number;
+        setSupported: (supported: boolean, reason?: string) => void;
+        setNextCheck: (plan: {
+            readonly available: boolean;
+            readonly version?: string;
+            readonly releaseNotes?: string;
+            readonly error?: string;
+        } | undefined) => void;
+        setNextDownload: (plan: {
+            readonly percentSteps?: readonly number[];
+            readonly error?: string;
+        } | undefined) => void;
+        emit: (event: UpdaterBackendEvent) => void;
+    };
 };
 export { makeDesktop as desktop };
 ```
@@ -16217,6 +16763,9 @@ interface MemoryDesktopOptions {
   readonly saveDialogResult?: Dialog.SaveResult;
   readonly messageDialogResult?: Dialog.MessageResult;
   readonly display?: Screen.Display;
+  readonly darkColors?: boolean;
+  readonly updaterSupported?: boolean;
+  readonly updaterUnsupportedReason?: string;
 }
 ```
 
@@ -18972,6 +19521,504 @@ interface Options {
 
 ```ts
 type Platform = "win32" | "darwin" | "linux";
+```
+
+## `@sewed/builder`
+
+### `AfterPackContext`
+
+```ts
+interface AfterPackContext extends BuildHookContext {
+  readonly appOutDir: string;
+  readonly resourcesDir: string;
+  readonly dirOnly: boolean;
+}
+```
+
+### `BuildArch`
+
+```ts
+type BuildArch = "x64" | "arm64";
+```
+
+### `buildDesktop`
+
+Builds one or both desktop targets (`electron`, `electrobun`, or `all`) from a single
+`DesktopBuildConfig`, keeping extra resources, hooks, and updater feeds synchronized.
+
+```ts
+const buildDesktop: (config: DesktopBuildConfig, options: BuildDesktopOptions) => Promise<readonly DesktopBuildResult[]>;
+```
+
+### `BuildDesktopOptions`
+
+```ts
+interface BuildDesktopOptions {
+  readonly target: DesktopTarget | "all";
+  readonly cwd?: string;
+  readonly platform?: BuildPlatform;
+  readonly arch?: BuildArch;
+  readonly version?: string;
+  readonly channel?: ReleaseChannel;
+  readonly dirOnly?: boolean;
+  readonly publish?: "never" | "always" | "onTag" | "onTagOrDraft";
+  readonly signExecutable?: boolean;
+  readonly prebuiltElectrobunAppDir?: string;
+}
+```
+
+### `buildElectrobun`
+
+Packages the Electrobun target: runs `beforeBuild`, builds via `electrobun build` (unless
+`prebuiltAppDir` is supplied), stages shared `extraResources`, writes `Resources/version.json`
+bound to `publish`, optionally runs `@sewed/electrobun/aot`, and runs `afterPack`.
+
+When `dirOnly` is `true`, builds an unpacked runnable bundle (`--env=dev`) with `version.json`
+configured for the requested `channel` so AOT and local execution work directly without
+self-extractor wrapping. For full release builds (`--env=stable` / `--env=canary`), runs
+resource staging and AOT inside Electrobun's `postBuild` hook before `.tar.zst` compression.
+
+```ts
+const buildElectrobun: (config: DesktopBuildConfig, options?: ElectrobunBuildOptions) => Promise<DesktopBuildResult>;
+```
+
+### `buildElectron`
+
+Packages the Electron target via `electron-builder`, running shared `beforeBuild` / `afterPack`
+hooks and ensuring `resources/app-update.yml` is emitted even on `--dir` builds.
+
+```ts
+const buildElectron: (config: DesktopBuildConfig, options?: ElectronBuildOptions) => Promise<DesktopBuildResult>;
+```
+
+### `BuildHookContext`
+
+```ts
+interface BuildHookContext {
+  readonly target: DesktopTarget;
+  readonly platform: BuildPlatform;
+  readonly nodePlatform: NodeJS.Platform;
+  readonly arch: BuildArch;
+  readonly version: string;
+  readonly cwd: string;
+  readonly outputDir: string;
+  readonly config: DesktopBuildConfig;
+}
+```
+
+### `BuildHooks`
+
+```ts
+interface BuildHooks {
+  readonly beforeBuild?: (ctx: BuildHookContext) => void | Promise<void>;
+  readonly afterPack?: (ctx: AfterPackContext) => void | Promise<void>;
+}
+```
+
+### `BuildPlatform`
+
+```ts
+type BuildPlatform = "win" | "mac" | "linux";
+```
+
+### `defineDesktopBuild`
+
+Validates and returns a declarative Sewed desktop build configuration.
+
+```ts
+const defineDesktopBuild: (config: DesktopBuildConfig) => DesktopBuildConfig;
+```
+
+### `DesktopBuildConfig`
+
+Single declarative build manifest driving both Electron (`electron-builder`) and Electrobun
+(`electrobun build` + optional `@sewed/electrobun/aot`) packaging and update metadata.
+
+```ts
+interface DesktopBuildConfig {
+  readonly appId: string;
+  readonly productName: string;
+  readonly version?: string;
+  readonly description?: string;
+  readonly homepage?: string;
+  readonly license?: string;
+  readonly author?: string;
+  readonly icon?: string | IconSet;
+  readonly outputDir?: string;
+  readonly entry: EntryConfig;
+  readonly extraResources?: readonly ExtraResourceSpec[];
+  readonly publish?: PublishConfig;
+  readonly updater?: UpdaterBuildConfig;
+  readonly electron?: ElectronTargetConfig;
+  readonly electrobun?: ElectrobunTargetConfig;
+  readonly hooks?: BuildHooks;
+}
+```
+
+### `DesktopBuildResult`
+
+```ts
+interface DesktopBuildResult {
+  readonly target: DesktopTarget;
+  readonly platform: BuildPlatform;
+  readonly arch: BuildArch;
+  readonly version: string;
+  readonly appOutDir: string;
+  readonly resourcesDir: string;
+  readonly updateConfigPath?: string;
+  readonly aotOutputPath?: string;
+}
+```
+
+### `DesktopTarget`
+
+```ts
+type DesktopTarget = "electron" | "electrobun";
+```
+
+### `ElectrobunAotConfig`
+
+```ts
+interface ElectrobunAotConfig {
+  readonly mode?: AotMode;
+  readonly binaryName?: string;
+  readonly pruneInterpreter?: boolean;
+  readonly pruneUpdaterTools?: boolean;
+  readonly jitPolicy?: number;
+  readonly bytecodeOrder?: readonly string[];
+  readonly devkitRoot?: string;
+  readonly bunPath?: string;
+}
+```
+
+### `ElectrobunBuildOptions`
+
+```ts
+interface ElectrobunBuildOptions {
+  readonly cwd?: string;
+  readonly platform?: BuildPlatform;
+  readonly arch?: BuildArch;
+  readonly version?: string;
+  readonly channel?: ReleaseChannel;
+  readonly dirOnly?: boolean;
+  /** Skip running `electrobun build` when pointing at a prebuilt Electrobun bundle directory. */
+  readonly prebuiltAppDir?: string;
+  readonly electrobunBin?: string;
+}
+```
+
+### `ElectrobunTargetConfig`
+
+```ts
+interface ElectrobunTargetConfig {
+  /** Native OS webview (`WebView2` / `WKWebView` / `WebKitGTK`) or bundled `"cef"`. Defaults to `"native"`. */
+  readonly renderer?: "native" | "cef";
+  readonly channel?: ReleaseChannel;
+  /** Override release bucket URL (defaults to `resolveElectrobunBaseUrl(config)`). */
+  readonly baseUrl?: string;
+  /** Copy rules merged into Electrobun's `build.copy` map (`source -> destInsideResourcesApp`). */
+  readonly extraCopy?: Readonly<Record<string, string>>;
+  /** Optional AOT compilation step via `@sewed/electrobun/aot` after `electrobun build`. */
+  readonly aot?: ElectrobunAotConfig;
+  readonly exitOnLastWindowClosed?: boolean;
+  readonly mac?: Readonly<Record<string, unknown>>;
+  readonly linux?: Readonly<Record<string, unknown>>;
+  readonly win?: Readonly<Record<string, unknown>>;
+  readonly extraConfig?: Readonly<Record<string, unknown>>;
+}
+```
+
+### `ElectrobunVersionManifest`
+
+```ts
+interface ElectrobunVersionManifest {
+  readonly version: string;
+  readonly hash: string;
+  readonly channel: ReleaseChannel;
+  readonly bucketUrl: string;
+  readonly name: string;
+  readonly identifier: string;
+}
+```
+
+### `ElectronBuildOptions`
+
+```ts
+interface ElectronBuildOptions {
+  readonly cwd?: string;
+  readonly platform?: BuildPlatform;
+  readonly arch?: BuildArch;
+  readonly version?: string;
+  readonly dirOnly?: boolean;
+  readonly publish?: "never" | "always" | "onTag" | "onTagOrDraft";
+  readonly signExecutable?: boolean;
+  readonly electronBuilderBin?: string;
+}
+```
+
+### `ElectronFileRule`
+
+```ts
+type ElectronFileRule = string | FileSetSpec;
+```
+
+### `ElectronPlatformTarget`
+
+```ts
+interface ElectronPlatformTarget {
+  readonly target: string;
+  readonly arch?: readonly BuildArch[];
+}
+```
+
+### `ElectronTargetConfig`
+
+```ts
+interface ElectronTargetConfig {
+  readonly asar?: boolean;
+  readonly artifactName?: string;
+  readonly buildResources?: string;
+  readonly electronUpdaterCompatibility?: string;
+  readonly signExecutable?: boolean;
+  /** Skip electron-builder's automatic node_modules crawl/rebuild (defaults to true when `files` maps `node_modules/`). */
+  readonly skipDependencyDiscovery?: boolean;
+  readonly files?: readonly ElectronFileRule[];
+  readonly mac?: {
+    readonly category?: string;
+    readonly icon?: string;
+    readonly target?: readonly (string | ElectronPlatformTarget)[];
+  };
+  readonly linux?: {
+    readonly category?: string;
+    readonly icon?: string;
+    readonly maintainer?: string;
+    readonly executableName?: string;
+    readonly syncDesktopName?: boolean;
+    readonly target?: readonly (string | ElectronPlatformTarget)[];
+  };
+  readonly deb?: Readonly<Record<string, unknown>>;
+  readonly win?: {
+    readonly icon?: string;
+    readonly signExecutable?: boolean;
+    readonly target?: readonly (string | ElectronPlatformTarget)[];
+  };
+  readonly nsis?: Readonly<Record<string, unknown>>;
+  readonly extraConfig?: Readonly<Record<string, unknown>>;
+}
+```
+
+### `EntryConfig`
+
+```ts
+interface EntryConfig {
+  /** Electron main bundle (or source) path relative to project root. */
+  readonly main: string;
+  /** Optional Electrobun main entrypoint (defaults to `main`). */
+  readonly electrobunMain?: string;
+  /** Built renderer directory (containing `index.html`) relative to project root. */
+  readonly renderer: string;
+  /** Named worker modules (`outputFilename -> sourceOrBuiltPath`). */
+  readonly workers?: Readonly<Record<string, string>>;
+  /** Named utility modules (`outputFilename -> sourceOrBuiltPath`). */
+  readonly utilities?: Readonly<Record<string, string>>;
+}
+```
+
+### `expandResourceTemplate`
+
+```ts
+const expandResourceTemplate: (value: string, platform: BuildPlatform, arch: BuildArch) => string;
+```
+
+### `ExtraResourceSpec`
+
+```ts
+interface ExtraResourceSpec {
+  /** Source file or directory, relative to the app project root. Supports `${os}` and `${arch}`. */
+  readonly from: string;
+  /** Destination path inside the packaged `Resources/` (or `resources/`) directory. */
+  readonly to: string;
+  /** Optional include/exclude globs (`!pattern` excludes). */
+  readonly filter?: readonly string[];
+}
+```
+
+### `FileSetSpec`
+
+```ts
+interface FileSetSpec {
+  readonly from: string;
+  readonly to: string;
+  readonly filter?: readonly string[];
+}
+```
+
+### `generateElectrobunConfig`
+
+Projects a declarative `DesktopBuildConfig` into an Electrobun 2.x `electrobun.config.ts`
+configuration object, binding `release.baseUrl` to the shared `publish` metadata.
+
+```ts
+const generateElectrobunConfig: (config: DesktopBuildConfig, options?: {
+    readonly version?: string;
+    readonly cwd?: string;
+    readonly postBuildScript?: string;
+}) => Record<string, unknown>;
+```
+
+### `generateElectrobunConfigSource`
+
+Emits a standalone `electrobun.config.ts` module from a `DesktopBuildConfig`.
+
+```ts
+const generateElectrobunConfigSource: (config: DesktopBuildConfig, options?: {
+    readonly version?: string;
+    readonly cwd?: string;
+    readonly postBuildScript?: string;
+}) => string;
+```
+
+### `generateElectrobunVersionJson`
+
+Builds Electrobun's `Resources/version.json` payload combining app identity and updater feed.
+
+```ts
+const generateElectrobunVersionJson: (config: DesktopBuildConfig, options: {
+    readonly version: string;
+    readonly hash?: string;
+    readonly channel?: ReleaseChannel;
+}) => ElectrobunVersionManifest;
+```
+
+### `generateElectronAppUpdateYml`
+
+Generates `resources/app-update.yml` for `electron-updater`, matching `electron-builder`'s own
+publish metadata so even unpacked `--dir` builds carry valid auto-update configuration.
+
+```ts
+const generateElectronAppUpdateYml: (config: DesktopBuildConfig) => string | undefined;
+```
+
+### `generateElectronBuilderConfig`
+
+Projects a declarative `DesktopBuildConfig` into an `electron-builder` configuration object.
+Keeps Electron and Electrobun aligned on `appId`, `productName`, `extraResources`, and `publish`.
+
+```ts
+const generateElectronBuilderConfig: (config: DesktopBuildConfig, options?: {
+    readonly platform?: BuildPlatform;
+    readonly arch?: BuildArch;
+    readonly signExecutable?: boolean;
+}) => Record<string, unknown>;
+```
+
+### `IconSet`
+
+```ts
+interface IconSet {
+  readonly ico?: string;
+  readonly icns?: string;
+  readonly png?: string;
+}
+```
+
+### `PublishConfig`
+
+```ts
+type PublishConfig =
+  | {
+      readonly provider: "github";
+      readonly owner: string;
+      readonly repo: string;
+      readonly releaseType?: "release" | "prerelease" | "draft";
+      readonly host?: string;
+      readonly updaterCacheDirName?: string;
+    }
+  | {
+      readonly provider: "generic";
+      readonly url: string;
+      readonly updaterCacheDirName?: string;
+    };
+```
+
+### `ReleaseChannel`
+
+```ts
+type ReleaseChannel = "stable" | "canary" | "dev";
+```
+
+### `resolveAppVersion`
+
+```ts
+const resolveAppVersion: (config: DesktopBuildConfig, cwd: string) => string;
+```
+
+### `resolveElectrobunBaseUrl`
+
+Resolves the Electrobun `release.baseUrl` bucket URL from `electrobun.baseUrl` or `publish`,
+aligning Electrobun's Zig `bsdiff` updater with the same release channel as Electron.
+
+```ts
+const resolveElectrobunBaseUrl: (config: DesktopBuildConfig) => string | undefined;
+```
+
+### `resolveIconPath`
+
+```ts
+const resolveIconPath: (icon: string | IconSet | undefined, platform: BuildPlatform) => string | undefined;
+```
+
+### `resolvePublishFeed`
+
+Derives the portable `@sewed/core/desktop` `Updater.Feed` directly from a `DesktopBuildConfig`'s
+`publish` and `updater` blocks so build outputs and runtime updates never drift apart.
+
+```ts
+const resolvePublishFeed: (config: DesktopBuildConfig) => Updater.Feed;
+```
+
+### `stageExtraResources`
+
+Stages `extraResources` into a target `resourcesDir` (used by Electrobun builds and shared
+resource verification), honoring `${os}`/`${arch}` templates, include/exclude globs, and strict
+root containment.
+
+```ts
+const stageExtraResources: (resources: readonly ExtraResourceSpec[] | undefined, options: {
+    readonly cwd: string;
+    readonly resourcesDir: string;
+    readonly platform: BuildPlatform;
+    readonly arch: BuildArch;
+}) => readonly string[];
+```
+
+### `toBuildArch`
+
+```ts
+const toBuildArch: (arch?: string) => BuildArch;
+```
+
+### `toBuildPlatform`
+
+```ts
+const toBuildPlatform: (platform?: NodeJS.Platform) => BuildPlatform;
+```
+
+### `toNodePlatform`
+
+```ts
+const toNodePlatform: (platform: BuildPlatform) => NodeJS.Platform;
+```
+
+### `UpdaterBuildConfig`
+
+```ts
+interface UpdaterBuildConfig {
+  /** Emit packaged updater metadata (`app-update.yml` on Electron, `release.baseUrl` / `version.json` on Electrobun). Defaults to `true` when `publish` is set. */
+  readonly enabled?: boolean;
+  readonly channel?: ReleaseChannel;
+  readonly updaterCacheDirName?: string;
+}
 ```
 
 ## `@sewed/mcp`

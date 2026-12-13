@@ -224,6 +224,18 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  packages/builder:
+    devDependencies:
+      '@sewed/core':
+        specifier: workspace:*
+        version: link:../sewed
+      '@sewed/electrobun':
+        specifier: workspace:*
+        version: link:../electrobun
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+
   packages/create:
     devDependencies:
       '@sewed/core':

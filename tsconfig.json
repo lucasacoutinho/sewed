@@ -23,6 +23,9 @@
       "path": "packages/forge"
     },
     {
+      "path": "packages/builder"
+    },
+    {
       "path": "packages/mcp"
     }
   ]

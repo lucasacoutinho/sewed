@@ -81,6 +81,7 @@ export const docsGroups: readonly DocGroup[] = [
     items: [
       { label: "Utility processes", slug: "utility-processes" },
       { label: "Remote resources", slug: "remote-resources" },
+      { label: "Desktop builder and updates", slug: "builder" },
       { label: "Electron Forge", slug: "forge" },
     ],
   },

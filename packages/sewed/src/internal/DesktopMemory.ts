@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
+import { Deferred, Effect, Layer, Schema, Scope, Stream, SubscriptionRef } from "effect";
 import * as Application from "../Application.ts";
 import type * as Clipboard from "../Clipboard.ts";
 import type * as Cookie from "../Cookie.ts";
@@ -20,6 +20,7 @@ import * as DesktopBridge from "../DesktopBridge.ts";
 import type * as GlobalShortcut from "../GlobalShortcut.ts";
 import { generateInstanceId } from "../InstanceId.ts";
 import * as Menu from "../Menu.ts";
+import type * as NativeTheme from "../NativeTheme.ts";
 import type * as Notification from "../Notification.ts";
 import { MainContext, mainIdentity } from "../RuntimeContext.ts";
 import type * as Screen from "../Screen.ts";
@@ -34,6 +35,11 @@ import * as CloseGate from "./CloseGate.ts";
 import * as Registry from "./DecisionRegistry.ts";
 import { isWithin, rendererOverride } from "./DesktopPaths.ts";
 import * as Observers from "./Observers.ts";
+import {
+  makeUpdaterHandle,
+  validateUpdaterFeed,
+  type UpdaterBackendEvent,
+} from "./UpdaterRuntime.ts";
 
 const decodeOpenOptions = Schema.decodeUnknownSync(Dialog.OpenOptions);
 const decodeSaveOptions = Schema.decodeUnknownSync(Dialog.SaveOptions);
@@ -51,6 +57,9 @@ export interface MemoryDesktopOptions {
   readonly saveDialogResult?: Dialog.SaveResult;
   readonly messageDialogResult?: Dialog.MessageResult;
   readonly display?: Screen.Display;
+  readonly darkColors?: boolean;
+  readonly updaterSupported?: boolean;
+  readonly updaterUnsupportedReason?: string;
 }
 
 const minimalPng = Uint8Array.from([
@@ -93,6 +102,37 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
   const shortcuts = new Map<string, ReturnType<typeof Observers.make<void>>>();
   const clipboardStore = new Map<Clipboard.Format, Clipboard.Content>();
   const sessions = new Map<string, SessionHandle>();
+  let themeState: NativeTheme.State = {
+    source: "system",
+    shouldUseDarkColors: options.darkColors ?? true,
+    shouldUseHighContrastColors: false,
+    shouldUseInvertedColorScheme: false,
+    inForcedColorsMode: false,
+    prefersReducedTransparency: false,
+  };
+  const themeRef = Effect.runSync(SubscriptionRef.make(themeState));
+  const setNativeThemeState = (patch: Partial<NativeTheme.State>) => {
+    themeState = { ...themeState, ...patch };
+    Effect.runSync(SubscriptionRef.set(themeRef, themeState));
+  };
+
+  let updaterSupported = options.updaterSupported ?? true;
+  let updaterUnsupportedReason = options.updaterUnsupportedReason;
+  let nextUpdaterCheck:
+    | {
+        readonly available: boolean;
+        readonly version?: string;
+        readonly releaseNotes?: string;
+        readonly error?: string;
+      }
+    | undefined;
+  let nextUpdaterDownload:
+    | { readonly percentSteps?: readonly number[]; readonly error?: string }
+    | undefined;
+  let updaterCheckCalls = 0;
+  let updaterDownloadCalls = 0;
+  let updaterInstallCalls = 0;
+  const updaterEmitters = new Set<(event: UpdaterBackendEvent) => void>();
   const shellCalls: Array<
     | { readonly kind: "openExternal"; readonly url: string }
     | { readonly kind: "openPath"; readonly path: string }
@@ -623,6 +663,9 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
             setOpacity: (opacity) => updateState({ opacity }),
             setProgress: () => ensureOpen(() => undefined),
             flash: () => ensureOpen(() => undefined),
+            setBackgroundColor: () => ensureOpen(() => undefined),
+            setTitleBarOverlay: () => ensureOpen(() => undefined),
+            setMenuBarVisibility: (menuBarVisible) => updateState({ menuBarVisible }),
             center: ensureOpen(() => undefined),
             current: ensureOpen(() => state),
             state: Stream.concat(Stream.fromEffect(ensureOpen(() => state)), stateObservers.stream),
@@ -901,6 +944,83 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
           Effect.sync(() => makeSession(partitionKey(partition))),
         ),
     },
+    nativeTheme: {
+      current: Effect.andThen(MainContext, SubscriptionRef.get(themeRef)),
+      state: Stream.unwrap(Effect.as(MainContext, SubscriptionRef.changes(themeRef))),
+      setSource: (source) =>
+        Effect.andThen(
+          MainContext,
+          Effect.sync(() => {
+            const shouldUseDarkColors =
+              source === "dark" ? true : source === "light" ? false : (options.darkColors ?? true);
+            setNativeThemeState({ source, shouldUseDarkColors });
+          }),
+        ),
+    },
+    updater: {
+      make: (updaterOptions = {}) =>
+        Effect.gen(function* () {
+          yield* validateUpdaterFeed(updaterOptions.feed);
+          let pendingVersion: string | undefined;
+          let pendingNotes: string | undefined;
+          return yield* makeUpdaterHandle(
+            {
+              currentVersion: updaterOptions.currentVersion ?? options.appVersion ?? "0.0.0",
+              supported: updaterSupported,
+              ...(updaterUnsupportedReason === undefined
+                ? {}
+                : { unsupportedReason: updaterUnsupportedReason }),
+              subscribe: (emit) => {
+                updaterEmitters.add(emit);
+                return () => {
+                  updaterEmitters.delete(emit);
+                };
+              },
+              check: async (emit) => {
+                updaterCheckCalls++;
+                const plan = nextUpdaterCheck;
+                if (plan === undefined || !plan.available) {
+                  if (plan?.error !== undefined) {
+                    emit({ kind: "error", message: plan.error });
+                    return { available: false };
+                  }
+                  emit({ kind: "up-to-date" });
+                  return { available: false };
+                }
+                pendingVersion = plan.version;
+                pendingNotes = plan.releaseNotes;
+                emit({
+                  kind: "available",
+                  ...(plan.version === undefined ? {} : { version: plan.version }),
+                  ...(plan.releaseNotes === undefined ? {} : { releaseNotes: plan.releaseNotes }),
+                });
+                return { available: true, startedDownload: false };
+              },
+              download: async (emit) => {
+                updaterDownloadCalls++;
+                const plan = nextUpdaterDownload;
+                if (plan?.error !== undefined) {
+                  emit({ kind: "error", message: plan.error });
+                  return;
+                }
+                for (const percent of plan?.percentSteps ?? [50, 100]) {
+                  emit({ kind: "downloading", percent });
+                }
+                emit({
+                  kind: "downloaded",
+                  ...(pendingVersion === undefined ? {} : { version: pendingVersion }),
+                  ...(pendingNotes === undefined ? {} : { releaseNotes: pendingNotes }),
+                });
+              },
+              install: () => {
+                updaterInstallCalls++;
+                return true;
+              },
+            },
+            updaterOptions,
+          );
+        }),
+    },
     utility: {
       spawn: () =>
         Effect.andThen(
@@ -937,6 +1057,42 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
     },
     emitActivation: (hasVisibleWindows: boolean) => {
       activationObservers.publish({ hasVisibleWindows });
+    },
+    setNativeTheme: setNativeThemeState,
+    updater: {
+      get checkCalls() {
+        return updaterCheckCalls;
+      },
+      get downloadCalls() {
+        return updaterDownloadCalls;
+      },
+      get installCalls() {
+        return updaterInstallCalls;
+      },
+      setSupported: (supported: boolean, reason?: string) => {
+        updaterSupported = supported;
+        updaterUnsupportedReason = reason;
+      },
+      setNextCheck: (
+        plan:
+          | {
+              readonly available: boolean;
+              readonly version?: string;
+              readonly releaseNotes?: string;
+              readonly error?: string;
+            }
+          | undefined,
+      ) => {
+        nextUpdaterCheck = plan;
+      },
+      setNextDownload: (
+        plan: { readonly percentSteps?: readonly number[]; readonly error?: string } | undefined,
+      ) => {
+        nextUpdaterDownload = plan;
+      },
+      emit: (event: UpdaterBackendEvent) => {
+        for (const listener of updaterEmitters) listener(event);
+      },
     },
   };
 };

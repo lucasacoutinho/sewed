@@ -47,6 +47,10 @@ export const entries: Record<string, [purpose: string, guide: string]> = {
   "@sewed/devtools/vite": ["Expose diagnostics during Vite development.", "devtools"],
   "@sewed/forge": ["Configure Electron updates and crash reports.", "forge"],
   "@sewed/forge/config": ["Build the Electron Forge configuration for a packaged app.", "forge"],
+  "@sewed/builder": [
+    "Build and package Electron and Electrobun apps with aligned updater metadata.",
+    "builder",
+  ],
   "@sewed/mcp": ["Define Model Context Protocol tools and transports.", "mcp"],
   "@sewed/mcp/main": ["Serve MCP tools in the main process.", "mcp"],
 };

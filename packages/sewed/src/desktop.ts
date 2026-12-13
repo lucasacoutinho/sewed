@@ -11,6 +11,7 @@ import type * as DialogSchema from "./Dialog.ts";
 import type * as GlobalShortcutSchema from "./GlobalShortcut.ts";
 import type * as Launch from "./Launch.ts";
 import type * as MenuSchema from "./Menu.ts";
+import * as NativeThemeSchema from "./NativeTheme.ts";
 import * as NotificationSchema from "./Notification.ts";
 import * as Renderer from "./Renderer.ts";
 import type { MainContext } from "./RuntimeContext.ts";
@@ -19,11 +20,14 @@ import type { Partition } from "./SessionPartition.ts";
 import type { SewedError } from "./SewedError.ts";
 import * as ShellSchema from "./Shell.ts";
 import type * as TraySchema from "./Tray.ts";
+import * as UpdaterSchema from "./Updater.ts";
 import * as UtilityBase from "./Utility.ts";
 import * as ClipboardPolicy from "./internal/ClipboardPolicy.ts";
 import * as CookiePolicy from "./internal/CookiePolicy.ts";
+import * as NativeThemePolicy from "./internal/NativeThemePolicy.ts";
 import * as NotificationPolicy from "./internal/NotificationPolicy.ts";
 import * as ShellPolicy from "./internal/ShellPolicy.ts";
+import * as UpdaterRuntime from "./internal/UpdaterRuntime.ts";
 import * as WindowControlsCore from "./internal/WindowControls.ts";
 import * as CapabilityServe from "./internal/CapabilityServe.ts";
 import * as WorkerHost from "./WorkerHost.ts";
@@ -38,8 +42,11 @@ import {
   type DownloadEvent,
   type HostKind,
   type MenuHandle,
+  type NativeThemeOperations,
   type SessionHandle,
+  type TitleBarOverlayOptions,
   type TrayHandle,
+  type UpdaterHandle,
   type UtilityHandle,
   type WebContentsHandle,
   type WindowHandle,
@@ -69,9 +76,12 @@ export type {
   DownloadEvent,
   HostKind,
   MenuHandle,
+  NativeThemeOperations,
   Partition,
   SessionHandle,
+  TitleBarOverlayOptions,
   TrayHandle,
+  UpdaterHandle,
   UtilityHandle,
   WebContentsHandle,
   WindowHandle,
@@ -379,6 +389,63 @@ export const Cookies = {
         ),
       ),
     ),
+};
+
+/** Portable native theme operations and capability layer backed by `DesktopHost`. */
+export const NativeTheme = {
+  Source: NativeThemeSchema.Source,
+  State: NativeThemeSchema.State,
+  capability: NativeThemeSchema.capability,
+  protocol: NativeThemeSchema.protocol,
+  current: Effect.flatMap(DesktopHost, (driver) => driver.nativeTheme.current) as Effect.Effect<
+    NativeThemeSchema.State,
+    SewedError,
+    DesktopContext
+  >,
+  state: Stream.unwrap(
+    Effect.map(DesktopHost, (driver) => driver.nativeTheme.state),
+  ) as Stream.Stream<NativeThemeSchema.State, SewedError, DesktopContext>,
+  setSource: (source: NativeThemeSchema.Source): Effect.Effect<void, SewedError, DesktopContext> =>
+    Effect.flatMap(DesktopHost, (driver) => driver.nativeTheme.setSource(source)),
+  native: (
+    options: NativeThemeSchema.Options = {},
+  ): Layer.Layer<typeof NativeThemeSchema.capability, SewedError, DesktopContext> =>
+    Layer.unwrap(
+      Effect.flatMap(DesktopHost, (driver) =>
+        Effect.map(NativeThemePolicy.operations(options, driver.nativeTheme), (checked) =>
+          CapabilityBase.fromHandlers(NativeThemeSchema.capability, (implement) =>
+            implement(
+              Effect.succeed({
+                state: () => checked.state,
+                setSource: ({ source }) => checked.setSource(source),
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+};
+
+/** Portable desktop auto-updater backed by Electron (`electron-updater` / Squirrel) or Electrobun (`bsdiff`). */
+export const Updater = {
+  Status: UpdaterSchema.Status,
+  State: UpdaterSchema.State,
+  GithubFeed: UpdaterSchema.GithubFeed,
+  GenericFeed: UpdaterSchema.GenericFeed,
+  HostFeed: UpdaterSchema.HostFeed,
+  Feed: UpdaterSchema.Feed,
+  capability: UpdaterSchema.capability,
+  protocol: UpdaterSchema.protocol,
+  githubReleaseBaseUrl: UpdaterSchema.githubReleaseBaseUrl,
+  electronUpdateFeedUrl: UpdaterSchema.electronUpdateFeedUrl,
+  make: (
+    options?: UpdaterSchema.Options,
+  ): Effect.Effect<UpdaterHandle, SewedError, DesktopContext | Scope.Scope> =>
+    Effect.flatMap(DesktopHost, (driver) => driver.updater.make(options)),
+  native: (
+    handle: UpdaterHandle,
+  ): Layer.Layer<typeof UpdaterSchema.capability, SewedError, MainContext> =>
+    UpdaterRuntime.updaterNativeLayer(handle),
 };
 
 /** Portable worker-thread hosting (`node:worker_threads`, works on Node and Bun). */

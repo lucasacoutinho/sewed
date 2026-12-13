@@ -21,7 +21,9 @@ import * as Session from "../Session.ts";
 import { SewedError } from "../SewedError.ts";
 import * as UtilityHost from "../UtilityHost.ts";
 import * as Clipboard from "./Clipboard.ts";
+import { makeElectronUpdater, type ElectronUpdaterLike } from "./ElectronUpdater.ts";
 import * as GlobalShortcut from "./GlobalShortcut.ts";
+import * as NativeTheme from "./NativeTheme.ts";
 import * as Notification from "./Notification.ts";
 import * as Screen from "./Screen.ts";
 import * as Tray from "./Tray.ts";
@@ -76,6 +78,14 @@ const wrapWindow = (win: BrowserWindow.Handle): WindowHandle => {
     setProgress: win.setProgress,
     flash: win.flash,
     center: win.center,
+    setBackgroundColor: win.setBackgroundColor,
+    setTitleBarOverlay: (overlay) =>
+      win.setTitleBarOverlay({
+        ...(overlay.color === undefined ? {} : { color: overlay.color }),
+        ...(overlay.symbolColor === undefined ? {} : { symbolColor: overlay.symbolColor }),
+        ...(overlay.height === undefined ? {} : { height: overlay.height }),
+      }),
+    setMenuBarVisibility: win.setMenuBarVisibility,
     current: win.current,
     state: win.state,
     closed: Effect.andThen(
@@ -340,6 +350,8 @@ const mapWindowOptions = (options: WindowOptions = {}): BrowserWindow.Options =>
     ...(options.y === undefined ? {} : { y: options.y }),
     ...(options.width === undefined ? {} : { width: options.width }),
     ...(options.height === undefined ? {} : { height: options.height }),
+    ...(options.minWidth === undefined ? {} : { minWidth: options.minWidth }),
+    ...(options.minHeight === undefined ? {} : { minHeight: options.minHeight }),
     ...(options.show === undefined ? {} : { show: options.show }),
     ...(options.resizable === undefined ? {} : { resizable: options.resizable }),
     ...(options.movable === undefined ? {} : { movable: options.movable }),
@@ -351,7 +363,13 @@ const mapWindowOptions = (options: WindowOptions = {}): BrowserWindow.Options =>
     ...(options.fullScreen === undefined ? {} : { fullscreen: options.fullScreen }),
     ...(options.transparent === undefined ? {} : { transparent: options.transparent }),
     ...(options.frame === undefined ? {} : { frame: options.frame }),
+    ...(options.backgroundColor === undefined ? {} : { backgroundColor: options.backgroundColor }),
+    ...(options.autoHideMenuBar === undefined ? {} : { autoHideMenuBar: options.autoHideMenuBar }),
     ...(options.titleBarStyle === undefined ? {} : { titleBarStyle: options.titleBarStyle }),
+    ...(options.titleBarOverlay === undefined ? {} : { titleBarOverlay: options.titleBarOverlay }),
+    ...(options.trafficLightPosition === undefined
+      ? {}
+      : { trafficLightPosition: options.trafficLightPosition }),
     ...(nativeSession === undefined ? {} : { session: nativeSession }),
   };
 };
@@ -359,6 +377,10 @@ const mapWindowOptions = (options: WindowOptions = {}): BrowserWindow.Options =>
 export interface ElectronDriverOptions {
   readonly renderers?: Readonly<Record<string, URL | string>>;
   readonly assetsDir?: string;
+  readonly electronUpdater?: () =>
+    | Promise<ElectronUpdaterLike | undefined>
+    | ElectronUpdaterLike
+    | undefined;
 }
 
 const resolveElectronRendererUrl = (
@@ -586,6 +608,14 @@ export const makeDriver = (options?: ElectronDriverOptions): DesktopDriver => ({
           partition.kind === "persistent" ? `persist:${partition.name}` : partition.name,
         ),
       ),
+  },
+  nativeTheme: {
+    current: NativeTheme.current,
+    state: NativeTheme.state,
+    setSource: NativeTheme.setSource,
+  },
+  updater: {
+    make: (updaterOptions) => makeElectronUpdater(updaterOptions, options?.electronUpdater),
   },
   utility: {
     spawn: UtilityHost.spawn,

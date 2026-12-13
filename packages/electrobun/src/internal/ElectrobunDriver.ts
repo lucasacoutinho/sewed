@@ -2,7 +2,17 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Cause, Deferred, Effect, Exit, Queue, Schema, Scope, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Queue,
+  Schema,
+  Scope,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import {
   Application,
   Clipboard,
@@ -11,6 +21,7 @@ import {
   Dialog,
   GlobalShortcut,
   Menu,
+  NativeTheme,
   Notification,
   Renderer,
   Screen,
@@ -64,6 +75,7 @@ import {
   type WindowsMenuItem,
 } from "./WindowsTray.ts";
 import { generatePreloadScript } from "./PreloadScript.ts";
+import { makeElectrobunUpdater } from "./ElectrobunUpdater.ts";
 
 const lazyDecode = <S extends Schema.Codec<unknown, unknown>>(
   schema: S,
@@ -818,6 +830,15 @@ export const makeDriver = (
       visible: entry.native.isVisible(),
     });
 
+    const nativeThemeRef = yield* SubscriptionRef.make<NativeTheme.State>({
+      source: "system",
+      shouldUseDarkColors: true,
+      shouldUseHighContrastColors: false,
+      shouldUseInvertedColorScheme: false,
+      inForcedColorsMode: false,
+      prefersReducedTransparency: false,
+    });
+
     const driver: DesktopDriver = {
       host: "electrobun",
       app: {
@@ -1496,6 +1517,9 @@ export const makeDriver = (
                     nativeError("Window frame flashing is not exposed by Electrobun BrowserWindow"),
                   ),
                 ),
+              setBackgroundColor: () => ensureOpen("Window is closed", () => undefined),
+              setTitleBarOverlay: () => ensureOpen("Window is closed", () => undefined),
+              setMenuBarVisibility: () => ensureOpen("Window is closed", () => undefined),
               center: ensureOpen("Could not center window", () => {
                 native.center();
                 publishState();
@@ -2130,6 +2154,23 @@ export const makeDriver = (
               catch: (cause) => nativeError("Could not acquire browser session", cause),
             }),
           ),
+      },
+      nativeTheme: {
+        current: Effect.andThen(MainContext, SubscriptionRef.get(nativeThemeRef)),
+        state: Stream.unwrap(Effect.as(MainContext, SubscriptionRef.changes(nativeThemeRef))),
+        setSource: (source: NativeTheme.Source) =>
+          Effect.andThen(
+            MainContext,
+            SubscriptionRef.update(nativeThemeRef, (prev) => ({
+              ...prev,
+              source,
+              shouldUseDarkColors: source === "light" ? false : true,
+            })),
+          ),
+      },
+      updater: {
+        make: (updaterOptions) =>
+          makeElectrobunUpdater(runtime, options.appInfo?.version ?? "0.0.0", updaterOptions),
       },
       utility: {
         spawn: (entry, bindings) =>

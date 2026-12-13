@@ -1,0 +1,53 @@
+{
+  "name": "@sewed/builder",
+  "version": "1.2.0",
+  "description": "Unified desktop builder and update-feed generator for Sewed Electron and Electrobun apps",
+  "homepage": "https://lucasacoutinho.github.io/sewed/",
+  "bugs": {
+    "url": "https://github.com/lucasacoutinho/sewed/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasacoutinho/sewed.git",
+    "directory": "packages/builder"
+  },
+  "bin": {
+    "sewed-build": "./lib/cli.js"
+  },
+  "files": [
+    "lib",
+    "src",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "aot": "./src/index.ts",
+      "import": "./lib/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@sewed/core": "workspace:*",
+    "@sewed/electrobun": "workspace:*",
+    "effect": "4.2.1"
+  },
+  "peerDependencies": {
+    "@sewed/core": "1.2.0",
+    "@sewed/electrobun": "1.2.0",
+    "effect": "4.2.1"
+  },
+  "peerDependenciesMeta": {
+    "@sewed/electrobun": {
+      "optional": true
+    }
+  }
+}

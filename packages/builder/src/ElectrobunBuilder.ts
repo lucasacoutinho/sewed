@@ -1,0 +1,546 @@
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { AotBuildOptions } from "@sewed/electrobun/aot";
+import {
+  resolveAppVersion,
+  resolveIconPath,
+  toBuildArch,
+  toBuildPlatform,
+  toNodePlatform,
+  type BuildArch,
+  type BuildPlatform,
+  type DesktopBuildConfig,
+  type DesktopBuildResult,
+  type ReleaseChannel,
+} from "./Config.ts";
+import { stageExtraResources } from "./Resources.ts";
+import { generateElectrobunVersionJson, resolveElectrobunBaseUrl } from "./Updates.ts";
+
+export interface ElectrobunBuildOptions {
+  readonly cwd?: string;
+  readonly platform?: BuildPlatform;
+  readonly arch?: BuildArch;
+  readonly version?: string;
+  readonly channel?: ReleaseChannel;
+  readonly dirOnly?: boolean;
+  /** Skip running `electrobun build` when pointing at a prebuilt Electrobun bundle directory. */
+  readonly prebuiltAppDir?: string;
+  readonly electrobunBin?: string;
+}
+
+/**
+ * Projects a declarative `DesktopBuildConfig` into an Electrobun 2.x `electrobun.config.ts`
+ * configuration object, binding `release.baseUrl` to the shared `publish` metadata.
+ */
+export const generateElectrobunConfig = (
+  config: DesktopBuildConfig,
+  options: {
+    readonly version?: string;
+    readonly cwd?: string;
+    readonly postBuildScript?: string;
+  } = {},
+): Record<string, unknown> => {
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const version = options.version ?? resolveAppVersion(config, cwd);
+  const eb = config.electrobun ?? {};
+  const renderer = eb.renderer ?? "native";
+  const baseUrl = resolveElectrobunBaseUrl(config);
+
+  const copy: Record<string, string> = {
+    [config.entry.renderer]: "views/mainview",
+    ...(eb.extraCopy ?? {}),
+  };
+
+  const winIcon = resolveIconPath(config.icon, "win");
+  const macIcon = resolveIconPath(config.icon, "mac");
+  const linuxIcon = resolveIconPath(config.icon, "linux");
+
+  const extraConfig = eb.extraConfig ?? {};
+  const existingScripts =
+    typeof extraConfig["scripts"] === "object" && extraConfig["scripts"] !== null
+      ? (extraConfig["scripts"] as Record<string, unknown>)
+      : undefined;
+
+  const outputDir = (config.outputDir ?? "release").replace(/\/+$/, "");
+  const buildFolder = `${outputDir}/electrobun`;
+  const artifactFolder = `${outputDir}/electrobun-artifacts`;
+
+  return {
+    app: {
+      name: config.productName,
+      identifier: config.appId,
+      version,
+      ...(config.description === undefined ? {} : { description: config.description }),
+    },
+    build: {
+      mainProcess: "bun",
+      buildFolder,
+      artifactFolder,
+      bun: {
+        entrypoint: config.entry.electrobunMain ?? config.entry.main,
+      },
+      copy,
+      mac: {
+        bundleCEF: renderer === "cef",
+        defaultRenderer: renderer,
+        ...(macIcon === undefined ? {} : { icons: macIcon }),
+        ...(eb.mac ?? {}),
+      },
+      linux: {
+        bundleCEF: renderer === "cef",
+        defaultRenderer: renderer,
+        ...(linuxIcon === undefined ? {} : { icon: linuxIcon }),
+        ...(eb.linux ?? {}),
+      },
+      win: {
+        bundleCEF: renderer === "cef",
+        defaultRenderer: renderer,
+        ...(winIcon === undefined ? {} : { icon: winIcon }),
+        ...(eb.win ?? {}),
+      },
+    },
+    ...(baseUrl === undefined ? {} : { release: { baseUrl } }),
+    runtime: {
+      exitOnLastWindowClosed: eb.exitOnLastWindowClosed ?? false,
+    },
+    ...extraConfig,
+    ...(options.postBuildScript === undefined
+      ? {}
+      : {
+          scripts: {
+            ...(existingScripts ?? {}),
+            postBuild: options.postBuildScript,
+          },
+        }),
+  };
+};
+
+/** Emits a standalone `electrobun.config.ts` module from a `DesktopBuildConfig`. */
+export const generateElectrobunConfigSource = (
+  config: DesktopBuildConfig,
+  options?: {
+    readonly version?: string;
+    readonly cwd?: string;
+    readonly postBuildScript?: string;
+  },
+): string => {
+  const obj = generateElectrobunConfig(config, options);
+  return `export default ${JSON.stringify(obj, null, 2)};\n`;
+};
+
+const locateBuiltElectrobunDir = (
+  cwd: string,
+  buildFolder: string,
+  envChannel: ReleaseChannel,
+  platform: BuildPlatform,
+  arch: BuildArch,
+  productName: string,
+): string => {
+  const buildRoot = resolve(cwd, buildFolder);
+  const platformKey = platform === "mac" ? "macos" : platform;
+  const candidateFolder = join(buildRoot, `${envChannel}-${platformKey}-${arch}`);
+  if (existsSync(candidateFolder)) {
+    const entries = readdirSync(candidateFolder, { withFileTypes: true }).filter((entry) =>
+      entry.isDirectory(),
+    );
+    const preferred = entries.find(
+      (entry) =>
+        entry.name === productName ||
+        entry.name === `${productName}-${envChannel}` ||
+        entry.name === `${productName}.app` ||
+        entry.name === `${productName}-${envChannel}.app`,
+    );
+    if (preferred !== undefined) return join(candidateFolder, preferred.name);
+    if (entries.length === 1) return join(candidateFolder, entries[0]!.name);
+  }
+  throw new Error(
+    `Could not locate built Electrobun app directory under ${candidateFolder}. Check electrobun build output or pass prebuiltAppDir.`,
+  );
+};
+
+const resolveElectrobunResourcesDir = (appDir: string): string => {
+  const resolved = resolve(appDir);
+  if (existsSync(join(resolved, "Contents", "MacOS"))) {
+    return join(resolved, "Contents", "Resources");
+  }
+  return join(resolved, "Resources");
+};
+
+const hasUnpackedAppLayout = (appDir: string): boolean => {
+  const resolved = resolve(appDir);
+  const binDir = existsSync(join(resolved, "Contents", "MacOS"))
+    ? join(resolved, "Contents", "MacOS")
+    : join(resolved, "bin");
+  return (
+    existsSync(join(binDir, "bun")) ||
+    existsSync(join(binDir, "bun.exe")) ||
+    existsSync(join(resolveElectrobunResourcesDir(resolved), "app", "bun"))
+  );
+};
+
+const writeMergedVersionJson = (
+  resourcesDir: string,
+  config: DesktopBuildConfig,
+  version: string,
+  channel: ReleaseChannel,
+): string => {
+  const versionPath = join(resourcesDir, "version.json");
+  let existingHash: string | undefined;
+  if (existsSync(versionPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(versionPath, "utf8")) as { readonly hash?: unknown };
+      if (typeof parsed.hash === "string" && parsed.hash.length > 0) {
+        existingHash = parsed.hash;
+      }
+    } catch {
+      // Overwrite invalid version.json cleanly.
+    }
+  }
+  const manifest = generateElectrobunVersionJson(config, {
+    version,
+    channel,
+    ...(existingHash === undefined ? {} : { hash: existingHash }),
+  });
+  mkdirSync(resourcesDir, { recursive: true });
+  writeFileSync(versionPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  return versionPath;
+};
+
+const runAotForBundle = async (
+  appOutDir: string,
+  cwd: string,
+  config: DesktopBuildConfig,
+): Promise<string | undefined> => {
+  const aot = config.electrobun?.aot;
+  if (aot === undefined) return undefined;
+  const { buildAot } = await import("@sewed/electrobun/aot");
+  const aotOptions: AotBuildOptions = {
+    appDir: appOutDir,
+    cwd,
+    entrypoint: config.entry.electrobunMain ?? config.entry.main,
+    ...(aot.mode === undefined ? {} : { mode: aot.mode }),
+    ...(aot.binaryName === undefined ? {} : { binaryName: aot.binaryName }),
+    ...(aot.pruneInterpreter === undefined ? {} : { pruneInterpreter: aot.pruneInterpreter }),
+    ...(aot.pruneUpdaterTools === undefined ? {} : { pruneUpdaterTools: aot.pruneUpdaterTools }),
+    ...(aot.jitPolicy === undefined ? {} : { jitPolicy: aot.jitPolicy }),
+    ...(aot.bytecodeOrder === undefined ? {} : { bytecodeOrder: aot.bytecodeOrder }),
+    ...(aot.devkitRoot === undefined ? {} : { devkitRoot: aot.devkitRoot }),
+    ...(aot.bunPath === undefined ? {} : { bunPath: aot.bunPath }),
+    ...(config.entry.workers === undefined ? {} : { workers: config.entry.workers }),
+    ...(config.entry.utilities === undefined ? {} : { utilities: config.entry.utilities }),
+  };
+  const aotResult = buildAot(aotOptions);
+  return aotResult.outputPath;
+};
+
+const resolveAotModuleUrl = (cwd: string): string | undefined => {
+  const localEntry = join(cwd, "node_modules", "@sewed", "electrobun", "lib", "aot.js");
+  if (existsSync(localEntry)) return pathToFileURL(localEntry).href;
+  try {
+    return import.meta.resolve("@sewed/electrobun/aot");
+  } catch {
+    return undefined;
+  }
+};
+
+const writePostBuildScript = (params: {
+  readonly stagingDir: string;
+  readonly cwd: string;
+  readonly platform: BuildPlatform;
+  readonly arch: BuildArch;
+  readonly version: string;
+  readonly channel: ReleaseChannel;
+  readonly config: DesktopBuildConfig;
+}): { readonly scriptPath: string; readonly receiptPath: string } => {
+  const scriptPath = join(params.stagingDir, "sewed-electrobun-postbuild.mjs");
+  const receiptPath = join(params.stagingDir, "postbuild-receipt.json");
+  const resourcesModuleUrl = new URL("./Resources.js", import.meta.url).href;
+  const updatesModuleUrl = new URL("./Updates.js", import.meta.url).href;
+  const aotModuleUrl =
+    params.config.electrobun?.aot !== undefined ? resolveAotModuleUrl(params.cwd) : undefined;
+  const payload = {
+    cwd: params.cwd,
+    platform: params.platform,
+    arch: params.arch,
+    version: params.version,
+    channel: params.channel,
+    receiptPath,
+    aotModuleUrl,
+    config: {
+      appId: params.config.appId,
+      productName: params.config.productName,
+      entry: params.config.entry,
+      extraResources: params.config.extraResources,
+      publish: params.config.publish,
+      updater: params.config.updater,
+      electrobun: params.config.electrobun,
+    },
+  };
+  const script = `import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { stageExtraResources } from ${JSON.stringify(resourcesModuleUrl)};
+import { generateElectrobunVersionJson } from ${JSON.stringify(updatesModuleUrl)};
+
+const params = ${JSON.stringify(payload)};
+const buildDir = process.env["ELECTROBUN_BUILD_DIR"];
+if (!buildDir) {
+  throw new Error("ELECTROBUN_BUILD_DIR is not set during Electrobun postBuild hook");
+}
+
+const findAppDir = (root) => {
+  const entries = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory());
+  const preferred = entries.find(
+    (e) =>
+      e.name === params.config.productName ||
+      e.name === params.config.productName + ".app" ||
+      e.name === params.config.productName + "-" + params.channel ||
+      e.name === params.config.productName + "-" + params.channel + ".app",
+  );
+  if (preferred) return join(root, preferred.name);
+  if (entries.length === 1) return join(root, entries[0].name);
+  return root;
+};
+
+const appDir = findAppDir(resolve(buildDir));
+const resourcesDir = existsSync(join(appDir, "Contents", "MacOS"))
+  ? join(appDir, "Contents", "Resources")
+  : join(appDir, "Resources");
+
+stageExtraResources(params.config.extraResources, {
+  cwd: params.cwd,
+  resourcesDir,
+  platform: params.platform,
+  arch: params.arch,
+});
+
+let updateConfigPath;
+if (params.config.updater?.enabled !== false) {
+  const versionPath = join(resourcesDir, "version.json");
+  let existingHash;
+  if (existsSync(versionPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(versionPath, "utf8"));
+      if (typeof parsed.hash === "string" && parsed.hash.length > 0) existingHash = parsed.hash;
+    } catch {}
+  }
+  const manifest = generateElectrobunVersionJson(params.config, {
+    version: params.version,
+    channel: params.channel,
+    ...(existingHash ? { hash: existingHash } : {}),
+  });
+  mkdirSync(resourcesDir, { recursive: true });
+  writeFileSync(versionPath, JSON.stringify(manifest, null, 2) + "\\n", "utf8");
+  updateConfigPath = versionPath;
+}
+
+let aotOutputPath;
+const aot = params.config.electrobun?.aot;
+if (aot) {
+  if (!params.aotModuleUrl) {
+    throw new Error("Could not resolve @sewed/electrobun/aot for Electrobun AOT build");
+  }
+  const { buildAot } = await import(params.aotModuleUrl);
+  const res = buildAot({
+    appDir,
+    cwd: params.cwd,
+    entrypoint: params.config.entry.electrobunMain ?? params.config.entry.main,
+    ...(aot.mode !== undefined ? { mode: aot.mode } : {}),
+    ...(aot.binaryName !== undefined ? { binaryName: aot.binaryName } : {}),
+    ...(aot.pruneInterpreter !== undefined ? { pruneInterpreter: aot.pruneInterpreter } : {}),
+    ...(aot.pruneUpdaterTools !== undefined ? { pruneUpdaterTools: aot.pruneUpdaterTools } : {}),
+    ...(aot.jitPolicy !== undefined ? { jitPolicy: aot.jitPolicy } : {}),
+    ...(aot.bytecodeOrder !== undefined ? { bytecodeOrder: aot.bytecodeOrder } : {}),
+    ...(aot.devkitRoot !== undefined ? { devkitRoot: aot.devkitRoot } : {}),
+    ...(aot.bunPath !== undefined ? { bunPath: aot.bunPath } : {}),
+    ...(params.config.entry.workers !== undefined ? { workers: params.config.entry.workers } : {}),
+    ...(params.config.entry.utilities !== undefined ? { utilities: params.config.entry.utilities } : {}),
+  });
+  aotOutputPath = res.outputPath;
+}
+
+writeFileSync(
+  params.receiptPath,
+  JSON.stringify({ appDir, resourcesDir, updateConfigPath, aotOutputPath }, null, 2),
+  "utf8",
+);
+`;
+  writeFileSync(scriptPath, script, "utf8");
+  return { scriptPath, receiptPath };
+};
+
+/**
+ * Packages the Electrobun target: runs `beforeBuild`, builds via `electrobun build` (unless
+ * `prebuiltAppDir` is supplied), stages shared `extraResources`, writes `Resources/version.json`
+ * bound to `publish`, optionally runs `@sewed/electrobun/aot`, and runs `afterPack`.
+ *
+ * When `dirOnly` is `true`, builds an unpacked runnable bundle (`--env=dev`) with `version.json`
+ * configured for the requested `channel` so AOT and local execution work directly without
+ * self-extractor wrapping. For full release builds (`--env=stable` / `--env=canary`), runs
+ * resource staging and AOT inside Electrobun's `postBuild` hook before `.tar.zst` compression.
+ */
+export const buildElectrobun = async (
+  config: DesktopBuildConfig,
+  options: ElectrobunBuildOptions = {},
+): Promise<DesktopBuildResult> => {
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const platform = options.platform ?? toBuildPlatform();
+  const nodePlatform = toNodePlatform(platform);
+  const arch = options.arch ?? toBuildArch();
+  const version = options.version ?? resolveAppVersion(config, cwd);
+  const channel =
+    options.channel ?? config.electrobun?.channel ?? config.updater?.channel ?? "stable";
+  const outputDir = resolve(cwd, config.outputDir ?? "release");
+  const dirOnly = options.dirOnly ?? false;
+  // Electrobun only leaves an unpacked runnable bundle in `build/` for `--env=dev`;
+  // `stable` and `canary` wrap the output into a self-extracting installer + `.tar.zst` update bundle.
+  const electrobunEnv: ReleaseChannel = dirOnly ? "dev" : channel;
+  const usesPostBuildHook = options.prebuiltAppDir === undefined && electrobunEnv !== "dev";
+
+  const hookCtx = {
+    target: "electrobun" as const,
+    platform,
+    nodePlatform,
+    arch,
+    version,
+    cwd,
+    outputDir,
+    config,
+  };
+  await config.hooks?.beforeBuild?.(hookCtx);
+
+  let appOutDir: string;
+  let postBuildReceipt:
+    | {
+        readonly appDir?: string;
+        readonly resourcesDir?: string;
+        readonly updateConfigPath?: string;
+        readonly aotOutputPath?: string;
+      }
+    | undefined;
+
+  if (options.prebuiltAppDir !== undefined) {
+    appOutDir = resolve(cwd, options.prebuiltAppDir);
+  } else {
+    const staging = mkdtempSync(join(tmpdir(), "sewed-builder-electrobun-"));
+    const configFile = join(cwd, "electrobun.config.ts");
+    const hadPrior = existsSync(configFile);
+    const priorContent = hadPrior ? readFileSync(configFile, "utf8") : undefined;
+    try {
+      let postBuildScript: string | undefined;
+      let receiptPath: string | undefined;
+      if (usesPostBuildHook) {
+        const prepared = writePostBuildScript({
+          stagingDir: staging,
+          cwd,
+          platform,
+          arch,
+          version,
+          channel,
+          config,
+        });
+        postBuildScript = prepared.scriptPath;
+        receiptPath = prepared.receiptPath;
+      }
+      writeFileSync(
+        configFile,
+        generateElectrobunConfigSource(config, {
+          version,
+          cwd,
+          ...(postBuildScript === undefined ? {} : { postBuildScript }),
+        }),
+        "utf8",
+      );
+      const args = ["build", `--env=${electrobunEnv}`];
+      const command = options.electrobunBin ?? (process.platform === "win32" ? "pnpm.cmd" : "pnpm");
+      const spawnArgs =
+        options.electrobunBin !== undefined ? args : ["exec", "electrobun", ...args];
+      const result = spawnSync(command, spawnArgs, { cwd, stdio: "inherit" });
+      if (result.error !== undefined) {
+        throw new Error(`Failed to execute electrobun: ${result.error.message}`, {
+          cause: result.error,
+        });
+      }
+      if (result.status !== 0) {
+        throw new Error(`electrobun build exited with code ${result.status ?? 1}`);
+      }
+      if (receiptPath !== undefined && existsSync(receiptPath)) {
+        postBuildReceipt = JSON.parse(readFileSync(receiptPath, "utf8")) as {
+          readonly appDir?: string;
+          readonly resourcesDir?: string;
+          readonly updateConfigPath?: string;
+          readonly aotOutputPath?: string;
+        };
+      }
+    } finally {
+      if (hadPrior && priorContent !== undefined) {
+        writeFileSync(configFile, priorContent, "utf8");
+      } else if (!hadPrior) {
+        rmSync(configFile, { force: true });
+      }
+      rmSync(staging, { recursive: true, force: true });
+    }
+    const outputDirRel = (config.outputDir ?? "release").replace(/\/+$/, "");
+    appOutDir = locateBuiltElectrobunDir(
+      cwd,
+      `${outputDirRel}/electrobun`,
+      electrobunEnv,
+      platform,
+      arch,
+      config.productName,
+    );
+  }
+
+  const resourcesDir = resolveElectrobunResourcesDir(appOutDir);
+  let updateConfigPath = postBuildReceipt?.updateConfigPath;
+  let aotOutputPath = postBuildReceipt?.aotOutputPath;
+
+  if (postBuildReceipt === undefined) {
+    stageExtraResources(config.extraResources, {
+      cwd,
+      resourcesDir,
+      platform,
+      arch,
+    });
+
+    updateConfigPath =
+      config.updater?.enabled === false
+        ? undefined
+        : writeMergedVersionJson(resourcesDir, config, version, channel);
+
+    if (hasUnpackedAppLayout(appOutDir)) {
+      aotOutputPath = await runAotForBundle(appOutDir, cwd, config);
+    }
+  } else if (config.updater?.enabled !== false && !existsSync(join(resourcesDir, "version.json"))) {
+    // Also mirror version.json beside the outer self-extractor wrapper when absent.
+    updateConfigPath = writeMergedVersionJson(resourcesDir, config, version, channel);
+  }
+
+  await config.hooks?.afterPack?.({
+    ...hookCtx,
+    appOutDir,
+    resourcesDir,
+    dirOnly,
+  });
+
+  return {
+    target: "electrobun",
+    platform,
+    arch,
+    version,
+    appOutDir,
+    resourcesDir,
+    ...(updateConfigPath === undefined ? {} : { updateConfigPath }),
+    ...(aotOutputPath === undefined ? {} : { aotOutputPath }),
+  };
+};

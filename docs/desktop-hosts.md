@@ -17,11 +17,11 @@ Start with the [Electron walkthrough](getting-started.md) or the [Electrobun wal
 
 Share contracts through `@sewed/core` and React components through `@sewed/react`. The host provides the context required by each desktop operation.
 
-| Import                | Required context    | Examples                                                                  |
-| --------------------- | ------------------- | ------------------------------------------------------------------------- |
-| `@sewed/core/desktop` | `DesktopContext`    | Windows, dialogs, the tray, clipboard, sessions, workers and utilities    |
-| `@sewed/electron`     | `ElectronContext`   | `SafeStorage`, `DesktopCapturer`, `NativeTheme`, `WebContentsView`        |
-| `@sewed/electrobun`   | `ElectrobunContext` | `Updater`, `Screen.captureRegion`, `GpuWindow`, `WGPUView`, `BrowserView` |
+| Import                | Required context    | Examples                                                                                    |
+| --------------------- | ------------------- | ------------------------------------------------------------------------------------------- |
+| `@sewed/core/desktop` | `DesktopContext`    | Windows, dialogs, tray, clipboard, native theme, auto-updater, sessions, workers, utilities |
+| `@sewed/electron`     | `ElectronContext`   | `SafeStorage`, `DesktopCapturer`, `WebContentsView`                                         |
+| `@sewed/electrobun`   | `ElectrobunContext` | `Updater` (low-level), `Screen.captureRegion`, `GpuWindow`, `WGPUView`, `BrowserView`       |
 
 TypeScript checks that the runner supplies every [API](reference.md) your program uses.
 

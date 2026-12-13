@@ -43,6 +43,7 @@ test("build removes obsolete packaged guides and refreshes every package's notic
       "devtools",
       "create",
       "forge",
+      "builder",
       "mcp",
     ])
       write(`packages/${name}/THIRD_PARTY_LICENSES.md`, "Stale notices\n");
@@ -50,6 +51,7 @@ test("build removes obsolete packaged guides and refreshes every package's notic
     write("packages/sewed/docs/deleted-guide.md", "Deleted\n");
     write("docs/devtools.md", "DevTools\n");
     write("docs/forge.md", "Forge\n");
+    write("docs/builder.md", "Builder\n");
     write("docs/mcp.md", "MCP\n");
     const result = spawnSync(process.execPath, ["scripts/build-preload.mjs"], {
       cwd: root,
@@ -65,6 +67,7 @@ test("build removes obsolete packaged guides and refreshes every package's notic
       "devtools",
       "create",
       "forge",
+      "builder",
       "mcp",
     ];
     assert.deepEqual(
@@ -130,6 +133,7 @@ function fixture(runTest) {
       "README.md",
       "docs/devtools.md",
       "docs/forge.md",
+      "docs/builder.md",
       "docs/mcp.md",
     ])
       write(file, `Current ${file}\n`);
@@ -142,6 +146,7 @@ function fixture(runTest) {
       "devtools",
       "create",
       "forge",
+      "builder",
       "mcp",
     ])
       mkdirSync(join(root, "packages", name), { recursive: true });
