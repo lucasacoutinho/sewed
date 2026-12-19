@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   buildElectrobun,
+  buildElectrobunAotOptions,
   defineDesktopBuild,
   generateElectronAppUpdateYml,
   generateElectronBuilderConfig,
@@ -259,4 +260,51 @@ test("sewed-build CLI prints generated target configs", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("buildElectrobunAotOptions forwards Bun 1.5 native flags and derives Windows PE metadata", () => {
+  const cfg = defineDesktopBuild({
+    appId: "dev.lbot.desktop",
+    productName: "lbot",
+    version: "0.11.0",
+    author: "Lucas Coutinho",
+    description: "Desktop workspace for persistent lbot teammates",
+    icon: { ico: "build/icon.ico", png: "build/icon.png" },
+    entry: {
+      main: "dist/main.js",
+      electrobunMain: "src/main/EntryElectrobun.ts",
+      renderer: "dist/renderer",
+    },
+    electrobun: {
+      aot: {
+        mode: "native",
+        pruneInterpreter: false,
+        aotHarden: ["proof-checks", "bounds-checks"],
+        explain: "guards-json",
+      },
+    },
+  });
+
+  const winOpts = buildElectrobunAotOptions("/out/lbot", "/repo/apps/desktop", cfg, {
+    platform: "win",
+  });
+  assert.ok(winOpts);
+  assert.equal(winOpts.mode, "native");
+  assert.equal(winOpts.pruneInterpreter, false);
+  assert.deepEqual(winOpts.aotHarden, ["proof-checks", "bounds-checks"]);
+  assert.equal(winOpts.explain, "guards-json");
+  assert.deepEqual(winOpts.windows, {
+    hideConsole: true,
+    icon: "build/icon.ico",
+    title: "lbot",
+    publisher: "Lucas Coutinho",
+    version: "0.11.0.0",
+    description: "Desktop workspace for persistent lbot teammates",
+  });
+
+  const linuxOpts = buildElectrobunAotOptions("/out/lbot", "/repo/apps/desktop", cfg, {
+    platform: "linux",
+  });
+  assert.ok(linuxOpts);
+  assert.equal(linuxOpts.windows, undefined);
 });

@@ -56,10 +56,10 @@ export const bundleAssetUrl = (assetPath: string): URL => {
       !isAbsolute(localRel) &&
       existsSync(localTarget)
     ) {
-      return pathToFileURL(localTarget);
+      return new URL(pathToFileURL(localTarget).href);
     }
   }
-  return pathToFileURL(target);
+  return new URL(pathToFileURL(target).href);
 };
 
 /** Internal service carrying the active `ElectrobunModule` for Electrobun-only extensions. */

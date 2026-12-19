@@ -18424,13 +18424,13 @@ interface AotCompileOptions extends AotLauncherOptions {
 ### `AotExplainMode`
 
 ```ts
-type AotExplainMode = "text" | "json" | "guards" | "allocations" | "forms" | "trim";
+type AotExplainMode = "text" | "json" | "guards" | "guards-json" | "allocations" | "forms" | "trim";
 ```
 
 ### `AotHardenOption`
 
 ```ts
-type AotHardenOption = "proof-checks" | "ignore-told-ranges";
+type AotHardenOption = "proof-checks" | "bounds-checks" | "ignore-told-ranges";
 ```
 
 ### `AotLauncherOptions`
@@ -18449,6 +18449,8 @@ interface AotLauncherOptions extends AotBundleOptions {
   readonly autoloadTsconfig?: boolean;
   /** Load `package.json` at runtime. Defaults to false. */
   readonly autoloadPackageJson?: boolean;
+  /** Windows PE subsystem and version metadata flags for standalone compiled launchers. */
+  readonly windows?: AotWindowsOptions;
 }
 ```
 
@@ -18505,6 +18507,29 @@ interface AotTrimOptions {
 }
 ```
 
+### `AotWindowsOptions`
+
+Windows executable metadata and PE subsystem options for standalone compiled launchers.
+
+```ts
+interface AotWindowsOptions {
+  /** Build with the Windows GUI subsystem (`--windows-hide-console`). Defaults to `true` on Windows. */
+  readonly hideConsole?: boolean;
+  /** Path to a `.ico` icon embedded into the compiled Windows executable. */
+  readonly icon?: string;
+  /** Windows PE ProductName metadata string. */
+  readonly title?: string;
+  /** Windows PE CompanyName / publisher metadata string. */
+  readonly publisher?: string;
+  /** Windows PE four-part numeric FileVersion string (for example `"1.2.3.0"`). */
+  readonly version?: string;
+  /** Windows PE FileDescription metadata string. */
+  readonly description?: string;
+  /** Windows PE LegalCopyright metadata string. */
+  readonly copyright?: string;
+}
+```
+
 ### `buildAot`
 
 ```ts
@@ -18538,6 +18563,7 @@ const buildStandaloneCompileArgs: (params: {
     readonly outfile: string;
     readonly options: AotBuildOptions;
     readonly cwd: string;
+    readonly platform?: NodeJS.Platform;
 }) => readonly string[];
 ```
 
@@ -19582,6 +19608,17 @@ resource staging and AOT inside Electrobun's `postBuild` hook before `.tar.zst` 
 const buildElectrobun: (config: DesktopBuildConfig, options?: ElectrobunBuildOptions) => Promise<DesktopBuildResult>;
 ```
 
+### `buildElectrobunAotOptions`
+
+Builds the `@sewed/electrobun/aot` option object from a declarative `DesktopBuildConfig`.
+
+```ts
+const buildElectrobunAotOptions: (appOutDir: string, cwd: string, config: DesktopBuildConfig, options?: {
+    readonly version?: string;
+    readonly platform?: BuildPlatform;
+}) => AotBuildOptions | undefined;
+```
+
 ### `buildElectron`
 
 Packages the Electron target via `electron-builder`, running shared `beforeBuild` / `afterPack`
@@ -19686,6 +19723,20 @@ interface ElectrobunAotConfig {
   readonly pruneUpdaterTools?: boolean;
   readonly jitPolicy?: number;
   readonly bytecodeOrder?: readonly string[];
+  /** Trim the Bun 1.5 native AOT binary, optionally specifying features and locales. */
+  readonly trim?: boolean | AotTrimOptions;
+  /** Profile files for Bun 1.5 native AOT code layout (`--aot-order`). */
+  readonly aotOrder?: readonly string[];
+  /** Record Bun 1.5 native startup order (`--aot-record-order`). */
+  readonly aotRecordOrder?: boolean;
+  /** Enable Bun 1.5 native AOT hardening passes (`--aot-harden`). */
+  readonly aotHarden?: readonly AotHardenOption[];
+  /** Request Bun 1.5 AOT diagnostics (`--explain`). */
+  readonly explain?: boolean | AotExplainMode;
+  /** Disallow `eval` / `new Function` in Bun 1.5 native AOT builds. */
+  readonly disallowCodeGenerationFromStrings?: boolean | "strict";
+  /** Windows PE subsystem and version metadata overrides for standalone compiled launchers. */
+  readonly windows?: AotWindowsOptions;
   readonly devkitRoot?: string;
   readonly bunPath?: string;
 }

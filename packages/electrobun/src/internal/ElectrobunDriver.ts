@@ -953,12 +953,12 @@ export const makeDriver = (
                       !isAbsolute(check) &&
                       existsSync(target)
                     ) {
-                      return pathToFileURL(target);
+                      return new URL(pathToFileURL(target).href);
                     }
                   }
                 }
                 const target = resolve(bunDir, hasExt ? assetPath : `${assetPath}.cjs`);
-                return pathToFileURL(target);
+                return new URL(pathToFileURL(target).href);
               },
               catch: (cause) =>
                 cause instanceof SewedError

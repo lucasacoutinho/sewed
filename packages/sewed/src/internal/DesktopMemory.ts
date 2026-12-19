@@ -395,7 +395,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
                   message: `Asset path escapes assets directory: ${assetPath}`,
                 });
               }
-              return pathToFileURL(target);
+              return new URL(pathToFileURL(target).href);
             },
             catch: (cause) =>
               cause instanceof SewedError

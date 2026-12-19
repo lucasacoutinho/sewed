@@ -1,5 +1,6 @@
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
+import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, Exit, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
@@ -61,6 +62,46 @@ const resolveSiblingUtilityEntry = (): string | undefined => {
   } catch {
     return undefined;
   }
+};
+
+export interface UtilityRuntimeSpec {
+  readonly execPath: string;
+  readonly bunBeBun: boolean;
+}
+
+/**
+ * Picks the executable used to host subprocess utilities.
+ * Under Bun 1.5 native AOT executables, `process.execPath` does not include the Bun CLI so
+ * `BUN_BE_BUN=1` fails with exit 70. Prefer a sibling `bun` / `bun.exe` interpreter when present
+ * (for example `pruneInterpreter: false` bundles) and only fall back to `BUN_BE_BUN=1` for
+ * single-file bytecode launchers without a sibling interpreter.
+ */
+export const resolveUtilityRuntime = (
+  options: {
+    readonly execPath?: string;
+    readonly platform?: NodeJS.Platform;
+    readonly versions?: Readonly<Record<string, string | undefined>>;
+    readonly fileExists?: (filePath: string) => boolean;
+  } = {},
+): UtilityRuntimeSpec => {
+  const execPath = options.execPath ?? process.execPath;
+  const platform = options.platform ?? process.platform;
+  const versions = options.versions ?? (process.versions as Record<string, string | undefined>);
+  const fileExists = options.fileExists ?? existsSync;
+  const isBun = typeof versions["bun"] === "string" && versions["bun"].length > 0;
+  if (!isBun) {
+    return { execPath, bunBeBun: false };
+  }
+  const pathApi = platform === "win32" ? win32 : posix;
+  const bunName = platform === "win32" ? "bun.exe" : "bun";
+  if (pathApi.basename(execPath).toLowerCase() === bunName) {
+    return { execPath, bunBeBun: false };
+  }
+  const siblingBun = pathApi.join(pathApi.dirname(execPath), bunName);
+  if (fileExists(siblingBun)) {
+    return { execPath: siblingBun, bunBeBun: false };
+  }
+  return { execPath, bunBeBun: true };
 };
 
 /**
@@ -160,14 +201,21 @@ export const spawnSubprocess = <
       child = yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
-            const env = { ...process.env, BUN_BE_BUN: "1" };
+            const runtime = resolveUtilityRuntime();
+            const env: NodeJS.ProcessEnv = { ...process.env };
+            if (runtime.bunBeBun) {
+              env["BUN_BE_BUN"] = "1";
+            } else {
+              delete env["BUN_BE_BUN"];
+            }
             return entryPath !== undefined
               ? fork(entryPath, [], {
+                  execPath: runtime.execPath,
                   stdio: ["ignore", "inherit", "inherit", "ipc"],
                   env,
                   serialization,
                 })
-              : spawn(process.execPath, ["-e", INLINE_UTILITY_BOOTSTRAP], {
+              : spawn(runtime.execPath, ["-e", INLINE_UTILITY_BOOTSTRAP], {
                   stdio: ["ignore", "inherit", "inherit", "ipc"],
                   env,
                   serialization,

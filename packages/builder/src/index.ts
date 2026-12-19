@@ -42,6 +42,7 @@ export {
 } from "./ElectronBuilder.ts";
 export {
   buildElectrobun,
+  buildElectrobunAotOptions,
   generateElectrobunConfig,
   generateElectrobunConfigSource,
   type ElectrobunBuildOptions,

@@ -1275,6 +1275,8 @@ test("AOT helpers resolve Linux/macOS bundle layouts, generate FFI launcher, and
     const launcher = generateAotLauncherSource("./entry.ts");
     assert.ok(launcher.includes('new Worker("./entry.ts")'));
     assert.ok(launcher.includes("electrobun_core_run_main_thread"));
+    assert.ok(launcher.includes('args: ["cstring", "cstring", "cstring", "i32"] as const'));
+    assert.ok(launcher.includes('args: ["ptr"] as const, returns: "void" as const'));
     assert.ok(launcher.includes("LD_LIBRARY_PATH"));
     assert.ok(launcher.includes("__SEWED_AOT_ENV_READY"));
     assert.ok(launcher.includes("SEWED_AOT_RECORD_ORDER"));
@@ -1338,8 +1340,8 @@ test("AOT helpers resolve Linux/macOS bundle layouts, generate FFI launcher, and
         trim: { allow: ["crypto"], remove: ["sqlite"], locales: "en" },
         aotOrder: ["hot.order"],
         aotRecordOrder: true,
-        aotHarden: ["proof-checks"],
-        explain: "guards",
+        aotHarden: ["proof-checks", "bounds-checks"],
+        explain: "guards-json",
         disallowCodeGenerationFromStrings: "strict",
       },
     });
@@ -1351,9 +1353,56 @@ test("AOT helpers resolve Linux/macOS bundle layouts, generate FFI launcher, and
     assert.ok(nativeArgs.includes("--trim-locales=en"));
     assert.ok(nativeArgs.includes(`--aot-order=${join(dir, "hot.order")}`));
     assert.ok(nativeArgs.includes("--aot-record-order"));
-    assert.ok(nativeArgs.includes("--aot-harden=proof-checks"));
-    assert.ok(nativeArgs.includes("--explain=guards"));
+    assert.ok(nativeArgs.includes("--aot-harden=proof-checks,bounds-checks"));
+    assert.ok(nativeArgs.includes("--explain=guards-json"));
     assert.ok(nativeArgs.includes("--disallow-code-generation-from-strings=strict"));
+
+    const winNativeArgs = buildStandaloneCompileArgs({
+      mode: "native",
+      bunBinary: "/opt/bun.exe",
+      tsconfigPath: "/tmp/tsconfig.aot.json",
+      launcherPath: "/tmp/launcher.ts",
+      entryStubPath: "/tmp/entry.ts",
+      outfile: "/tmp/launcher.exe",
+      cwd: dir,
+      platform: "win32",
+      options: {
+        appDir: linuxDir,
+        entrypoint: "src/app.ts",
+        windows: {
+          icon: "build/icon.ico",
+          title: "lbot",
+          publisher: "Lucas Coutinho",
+          version: "0.11.0.0",
+          description: "Desktop workspace",
+          copyright: "Apache-2.0",
+        },
+      },
+    });
+    assert.ok(winNativeArgs.includes("--windows-hide-console"));
+    assert.ok(winNativeArgs.includes(`--windows-icon=${join(dir, "build/icon.ico")}`));
+    assert.ok(winNativeArgs.includes("--windows-title=lbot"));
+    assert.ok(winNativeArgs.includes("--windows-publisher=Lucas Coutinho"));
+    assert.ok(winNativeArgs.includes("--windows-version=0.11.0.0"));
+    assert.ok(winNativeArgs.includes("--windows-description=Desktop workspace"));
+    assert.ok(winNativeArgs.includes("--windows-copyright=Apache-2.0"));
+
+    const winConsoleArgs = buildStandaloneCompileArgs({
+      mode: "native",
+      bunBinary: "/opt/bun.exe",
+      tsconfigPath: "/tmp/tsconfig.aot.json",
+      launcherPath: "/tmp/launcher.ts",
+      entryStubPath: "/tmp/entry.ts",
+      outfile: "/tmp/launcher.exe",
+      cwd: dir,
+      platform: "win32",
+      options: {
+        appDir: linuxDir,
+        entrypoint: "src/app.ts",
+        windows: { hideConsole: false },
+      },
+    });
+    assert.ok(!winConsoleArgs.includes("--windows-hide-console"));
 
     assert.throws(
       () => buildAot({ appDir: linuxDir, entrypoint: join(dir, "missing.ts") }),
@@ -1394,7 +1443,13 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     const node = fixtureNode();
     if (process.platform === "win32") copyFileSync(node, layout.bundledBun);
     else symlinkSync(node, layout.bundledBun);
-    writeFileSync(join(cwd, "check"), "console.log(JSON.stringify(process.argv.slice(2)))");
+    writeFileSync(
+      join(cwd, "check"),
+      `const fs = require("node:fs");
+       const tsArg = process.argv.find((a) => a.startsWith("--tsconfig-override="));
+       const tsconfig = tsArg ? JSON.parse(fs.readFileSync(tsArg.slice("--tsconfig-override=".length), "utf8")) : null;
+       console.log(JSON.stringify({ argv: process.argv.slice(2), tsconfig }));`,
+    );
     writeFileSync(
       join(cwd, "build"),
       `const out = process.argv.find(arg => arg.startsWith("--outdir=")).slice("--outdir=".length);
@@ -1403,10 +1458,22 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     const check = checkAot("My App", { cwd, explain: "guards" });
     assert.equal(check.ok, true, check.stderr);
     assert.equal(check.supported, true);
-    const args: string[] = JSON.parse(check.stdout);
-    assert.equal(args[0], "--aot");
-    assert.match(args[1] ?? "", /^--tsconfig-override=.*tsconfig\.aot\.json$/);
-    assert.deepEqual(args.slice(2), ["--explain=guards", entrypoint]);
+    const parsedCheck = JSON.parse(check.stdout) as {
+      readonly argv: string[];
+      readonly tsconfig: {
+        readonly compilerOptions: {
+          readonly allowImportingTsExtensions?: boolean;
+          readonly moduleResolution?: string;
+          readonly skipLibCheck?: boolean;
+        };
+      };
+    };
+    assert.equal(parsedCheck.argv[0], "--aot");
+    assert.match(parsedCheck.argv[1] ?? "", /^--tsconfig-override=.*tsconfig\.aot\.json$/);
+    assert.deepEqual(parsedCheck.argv.slice(2), ["--explain=guards", entrypoint]);
+    assert.equal(parsedCheck.tsconfig.compilerOptions.allowImportingTsExtensions, true);
+    assert.equal(parsedCheck.tsconfig.compilerOptions.moduleResolution, "bundler");
+    assert.equal(parsedCheck.tsconfig.compilerOptions.skipLibCheck, true);
     const result = buildAot("My App", { cwd, mode: "bytecode" });
     assert.equal(result.outputPath, join(layout.bunDir, "index.js"));
     assert.equal(readFileSync(result.outputPath, "utf8"), entrypoint);
@@ -1415,7 +1482,7 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     writeFileSync(join(cwd, custom.entrypoint), "");
     rmSync(layout.bundledBun);
     assert.equal(
-      JSON.parse(checkAot({ ...custom, appDir: "My App" }).stdout).at(-1),
+      JSON.parse(checkAot({ ...custom, appDir: "My App" }).stdout).argv.at(-1),
       join(cwd, "other.ts"),
     );
     const original = buildAot({ ...custom, appDir: "My App", mode: "bytecode" });

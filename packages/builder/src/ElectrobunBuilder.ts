@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { AotBuildOptions } from "@sewed/electrobun/aot";
+import type { AotBuildOptions, AotWindowsOptions } from "@sewed/electrobun/aot";
 import {
   resolveAppVersion,
   resolveIconPath,
@@ -217,15 +217,52 @@ const writeMergedVersionJson = (
   return versionPath;
 };
 
-const runAotForBundle = async (
+const toWindowsFileVersion = (version: string | undefined): string | undefined => {
+  if (version === undefined) return undefined;
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?/.exec(version.trim());
+  if (match === null) return undefined;
+  return `${match[1]}.${match[2]}.${match[3]}.${match[4] ?? "0"}`;
+};
+
+const resolveElectrobunAotWindows = (
+  config: Pick<
+    DesktopBuildConfig,
+    "productName" | "author" | "description" | "icon" | "electrobun"
+  >,
+  version: string,
+  platform: BuildPlatform,
+): AotWindowsOptions | undefined => {
+  const explicit = config.electrobun?.aot?.windows;
+  if (platform !== "win" && explicit === undefined) return undefined;
+  const icon = explicit?.icon ?? resolveIconPath(config.icon, "win");
+  const title = explicit?.title ?? config.productName;
+  const publisher = explicit?.publisher ?? config.author;
+  const winVersion = explicit?.version ?? toWindowsFileVersion(version);
+  const description = explicit?.description ?? config.description;
+  return {
+    hideConsole: explicit?.hideConsole ?? true,
+    ...(icon === undefined ? {} : { icon }),
+    ...(title === undefined ? {} : { title }),
+    ...(publisher === undefined ? {} : { publisher }),
+    ...(winVersion === undefined ? {} : { version: winVersion }),
+    ...(description === undefined ? {} : { description }),
+    ...(explicit?.copyright === undefined ? {} : { copyright: explicit.copyright }),
+  };
+};
+
+/** Builds the `@sewed/electrobun/aot` option object from a declarative `DesktopBuildConfig`. */
+export const buildElectrobunAotOptions = (
   appOutDir: string,
   cwd: string,
   config: DesktopBuildConfig,
-): Promise<string | undefined> => {
+  options: { readonly version?: string; readonly platform?: BuildPlatform } = {},
+): AotBuildOptions | undefined => {
   const aot = config.electrobun?.aot;
   if (aot === undefined) return undefined;
-  const { buildAot } = await import("@sewed/electrobun/aot");
-  const aotOptions: AotBuildOptions = {
+  const version = options.version ?? resolveAppVersion(config, cwd);
+  const platform = options.platform ?? toBuildPlatform();
+  const windows = resolveElectrobunAotWindows(config, version, platform);
+  return {
     appDir: appOutDir,
     cwd,
     entrypoint: config.entry.electrobunMain ?? config.entry.main,
@@ -235,11 +272,32 @@ const runAotForBundle = async (
     ...(aot.pruneUpdaterTools === undefined ? {} : { pruneUpdaterTools: aot.pruneUpdaterTools }),
     ...(aot.jitPolicy === undefined ? {} : { jitPolicy: aot.jitPolicy }),
     ...(aot.bytecodeOrder === undefined ? {} : { bytecodeOrder: aot.bytecodeOrder }),
+    ...(aot.trim === undefined ? {} : { trim: aot.trim }),
+    ...(aot.aotOrder === undefined ? {} : { aotOrder: aot.aotOrder }),
+    ...(aot.aotRecordOrder === undefined ? {} : { aotRecordOrder: aot.aotRecordOrder }),
+    ...(aot.aotHarden === undefined ? {} : { aotHarden: aot.aotHarden }),
+    ...(aot.explain === undefined ? {} : { explain: aot.explain }),
+    ...(aot.disallowCodeGenerationFromStrings === undefined
+      ? {}
+      : { disallowCodeGenerationFromStrings: aot.disallowCodeGenerationFromStrings }),
+    ...(windows === undefined ? {} : { windows }),
     ...(aot.devkitRoot === undefined ? {} : { devkitRoot: aot.devkitRoot }),
     ...(aot.bunPath === undefined ? {} : { bunPath: aot.bunPath }),
     ...(config.entry.workers === undefined ? {} : { workers: config.entry.workers }),
     ...(config.entry.utilities === undefined ? {} : { utilities: config.entry.utilities }),
   };
+};
+
+const runAotForBundle = async (
+  appOutDir: string,
+  cwd: string,
+  config: DesktopBuildConfig,
+  version: string,
+  platform: BuildPlatform,
+): Promise<string | undefined> => {
+  const aotOptions = buildElectrobunAotOptions(appOutDir, cwd, config, { version, platform });
+  if (aotOptions === undefined) return undefined;
+  const { buildAot } = await import("@sewed/electrobun/aot");
   const aotResult = buildAot(aotOptions);
   return aotResult.outputPath;
 };
@@ -269,6 +327,10 @@ const writePostBuildScript = (params: {
   const updatesModuleUrl = new URL("./Updates.js", import.meta.url).href;
   const aotModuleUrl =
     params.config.electrobun?.aot !== undefined ? resolveAotModuleUrl(params.cwd) : undefined;
+  const aotOptions = buildElectrobunAotOptions("__APP_DIR__", params.cwd, params.config, {
+    version: params.version,
+    platform: params.platform,
+  });
   const payload = {
     cwd: params.cwd,
     platform: params.platform,
@@ -277,6 +339,7 @@ const writePostBuildScript = (params: {
     channel: params.channel,
     receiptPath,
     aotModuleUrl,
+    aotOptions,
     config: {
       appId: params.config.appId,
       productName: params.config.productName,
@@ -345,26 +408,14 @@ if (params.config.updater?.enabled !== false) {
 }
 
 let aotOutputPath;
-const aot = params.config.electrobun?.aot;
-if (aot) {
+if (params.aotOptions) {
   if (!params.aotModuleUrl) {
     throw new Error("Could not resolve @sewed/electrobun/aot for Electrobun AOT build");
   }
   const { buildAot } = await import(params.aotModuleUrl);
   const res = buildAot({
+    ...params.aotOptions,
     appDir,
-    cwd: params.cwd,
-    entrypoint: params.config.entry.electrobunMain ?? params.config.entry.main,
-    ...(aot.mode !== undefined ? { mode: aot.mode } : {}),
-    ...(aot.binaryName !== undefined ? { binaryName: aot.binaryName } : {}),
-    ...(aot.pruneInterpreter !== undefined ? { pruneInterpreter: aot.pruneInterpreter } : {}),
-    ...(aot.pruneUpdaterTools !== undefined ? { pruneUpdaterTools: aot.pruneUpdaterTools } : {}),
-    ...(aot.jitPolicy !== undefined ? { jitPolicy: aot.jitPolicy } : {}),
-    ...(aot.bytecodeOrder !== undefined ? { bytecodeOrder: aot.bytecodeOrder } : {}),
-    ...(aot.devkitRoot !== undefined ? { devkitRoot: aot.devkitRoot } : {}),
-    ...(aot.bunPath !== undefined ? { bunPath: aot.bunPath } : {}),
-    ...(params.config.entry.workers !== undefined ? { workers: params.config.entry.workers } : {}),
-    ...(params.config.entry.utilities !== undefined ? { utilities: params.config.entry.utilities } : {}),
   });
   aotOutputPath = res.outputPath;
 }
@@ -519,7 +570,7 @@ export const buildElectrobun = async (
         : writeMergedVersionJson(resourcesDir, config, version, channel);
 
     if (hasUnpackedAppLayout(appOutDir)) {
-      aotOutputPath = await runAotForBundle(appOutDir, cwd, config);
+      aotOutputPath = await runAotForBundle(appOutDir, cwd, config, version, platform);
     }
   } else if (config.updater?.enabled !== false && !existsSync(join(resourcesDir, "version.json"))) {
     // Also mirror version.json beside the outer self-extractor wrapper when absent.

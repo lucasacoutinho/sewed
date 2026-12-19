@@ -14,9 +14,34 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type AotMode = "compile" | "bytecode" | "native";
 
-export type AotExplainMode = "text" | "json" | "guards" | "allocations" | "forms" | "trim";
+export type AotExplainMode =
+  | "text"
+  | "json"
+  | "guards"
+  | "guards-json"
+  | "allocations"
+  | "forms"
+  | "trim";
 
-export type AotHardenOption = "proof-checks" | "ignore-told-ranges";
+export type AotHardenOption = "proof-checks" | "bounds-checks" | "ignore-told-ranges";
+
+/** Windows executable metadata and PE subsystem options for standalone compiled launchers. */
+export interface AotWindowsOptions {
+  /** Build with the Windows GUI subsystem (`--windows-hide-console`). Defaults to `true` on Windows. */
+  readonly hideConsole?: boolean;
+  /** Path to a `.ico` icon embedded into the compiled Windows executable. */
+  readonly icon?: string;
+  /** Windows PE ProductName metadata string. */
+  readonly title?: string;
+  /** Windows PE CompanyName / publisher metadata string. */
+  readonly publisher?: string;
+  /** Windows PE four-part numeric FileVersion string (for example `"1.2.3.0"`). */
+  readonly version?: string;
+  /** Windows PE FileDescription metadata string. */
+  readonly description?: string;
+  /** Windows PE LegalCopyright metadata string. */
+  readonly copyright?: string;
+}
 
 export interface AotTrimOptions {
   /** Keep specific features/builtins that `--trim` would otherwise strip. */
@@ -68,6 +93,8 @@ export interface AotLauncherOptions extends AotBundleOptions {
   readonly autoloadTsconfig?: boolean;
   /** Load `package.json` at runtime. Defaults to false. */
   readonly autoloadPackageJson?: boolean;
+  /** Windows PE subsystem and version metadata flags for standalone compiled launchers. */
+  readonly windows?: AotWindowsOptions;
 }
 
 export interface AotCompileOptions extends AotLauncherOptions {
@@ -274,7 +301,7 @@ const tryPreloadAsar = (): boolean => {
   try {
     preloadedLibs.push(
       dlopen(resolve(asarPath), {
-        asar_close: { args: ["ptr"], returns: "void" },
+        asar_close: { args: ["ptr"] as const, returns: "void" as const },
       }),
     );
     return true;
@@ -355,8 +382,11 @@ function runCore() {
     | undefined;
   try {
     lib = dlopen(resolve(coreLib), {
-      electrobun_core_run_main_thread: { args: ["cstring", "cstring", "cstring", "i32"], returns: "i32" },
-      electrobun_core_last_error: { args: [], returns: "cstring" },
+      electrobun_core_run_main_thread: {
+        args: ["cstring", "cstring", "cstring", "i32"] as const,
+        returns: "i32" as const,
+      },
+      electrobun_core_last_error: { args: [] as const, returns: "cstring" as const },
     });
   } catch (cause) {
     if (!recordOrder) throw cause;
@@ -402,6 +432,18 @@ function runCore() {
   }
 }
 `;
+
+const buildAotTsconfig = (paths: Record<string, readonly [string]>) => ({
+  compilerOptions: {
+    target: "ESNext",
+    module: "ESNext",
+    moduleResolution: "bundler",
+    allowImportingTsExtensions: true,
+    noEmit: true,
+    skipLibCheck: true,
+    paths,
+  },
+});
 
 const unsupportedAot = (detail: string) =>
   /Script not found "check"|unknown command|(?:unknown|unexpected|unrecognized) (?:flag|option|argument).*--aot\b/i.test(
@@ -451,9 +493,19 @@ export const buildStandaloneCompileArgs = (params: {
   readonly outfile: string;
   readonly options: AotBuildOptions;
   readonly cwd: string;
+  readonly platform?: NodeJS.Platform;
 }): readonly string[] => {
-  const { mode, bunBinary, tsconfigPath, launcherPath, entryStubPath, outfile, options, cwd } =
-    params;
+  const {
+    mode,
+    bunBinary,
+    tsconfigPath,
+    launcherPath,
+    entryStubPath,
+    outfile,
+    options,
+    cwd,
+    platform = process.platform,
+  } = params;
   const minify = options.minify ?? true;
   const args: string[] = ["build", "--compile", "--format=esm"];
   if (mode === "native") {
@@ -512,6 +564,31 @@ export const buildStandaloneCompileArgs = (params: {
       args.push("--disallow-code-generation-from-strings");
     } else if (options.disallowCodeGenerationFromStrings === "strict") {
       args.push("--disallow-code-generation-from-strings=strict");
+    }
+  }
+
+  const win = options.windows;
+  if (platform === "win32" || win !== undefined) {
+    if (win?.hideConsole ?? platform === "win32") {
+      args.push("--windows-hide-console");
+    }
+    if (win?.icon !== undefined && win.icon !== "") {
+      args.push(`--windows-icon=${resolve(cwd, win.icon)}`);
+    }
+    if (win?.title !== undefined && win.title !== "") {
+      args.push(`--windows-title=${win.title}`);
+    }
+    if (win?.publisher !== undefined && win.publisher !== "") {
+      args.push(`--windows-publisher=${win.publisher}`);
+    }
+    if (win?.version !== undefined && win.version !== "") {
+      args.push(`--windows-version=${win.version}`);
+    }
+    if (win?.description !== undefined && win.description !== "") {
+      args.push(`--windows-description=${win.description}`);
+    }
+    if (win?.copyright !== undefined && win.copyright !== "") {
+      args.push(`--windows-copyright=${win.copyright}`);
     }
   }
 
@@ -624,7 +701,7 @@ export function checkAot(
       const tsconfigPath = join(staging, "tsconfig.aot.json");
       writeFileSync(
         tsconfigPath,
-        JSON.stringify({ compilerOptions: { paths: readDevkitPaths(devkitDir) } }, null, 2),
+        JSON.stringify(buildAotTsconfig(readDevkitPaths(devkitDir)), null, 2),
       );
       args.push(`--tsconfig-override=${tsconfigPath}`);
     }
@@ -708,10 +785,7 @@ export function buildAot(
   const staging = mkdtempSync(join(tmpdir(), "sewed-electrobun-aot-"));
   try {
     const tsconfigPath = join(staging, "tsconfig.aot.json");
-    writeFileSync(
-      tsconfigPath,
-      JSON.stringify({ compilerOptions: { paths: devkitPaths } }, null, 2),
-    );
+    writeFileSync(tsconfigPath, JSON.stringify(buildAotTsconfig(devkitPaths), null, 2));
 
     const commonBytecodeFlags: string[] = ["--bytecode"];
     if (minify) commonBytecodeFlags.push("--minify");

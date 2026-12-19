@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Schema } from "effect";
-import type { AotMode } from "@sewed/electrobun/aot";
+import type {
+  AotExplainMode,
+  AotHardenOption,
+  AotMode,
+  AotTrimOptions,
+  AotWindowsOptions,
+} from "@sewed/electrobun/aot";
 
 export type DesktopTarget = "electron" | "electrobun";
 export type BuildPlatform = "win" | "mac" | "linux";
@@ -110,6 +116,20 @@ export interface ElectrobunAotConfig {
   readonly pruneUpdaterTools?: boolean;
   readonly jitPolicy?: number;
   readonly bytecodeOrder?: readonly string[];
+  /** Trim the Bun 1.5 native AOT binary, optionally specifying features and locales. */
+  readonly trim?: boolean | AotTrimOptions;
+  /** Profile files for Bun 1.5 native AOT code layout (`--aot-order`). */
+  readonly aotOrder?: readonly string[];
+  /** Record Bun 1.5 native startup order (`--aot-record-order`). */
+  readonly aotRecordOrder?: boolean;
+  /** Enable Bun 1.5 native AOT hardening passes (`--aot-harden`). */
+  readonly aotHarden?: readonly AotHardenOption[];
+  /** Request Bun 1.5 AOT diagnostics (`--explain`). */
+  readonly explain?: boolean | AotExplainMode;
+  /** Disallow `eval` / `new Function` in Bun 1.5 native AOT builds. */
+  readonly disallowCodeGenerationFromStrings?: boolean | "strict";
+  /** Windows PE subsystem and version metadata overrides for standalone compiled launchers. */
+  readonly windows?: AotWindowsOptions;
   readonly devkitRoot?: string;
   readonly bunPath?: string;
 }

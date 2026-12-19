@@ -410,11 +410,11 @@ const resolveElectronRendererUrl = (
   for (const base of bases) {
     for (const rel of relCandidates) {
       const candidate = resolve(base, rel);
-      if (existsSync(candidate)) return pathToFileURL(candidate);
+      if (existsSync(candidate)) return new URL(pathToFileURL(candidate).href);
     }
   }
   const fallbackBase = mainScriptDir ?? app.getAppPath();
-  return pathToFileURL(resolve(fallbackBase, relCandidates[0]!));
+  return new URL(pathToFileURL(resolve(fallbackBase, relCandidates[0]!)).href);
 };
 
 const resolveElectronAssetUrl = (assetPath: string, assetsDir?: string): URL => {
@@ -439,11 +439,13 @@ const resolveElectronAssetUrl = (assetPath: string, assetsDir?: string): URL => 
   for (const base of bases) {
     for (const rel of candidates) {
       const target = resolve(base, rel);
-      if (isWithin(base, target) && existsSync(target)) return pathToFileURL(target);
+      if (isWithin(base, target) && existsSync(target)) return new URL(pathToFileURL(target).href);
     }
   }
   const fallbackBase = bases[0] ?? process.cwd();
-  return pathToFileURL(resolve(fallbackBase, hasExt ? assetPath : `${assetPath}.mjs`));
+  return new URL(
+    pathToFileURL(resolve(fallbackBase, hasExt ? assetPath : `${assetPath}.mjs`)).href,
+  );
 };
 
 let cachedDriver: DesktopDriver | undefined;

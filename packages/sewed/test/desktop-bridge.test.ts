@@ -5,6 +5,7 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding, Decidables, Decision, Renderer, SewedError } from "../src/index.ts";
 import { App, BrowserWindow, DesktopBridge, host } from "../src/desktop.ts";
 import * as Testing from "../src/Testing.ts";
+import { resolveUtilityRuntime } from "../src/internal/SubprocessUtilityHost.ts";
 import { pair } from "../src/internal/Transport.ts";
 
 test("Renderer.view validates views:// paths and rejects traversal", () => {
@@ -105,5 +106,72 @@ test("Testing.desktop supports App.decide quit veto and Window.Close veto", asyn
         assert.equal(badAsset.code, "Protocol");
       }),
     ).pipe(Effect.provide(memory.layer)),
+  );
+});
+
+test("resolveUtilityRuntime prefers sibling bun interpreter over BUN_BE_BUN in compiled AOT launchers", () => {
+  assert.deepEqual(
+    resolveUtilityRuntime({
+      execPath: "/usr/bin/node",
+      platform: "linux",
+      versions: { node: "24.20.0" },
+      fileExists: () => true,
+    }),
+    { execPath: "/usr/bin/node", bunBeBun: false },
+  );
+
+  assert.deepEqual(
+    resolveUtilityRuntime({
+      execPath: "/opt/app/bin/bun",
+      platform: "linux",
+      versions: { bun: "1.5.0" },
+      fileExists: () => true,
+    }),
+    { execPath: "/opt/app/bin/bun", bunBeBun: false },
+  );
+
+  assert.deepEqual(
+    resolveUtilityRuntime({
+      execPath: "C:\\App\\bin\\BUN.EXE",
+      platform: "win32",
+      versions: { bun: "1.5.0" },
+      fileExists: () => true,
+    }),
+    { execPath: "C:\\App\\bin\\BUN.EXE", bunBeBun: false },
+  );
+
+  // Bun 1.5 native AOT launcher with pruneInterpreter: false ships sibling bun(.exe).
+  assert.deepEqual(
+    resolveUtilityRuntime({
+      execPath: "C:\\Users\\demo\\AppData\\Local\\Programs\\lbot\\bin\\launcher.exe",
+      platform: "win32",
+      versions: { bun: "1.5.0" },
+      fileExists: (p) => p === "C:\\Users\\demo\\AppData\\Local\\Programs\\lbot\\bin\\bun.exe",
+    }),
+    {
+      execPath: "C:\\Users\\demo\\AppData\\Local\\Programs\\lbot\\bin\\bun.exe",
+      bunBeBun: false,
+    },
+  );
+
+  assert.deepEqual(
+    resolveUtilityRuntime({
+      execPath: "/opt/app/bin/launcher",
+      platform: "linux",
+      versions: { bun: "1.5.0" },
+      fileExists: (p) => p === "/opt/app/bin/bun",
+    }),
+    { execPath: "/opt/app/bin/bun", bunBeBun: false },
+  );
+
+  // Single-file bytecode launcher without sibling bun falls back to BUN_BE_BUN=1.
+  assert.deepEqual(
+    resolveUtilityRuntime({
+      execPath: "C:\\App\\bin\\launcher.exe",
+      platform: "win32",
+      versions: { bun: "1.4.4" },
+      fileExists: () => false,
+    }),
+    { execPath: "C:\\App\\bin\\launcher.exe", bunBeBun: true },
   );
 });
