@@ -49,16 +49,24 @@ test(
                   assert.ok(error instanceof SewedError, `crash() failed with ${String(error)}`);
                   assert.equal(error.code, "Closed", error.message);
                 }
-                assert.notEqual(yield* worker.awaitExit, 0);
+                const exitCode = yield* worker.awaitExit;
+                assert.notEqual(exitCode, 0);
                 const snapshot = yield* diagnostics.snapshot;
-                assert.ok(
-                  snapshot.events.some(
-                    ({ event }) =>
-                      event._tag === "OwnerClosed" &&
-                      event.ownerId === worker.id &&
-                      event.reason === "exited",
+                assert.deepEqual(
+                  snapshot.events.flatMap(({ event }) =>
+                    event._tag === "OwnerClosed" ? [event] : [],
                   ),
+                  [
+                    {
+                      _tag: "OwnerClosed",
+                      ownerId: worker.id,
+                      reason: "exited",
+                      exitCode,
+                      crash: "uncaught-error",
+                    },
+                  ],
                 );
+                assert.equal(JSON.stringify(snapshot).includes("Injected"), false);
                 assert.equal(snapshot.owners.length, 0);
               }).pipe(Effect.provide(Binding.layer([Binding.to(Crash, worker)])));
             }),

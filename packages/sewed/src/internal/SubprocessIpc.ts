@@ -7,12 +7,18 @@ export interface UtilityInitMessage {
   readonly ownerId: string;
   readonly bindings: readonly { readonly key: string; readonly ownerId: string }[];
   readonly binaryIpc?: boolean;
+  readonly diagnostics?: boolean;
+  readonly tracing?: boolean;
 }
+
+const isOptionalBoolean = (value: unknown) => value === undefined || typeof value === "boolean";
 
 export const isUtilityInit = (data: unknown): data is UtilityInitMessage =>
   isRecord(data) &&
   data._tag === "Init" &&
-  (data.binaryIpc === undefined || typeof data.binaryIpc === "boolean") &&
+  isOptionalBoolean(data.binaryIpc) &&
+  isOptionalBoolean(data.diagnostics) &&
+  isOptionalBoolean(data.tracing) &&
   isOwnerData(data) &&
   data.url.startsWith("file:");
 
@@ -25,11 +31,14 @@ export type FromChildMessage =
   | { readonly _tag: "Ready"; readonly processId: number; readonly binaryIpc?: boolean }
   | { readonly _tag: "Failed"; readonly message: string }
   | { readonly _tag: "Open"; readonly reqId: number; readonly key: string }
+  // The host decodes events with their schema. This module cannot import the Effect runtime.
+  | { readonly _tag: "Diagnostics"; readonly events: readonly unknown[]; readonly dropped: number }
   | ChannelMessage;
 
 export type FromMainMessage =
   | UtilityInitMessage
   | { readonly _tag: "Shutdown" }
+  | { readonly _tag: "DiagnosticsAck" }
   | { readonly _tag: "Connect"; readonly chan: number }
   | { readonly _tag: "Opened"; readonly reqId: number; readonly chan: number }
   | {
@@ -53,9 +62,10 @@ const isChannelMessage = (value: Record<string, unknown>, binary: boolean): bool
 export const isFromChild = (value: unknown, binary: boolean): value is FromChildMessage =>
   isRecord(value) &&
   (isChannelMessage(value, binary) ||
-    (value._tag === "Ready" &&
-      isId(value.processId) &&
-      (value.binaryIpc === undefined || typeof value.binaryIpc === "boolean")) ||
+    (value._tag === "Ready" && isId(value.processId) && isOptionalBoolean(value.binaryIpc)) ||
+    (value._tag === "Diagnostics" &&
+      Array.isArray(value.events) &&
+      typeof value.dropped === "number") ||
     (value._tag === "Failed" && typeof value.message === "string") ||
     (value._tag === "Open" && isId(value.reqId) && typeof value.key === "string"));
 
@@ -63,6 +73,7 @@ export const isFromMain = (value: unknown, binary: boolean): value is FromMainMe
   isRecord(value) &&
   (isChannelMessage(value, binary) ||
     value._tag === "Shutdown" ||
+    value._tag === "DiagnosticsAck" ||
     (value._tag === "Connect" && isId(value.chan)) ||
     (value._tag === "Opened" && isId(value.chan) && isId(value.reqId)) ||
     (value._tag === "Rejected" &&

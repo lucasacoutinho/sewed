@@ -125,7 +125,10 @@ export const spawn = <
           ),
       );
       worker.on("error", (cause) => {
-        owner.fail(new SewedError({ code: "Startup", message: "Worker failed", cause }));
+        owner.fail(
+          new SewedError({ code: "Startup", message: "Worker failed", cause }),
+          "uncaught-error",
+        );
       });
       worker.once("exit", (code) => owner.onExit(code));
       function receive(value: unknown) {
@@ -148,6 +151,7 @@ export const spawn = <
                   message: "Worker initialization failed",
                   cause: failure.message,
                 }),
+                "runtime-failure",
               );
             }),
             Match.exhaustive,
@@ -159,6 +163,7 @@ export const spawn = <
               message: "Invalid worker control message",
               cause,
             }),
+            "protocol-error",
           );
           owner.closeScope();
         }

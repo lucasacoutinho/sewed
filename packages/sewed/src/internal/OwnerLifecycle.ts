@@ -1,4 +1,5 @@
 import { Deferred, Effect, Exit, Scope } from "effect";
+import type { OwnerCrash } from "../Diagnostics.ts";
 import { generateInstanceId } from "../InstanceId.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
@@ -23,8 +24,11 @@ export const ownerLifecycle = <K extends "Worker" | "Utility">(kind: K, scope: S
     const exited = yield* Deferred.make<number>();
     const exit = Deferred.await(exited);
     let phase: Phase<Ready> = { _tag: "Starting", ready };
+    let crash: OwnerCrash | undefined;
     const closeScope = () => Effect.runForkWith(context)(Scope.close(scope, Exit.void));
-    const fail = (error: SewedError) => {
+    /** Rejects a pending startup. After readiness only the first crash category is kept. */
+    const fail = (error: SewedError, category?: OwnerCrash) => {
+      if (phase._tag === "Running" || phase._tag === "Stopping") crash ??= category;
       if (phase._tag !== "Starting") return;
       const { ready } = phase;
       phase = { _tag: "Failed" };
@@ -67,7 +71,8 @@ export const ownerLifecycle = <K extends "Worker" | "Utility">(kind: K, scope: S
         if (phase._tag === "Running" || (phase._tag === "Stopping" && reason !== "scope-closed"))
           phase = { _tag: "Stopping", reason };
       },
-      onExit(code: number, disconnect?: (reason: string) => void) {
+      /** A null code means a signal ended the process, or that it never started. */
+      onExit(code: number | null, disconnect?: (reason: string) => void) {
         const previous = phase;
         if (previous._tag === "Exited") return;
         phase = { _tag: "Exited" };
@@ -77,10 +82,19 @@ export const ownerLifecycle = <K extends "Worker" | "Utility">(kind: K, scope: S
             : previous._tag === "Running"
               ? "exited"
               : "startup-failed";
-        diagnostics?.emit({ _tag: "OwnerClosed", ownerId: id, reason });
-        const message = `${kind} exited with code ${code}`;
+        if (previous._tag === "Running" && code !== 0)
+          crash ??= code === null ? "signal" : "nonzero-exit";
+        diagnostics?.emit({
+          _tag: "OwnerClosed",
+          ownerId: id,
+          reason,
+          ...(code === null ? {} : { exitCode: code }),
+          ...(crash === undefined ? {} : { crash }),
+        });
+        const exitCode = code ?? 1;
+        const message = `${kind} exited with code ${exitCode}`;
         disconnect?.(message);
-        Deferred.doneUnsafe(exited, Effect.succeed(code));
+        Deferred.doneUnsafe(exited, Effect.succeed(exitCode));
         if (previous._tag === "Starting")
           Deferred.doneUnsafe(
             previous.ready,

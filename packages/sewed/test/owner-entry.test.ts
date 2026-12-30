@@ -111,6 +111,18 @@ test("shutdown interrupts an entry suspended in import", { timeout: 5000 }, asyn
   for (const [code] of await exits) assert.equal(code, 0);
 });
 
+test("subprocess IPC accepts diagnostics controls and rejects malformed ones", () => {
+  const init = { _tag: "Init", url: utilityEntry.href, ownerId: "test", bindings: [] };
+  assert.ok(isFromMain(init, false));
+  assert.ok(isFromMain({ ...init, diagnostics: true, tracing: false }, false));
+  assert.equal(isFromMain({ ...init, diagnostics: "yes" }, false), false);
+  assert.equal(isFromMain({ ...init, tracing: 1 }, false), false);
+  assert.ok(isFromMain({ _tag: "DiagnosticsAck" }, false));
+  assert.ok(isFromChild({ _tag: "Diagnostics", events: [], dropped: 0 }, false));
+  assert.equal(isFromChild({ _tag: "Diagnostics", events: {}, dropped: 0 }, false), false);
+  assert.equal(isFromChild({ _tag: "Diagnostics", events: [] }, false), false);
+});
+
 test("binary IPC honors negotiation and exposes only the selected byte range", () => {
   const input = Uint8Array.of(5, 1, 2, 3, 6).subarray(1, 4);
   const data = dataMessage(1, input, true);

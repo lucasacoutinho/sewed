@@ -5,12 +5,15 @@ import { makeBound, type Bound } from "../Binding.ts";
 import { UtilityContext, utilityIdentity, type ConnectionFactory } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { start } from "../Utility.ts";
-import { OwnerContext } from "./Diagnostics.ts";
+import { OwnerContext, Sink } from "./Diagnostics.ts";
 import * as Tracing from "./Tracing.ts";
 import { subprocessChannels } from "./SubprocessChannels.ts";
 import type { Connection } from "./Transport.ts";
+import { forwardDiagnostics } from "./WorkerBindings.ts";
 
+// Sending on a disconnected channel raises an uncaught process error, even during cleanup.
 const send = (message: FromChildMessage) => {
+  if (process.connected === false) return;
   if (typeof process.send === "function") process.send(message);
 };
 
@@ -41,6 +44,7 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
     Effect.scoped(
       Effect.gen(function* () {
         const shutdown = yield* Deferred.make<void, SewedError>();
+        const diagnostics = forwardDiagnostics({ postMessage: send });
         let runningHost: Effect.Success<ReturnType<typeof start>> | undefined;
 
         const onMessage = (message: unknown) => {
@@ -56,6 +60,9 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
           switch (message._tag) {
             case "Shutdown":
               Deferred.doneUnsafe(shutdown, Effect.void);
+              return;
+            case "DiagnosticsAck":
+              diagnostics.acknowledge();
               return;
             case "Connect": {
               const conn = channels.open(message.chan);
@@ -113,6 +120,7 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
               waiter.reject(new SewedError({ code: "Closed", message: "Utility shutting down" }));
             }
             pendingOpens.clear();
+            diagnostics.close();
           }),
         );
 
@@ -147,13 +155,20 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
           ),
         );
 
-        const host = yield* start(unwrapDefault(preloaded), remoteBindings).pipe(
+        const run = Effect.gen(function* () {
+          runningHost = yield* start(unwrapDefault(preloaded), remoteBindings);
+          send({ _tag: "Ready", processId: process.pid, binaryIpc });
+          return yield* Effect.never;
+        }).pipe(
+          Effect.raceFirst(Deferred.await(shutdown)),
           Tracing.instrument,
           Effect.provideService(OwnerContext, { id: data.ownerId }),
         );
-        runningHost = host;
-        send({ _tag: "Ready", processId: process.pid, binaryIpc });
-        yield* Deferred.await(shutdown);
+        yield* data.diagnostics === true
+          ? run.pipe(
+              Effect.provideService(Sink, { ...diagnostics, tracing: data.tracing === true }),
+            )
+          : run;
       }),
     ).pipe(
       Effect.provideService(UtilityContext, utilityIdentity(process.pid)),

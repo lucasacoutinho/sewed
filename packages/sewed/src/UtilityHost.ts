@@ -230,7 +230,10 @@ export const spawn = <
               }
             }),
             Match.tag("Failed", (failure) => {
-              owner.fail(startup("Utility initialization failed", failure.message));
+              owner.fail(
+                startup("Utility initialization failed", failure.message),
+                "runtime-failure",
+              );
             }),
             Match.exhaustive,
           );
@@ -241,6 +244,7 @@ export const spawn = <
               message: "Invalid utility control message",
               cause,
             }),
+            "protocol-error",
           );
           owner.closeScope();
         }
@@ -248,7 +252,7 @@ export const spawn = <
       const exitedBy = (code: number) => owner.onExit(code);
       const processError = (type: unknown, location: unknown, report: unknown) => {
         const error = native("Utility process failed", { type, location, report });
-        owner.fail(error);
+        owner.fail(error, "fatal-error");
         if (!owner.exited) owner.closeScope();
       };
       const kill = (child: UtilityProcess) => {

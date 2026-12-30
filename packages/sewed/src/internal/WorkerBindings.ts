@@ -14,13 +14,15 @@ export const WorkerData = Schema.Struct({
   bindings: Schema.Array(Schema.Struct({ key: Schema.String, ownerId: Schema.String })),
 });
 
+export const DiagnosticsBatch = Schema.TaggedStruct("Diagnostics", {
+  events: Schema.Array(Event).check(Schema.isMaxLength(64)),
+  dropped: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
 export const FromWorker = Schema.Union([
   Schema.TaggedStruct("Ready", {}),
   Schema.TaggedStruct("Failed", { message: Schema.String }),
-  Schema.TaggedStruct("Diagnostics", {
-    events: Schema.Array(Event).check(Schema.isMaxLength(64)),
-    dropped: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  }),
+  DiagnosticsBatch,
   Schema.TaggedStruct("Open", { key: Schema.String, port: Schema.instanceOf(MessagePort) }),
 ]);
 
@@ -30,7 +32,7 @@ export const ToWorker = Schema.Union([
   Schema.TaggedStruct("Connect", { port: Schema.instanceOf(MessagePort) }),
 ]);
 
-export type DiagnosticsMessage = Extract<typeof FromWorker.Type, { readonly _tag: "Diagnostics" }>;
+export type DiagnosticsMessage = typeof DiagnosticsBatch.Type;
 export interface DiagnosticsControlMessage {
   readonly _tag: "Diagnostics";
   readonly events: readonly Event[];

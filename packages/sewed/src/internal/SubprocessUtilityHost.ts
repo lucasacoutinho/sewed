@@ -2,7 +2,7 @@ import { fork, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Effect, Exit, Scope } from "effect";
+import { Effect, Exit, Schema, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
 import { makeOwner, type Bound, type Complete } from "../Binding.ts";
 import type { UtilityHandle } from "../DesktopHost.ts";
@@ -14,6 +14,7 @@ import { serveConnections } from "./BindingRelay.ts";
 import { ownerLifecycle } from "./OwnerLifecycle.ts";
 import { isFromChild, type FromMainMessage } from "./SubprocessIpc.ts";
 import { subprocessChannels } from "./SubprocessChannels.ts";
+import { DiagnosticsBatch } from "./WorkerBindings.ts";
 
 const INLINE_UTILITY_BOOTSTRAP = `
 const fail = (message) => {
@@ -63,6 +64,9 @@ const resolveSiblingUtilityEntry = (): string | undefined => {
     return undefined;
   }
 };
+
+const native = (message: string, cause: unknown) =>
+  new SewedError({ code: "Native", message, cause });
 
 export interface UtilityRuntimeSpec {
   readonly execPath: string;
@@ -130,7 +134,7 @@ export const spawnSubprocess = <
       const bindings: Bound[] = [...(options?.bindings ?? [])];
       const openDependency = yield* serveConnections(bindings).pipe(Scope.provide(dependencyScope));
       const owner = yield* ownerLifecycle("Utility", scope);
-      const { id } = owner;
+      const { id, diagnostics } = owner;
       let nextChan = 1;
 
       const entryPath = resolveSiblingUtilityEntry();
@@ -151,14 +155,34 @@ export const spawnSubprocess = <
 
       const channels = subprocessChannels("main", sendToChild, () => binaryIpc);
 
-      const onMessage = (message: unknown) => {
-        if (!isFromChild(message, advanced)) {
-          owner.fail(
-            new SewedError({ code: "Protocol", message: "Invalid utility control message" }),
-          );
-          child.kill();
-          return;
+      const rejectProtocol = (cause?: unknown) => {
+        owner.fail(
+          new SewedError({
+            code: "Protocol",
+            message: "Invalid utility control message",
+            ...(cause === undefined ? {} : { cause }),
+          }),
+          "protocol-error",
+        );
+        owner.closeScope();
+      };
+
+      const receiveDiagnostics = (message: unknown) => {
+        try {
+          const { events, dropped } = Schema.decodeUnknownSync(DiagnosticsBatch)(message);
+          for (const event of events) diagnostics?.emit(event);
+          if (dropped > 0)
+            diagnostics?.emit({ _tag: "EventsDropped", ownerId: id, count: dropped });
+          sendToChild({ _tag: "DiagnosticsAck" });
+        } catch (cause) {
+          rejectProtocol(cause);
         }
+      };
+
+      const onMessage = (message: unknown) => {
+        // Exit already cleared this owner's diagnostic state. A late batch must not revive it.
+        if (owner.exited) return;
+        if (!isFromChild(message, advanced)) return rejectProtocol();
         switch (message._tag) {
           case "Ready":
             if (!owner.starting) return;
@@ -172,8 +196,11 @@ export const spawnSubprocess = <
                 message: "Utility initialization failed",
                 cause: message.message,
               }),
+              "runtime-failure",
             );
             return;
+          case "Diagnostics":
+            return receiveDiagnostics(message);
           case "Open": {
             const chan = nextChan++;
             const conn = channels.open(chan);
@@ -197,6 +224,24 @@ export const spawnSubprocess = <
             return channels.dispatch(message);
         }
       };
+
+      const kill = (proc: ChildProcess) =>
+        Effect.try({
+          try: () => {
+            if (!owner.exited) proc.kill("SIGKILL");
+          },
+          catch: (cause) => native("Could not terminate utility process", cause),
+        }).pipe(
+          Effect.andThen(owner.exit),
+          Effect.timeoutOrElse({
+            duration: "2 seconds",
+            orElse: () =>
+              Effect.fail(
+                native("Utility process did not exit after termination", { pid: proc.pid }),
+              ),
+          }),
+          Effect.asVoid,
+        );
 
       child = yield* Effect.acquireRelease(
         Effect.try({
@@ -238,10 +283,7 @@ export const spawnSubprocess = <
             Effect.andThen(owner.exit),
             Effect.timeoutOrElse({
               duration: "2 seconds",
-              orElse: () =>
-                Effect.sync(() => {
-                  if (!owner.exited) proc.kill("SIGKILL");
-                }),
+              orElse: () => Effect.orDie(kill(proc)),
             }),
             Effect.asVoid,
             Effect.ensuring(
@@ -255,12 +297,16 @@ export const spawnSubprocess = <
       child.on("message", onMessage);
       child.on("error", (cause) => {
         owner.fail(new SewedError({ code: "Startup", message: "Utility process failed", cause }));
+        // A process that never started has no exit event to release the scope.
+        if (child.pid === undefined) owner.onExit(null, channels.closeAll);
       });
-      child.once("exit", (code) => owner.onExit(code ?? 1, channels.closeAll));
+      child.once("exit", (code) => owner.onExit(code, channels.closeAll));
 
       sendToChild({
         _tag: "Init",
         binaryIpc: advanced,
+        diagnostics: diagnostics !== undefined,
+        tracing: diagnostics?.tracing ?? false,
         url: entry.url.href,
         ownerId: id,
         bindings: bindings.map(({ slot, ownerId }) => ({ key: slot.key, ownerId })),
@@ -295,13 +341,16 @@ export const spawnSubprocess = <
           ),
           terminate: Effect.andThen(
             MainContext,
-            Effect.sync(() => {
-              if (owner.running) owner.stop("terminated");
-              if (!owner.exited) child.kill("SIGKILL");
+            Effect.suspend(() => {
+              owner.stop("terminated");
+              return kill(child);
             }),
           ),
           awaitExit: owner.awaitExit,
         },
       );
-    }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
+    }).pipe(
+      Scope.provide(scope),
+      Effect.onError(() => Scope.close(scope, Exit.void)),
+    );
   });

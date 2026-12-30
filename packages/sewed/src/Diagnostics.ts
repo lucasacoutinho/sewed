@@ -140,11 +140,29 @@ export const TransferProgress = Schema.TaggedStruct("TransferProgress", {
 });
 export type TransferProgress = typeof TransferProgress.Type;
 
+/**
+ * Why an owner that had finished startup failed. Never carries the failure's message or stack.
+ * A worker that runs out of memory reports `uncaught-error`. `signal` is a subprocess utility ended
+ * by the operating system or another process, and `nonzero-exit` is any other unexplained failure.
+ */
+export const OwnerCrash = Schema.Literals([
+  "uncaught-error",
+  "fatal-error",
+  "runtime-failure",
+  "protocol-error",
+  "signal",
+  "nonzero-exit",
+]);
+export type OwnerCrash = typeof OwnerCrash.Type;
+
 export const Event = Schema.Union([
   Schema.TaggedStruct("OwnerStarted", { ownerId: Schema.String, ...placement }),
   Schema.TaggedStruct("OwnerClosed", {
     ownerId: Schema.String,
     reason: Schema.Literals(["scope-closed", "shutdown", "terminated", "exited", "startup-failed"]),
+    /** Absent when no process or thread exit code exists, such as after a fatal signal. */
+    exitCode: Schema.optionalKey(Schema.Int),
+    crash: Schema.optionalKey(OwnerCrash),
   }),
   Schema.TaggedStruct("RuntimeClosed", { runtimeId: identifier }),
   Schema.TaggedStruct("BindingOpened", {
