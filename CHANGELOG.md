@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Worker RPC now preserves client state, constructs wrapped handlers once, and applies the same concurrency limit with diagnostics on or off.
+- Utility startup failures and interruptions release the subprocess before returning. Electrobun utilities forward diagnostics, and owner closures report exit codes and crash categories when available.
+- Electron resolves extensionless worker and utility assets from the app, its `dist` directory, or an explicit `assetsDir`. The Forge adapter uses the same Electron peer range as core.
+- Long-lived Electrobun windows can open more than 65,535 channels. Production starters allow the loopback bridge, and native builds with declared utilities retain Bun.
+
 ## 1.2.0 (2026-12-13)
 
 - Added a portable auto-updater (`Updater`) to `@sewed/core` and `@sewed/core/desktop`, wired to `electron-updater` (with `electron.autoUpdater` fallback) on Electron, native Zig `bsdiff` updates (`runtime.Updater`) on Electrobun, and programmable in-memory checks/downloads on `Testing.desktop()`.

@@ -109,6 +109,7 @@ Transport and native failures use `SewedError` codes `Startup`, `Protocol`, `Nat
 | `@sewed/react`      | `mount`, `useClient`, `useCapability`, `useAction`, `useStream`, and `useResource`                                                                              |
 | `@sewed/vite`       | Vite development integration for Electron and Electrobun with React Fast Refresh                                                                                |
 | `@sewed/devtools`   | Headless scoped diagnostic snapshots and Effect tracing                                                                                                         |
+| `@sewed/builder`    | [Package desktop apps and configure updates](docs/builder.md) for both hosts                                                                                    |
 | `@sewed/forge`      | Electron Forge config helper (`makeConfig`), auto-updater, and crash reporting                                                                                  |
 | `@sewed/mcp`        | Model Context Protocol servers over Streamable HTTP and stdio, built on `effect/ai`                                                                             |
 | `@sewed/create`     | Electron and Electrobun starters with a worker, a React window and Vite                                                                                         |

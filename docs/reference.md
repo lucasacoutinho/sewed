@@ -3179,6 +3179,9 @@ const Event: Schema.Union<readonly [Schema.TaggedStruct<"OwnerStarted", {
 }>, Schema.TaggedStruct<"OwnerClosed", {
     readonly ownerId: Schema.String;
     readonly reason: Schema.Literals<readonly ["scope-closed", "shutdown", "terminated", "exited", "startup-failed"]>;
+    /** Absent when no process or thread exit code exists, such as after a fatal signal. */
+    readonly exitCode: Schema.optionalKey<Schema.Int>;
+    readonly crash: Schema.optionalKey<Schema.Literals<readonly ["uncaught-error", "fatal-error", "runtime-failure", "protocol-error", "signal", "nonzero-exit"]>>;
 }>, Schema.TaggedStruct<"RuntimeClosed", {
     readonly runtimeId: Schema.String;
 }>, Schema.TaggedStruct<"BindingOpened", {
@@ -3445,6 +3448,17 @@ const Observation: Schema.Union<readonly [Schema.TaggedStruct<"TraceSpan", {
     readonly arrayBuffersBytes: Schema.optionalKey<Schema.Number>;
 }>]>;
 type Observation = typeof Observation.Type;
+```
+
+#### `Diagnostics.OwnerCrash`
+
+Why an owner that had finished startup failed. Never carries the failure's message or stack.
+A worker that runs out of memory reports `uncaught-error`. `signal` is a subprocess utility ended
+by the operating system or another process, and `nonzero-exit` is any other unexplained failure.
+
+```ts
+const OwnerCrash: Schema.Literals<readonly ["uncaught-error", "fatal-error", "runtime-failure", "protocol-error", "signal", "nonzero-exit"]>;
+type OwnerCrash = typeof OwnerCrash.Type;
 ```
 
 #### `Diagnostics.Placement`
@@ -11623,7 +11637,7 @@ Electron is already ready — call `App.run` in the entry module's first synchro
 after a top-level await in an ES-module entry.
 
 ```ts
-const run: <E>(declarations: readonly Declaration.Entry[], program: Effect.Effect<unknown, E, MainContext | DesktopHost | ElectronContext | Scope.Scope>) => Fiber.Fiber<number | undefined, E | SewedError>;
+const run: <E>(declarations: readonly Declaration.Entry[], program: Effect.Effect<unknown, E, MainContext | DesktopHost | ElectronContext | Scope.Scope>, options?: RunOptions) => Fiber.Fiber<number | undefined, E | SewedError>;
 ```
 
 #### `App.runningUnderArm64Translation`
@@ -11632,6 +11646,17 @@ Whether an x64 build is running translated on ARM64, under Rosetta or Windows on
 
 ```ts
 const runningUnderArm64Translation: Effect.Effect<boolean, SewedError, MainContext>;
+```
+
+#### `App.RunOptions`
+
+```ts
+interface RunOptions {
+  /** Explicit renderer URLs keyed by surface name. */
+  readonly renderers?: Readonly<Record<string, URL | string>>;
+  /** Base directory for worker and utility assets. */
+  readonly assetsDir?: string;
+}
 ```
 
 #### `App.SecondaryInstance`
@@ -17406,13 +17431,9 @@ function run<E>(
 ### `RunOptions`
 
 ```ts
-interface RunOptions {
+interface RunOptions extends Main.App.RunOptions {
   /** Pre-readiness Electron declarations (`App.declare`, `Paths.declare`, `CommandLine.declare`). */
   readonly declarations?: readonly Main.Declaration.Entry[];
-  /** Optional explicit renderer URL overrides keyed by surface name (e.g. `"main"`). */
-  readonly renderers?: Readonly<Record<string, URL | string>>;
-  /** Optional base directory for `App.asset(...)` worker/utility resolution. */
-  readonly assetsDir?: string;
 }
 ```
 
@@ -18439,7 +18460,7 @@ type AotHardenOption = "proof-checks" | "bounds-checks" | "ignore-told-ranges";
 interface AotLauncherOptions extends AotBundleOptions {
   /** Executable filename. Defaults to `launcher` or `launcher.exe` on Windows. */
   readonly binaryName?: string;
-  /** Remove the separate Bun interpreter and startup scripts. Defaults to true. */
+  /** Remove the separate Bun interpreter and startup scripts. Native builds with utilities require Bun. */
   readonly pruneInterpreter?: boolean;
   /** Load `.env` at runtime. Defaults to false. */
   readonly autoloadDotenv?: boolean;
@@ -18539,7 +18560,7 @@ const { outputPath } = buildAot("build/dev-linux-x64/MyApp-dev");
 ```
 
 Compile a copy of an Electrobun bundle in place. By default, the bundle's Bun compiles
-`src/main/app.ts` into a standalone launcher and Sewed removes the separate interpreter.
+`src/main/app.ts` into a standalone launcher. Native builds with utilities keep Bun.
 Use `mode: "bytecode"` to keep the original launcher or check `checkAot(appDir).ok` before
 selecting `mode: "native"`.
 

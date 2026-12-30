@@ -1,6 +1,6 @@
 # Run a service in a utility process
 
-Use `Utility` to run RPC handlers in a separate Electron process. Define the handlers in the utility entry. Main starts the process and supplies its bindings. For a thread in the same process, see [worker dependencies](worker-bindings.md).
+Use `Utility` to run RPC handlers in a separate process. Define the handlers in the utility entry. Main starts the process and supplies its bindings. For a thread in the same process, see [worker dependencies](worker-bindings.md).
 
 Utility entries use file URLs and the same protocol and handler-layer checks as workers. Their runtime service is `UtilityContext`.
 
@@ -63,7 +63,9 @@ non-file URLs, an entry without the matching `Utility.define` registration, a
 native fork failure, malformed control traffic, and a ten-second readiness
 timeout.
 
-Utility control traffic uses Electron's native `process.parentPort` channel.
+On Electrobun, use `Utility` from `@sewed/core/desktop`. The Bun subprocess uses [subprocess IPC](desktop-hosts.md#choosing-ipc-for-utilities) and forwards [diagnostics](diagnostics.md) to main. If startup times out or is interrupted, Sewed closes the subprocess before returning to the caller. `terminate` waits for process exit. An exit caused by a signal yields 1 from `awaitExit` and has no `OwnerClosed.exitCode`.
+
+On Electron, utility control traffic uses the native `process.parentPort` channel.
 Main creates each `MessageChannelMain`; the transferred `MessagePortMain` carries
 the RPC packets. A utility child never creates or transfers a Node
 `worker_threads.MessagePort`. Binding requests are bounded to 128 pending or

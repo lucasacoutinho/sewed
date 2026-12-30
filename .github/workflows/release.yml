@@ -107,7 +107,13 @@ jobs:
       - run: pnpm test
       - if: runner.os == 'Linux'
         run: pnpm format:check
+      - if: runner.os == 'Linux'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
       - run: pnpm check:consumer
+        env:
+          SEWED_CHECK_RUNTIMES: ${{ runner.os == 'Linux' && '1' || '0' }}
       - if: runner.os == 'Linux'
         run: xvfb-run -a pnpm check:packaging
       - if: runner.os != 'Linux'

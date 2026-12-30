@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { xSync } from "tinyexec";
 import {
   cpSync,
@@ -8,6 +10,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -121,6 +124,12 @@ try {
   run("pnpm", ["install", "--prefer-offline"], electrobunDirectory);
   run("pnpm", ["typecheck"], electrobunDirectory);
   run("pnpm", ["build"], electrobunDirectory);
+  const html = readFileSync(join(electrobunDirectory, "dist/renderer/index.html"), "utf8");
+  assert.ok(
+    html.includes("connect-src 'self' ws://127.0.0.1:*"),
+    "Missing Electrobun loopback connection rule",
+  );
+  assert.ok(!html.includes("'unsafe-inline'"), "Development CSP leaked into production");
   materializeWalkthrough(join(root, "docs", "electrobun.md"), electrobunDirectory);
   run("pnpm", ["typecheck"], electrobunDirectory);
   run("pnpm", ["build"], electrobunDirectory);
@@ -176,6 +185,57 @@ try {
   rmSync(join(consumerDirectory, "node_modules"), { recursive: true, force: true });
   run("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], consumerDirectory);
   assert.deepEqual(readFileSync(lockfilePath), lockfile, "Consumer reinstall changed its lockfile");
+  if (process.env.SEWED_CHECK_RUNTIMES === "1") {
+    const fixtures = join(root, "scripts/test/fixtures/runtimes");
+    const math = join(root, "packages/electrobun/test/fixtures");
+    const cwd = join(consumerDirectory, "desktop");
+    mkdirSync(join(cwd, "dist/main"), { recursive: true });
+    mkdirSync(join(cwd, "dist/worker"));
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ name: "desktop", type: "module", main: "dist/main/app.mjs" }),
+    );
+    cpSync(join(fixtures, "electron.mjs"), join(cwd, "dist/main/app.mjs"));
+    cpSync(join(math, "math-worker.mjs"), join(cwd, "dist/worker/clock.js"));
+    const options = { cwd, timeout: 30000, encoding: /** @type {const} */ ("utf8") };
+    const electron = createRequire(import.meta.url)("electron");
+    for (const args of [[], ["--explicit"]]) {
+      const output = execFileSync(
+        electron,
+        [
+          ".",
+          "--ozone-platform=headless",
+          "--disable-gpu",
+          "--no-sandbox",
+          `--user-data-dir=${join(cwd, "profile")}`,
+          ...args,
+        ],
+        options,
+      );
+      assert.match(output, /Electron worker passed/);
+    }
+    cpSync(join(math, "math-utility.mjs"), join(cwd, "math-utility.mjs"));
+    cpSync(join(fixtures, "bun.mjs"), join(cwd, "host.mjs"));
+    const bun = execFileSync("bun", ["-p", "process.execPath"], options).trim();
+    symlinkSync(bun, join(cwd, "bun"));
+    assert.match(execFileSync(bun, ["host.mjs"], options), /Bun utility passed/);
+    run(
+      bun,
+      [
+        "build",
+        "--compile",
+        "--aot",
+        "--format=esm",
+        `--compile-executable-path=${bun}`,
+        "--outfile=launcher",
+        "./host.mjs",
+      ],
+      cwd,
+    );
+    assert.match(execFileSync(join(cwd, "launcher"), [], options), /Bun utility passed/);
+    console.log("Packed runtime checks passed on Electron, Bun and native Bun AOT.");
+    rmSync(cwd, { recursive: true, force: true });
+  }
   const entries = packages.flatMap((pkg) =>
     Object.keys(pkg.exports ?? {}).map((entry) => pkg.name + (entry === "." ? "" : entry.slice(1))),
   );

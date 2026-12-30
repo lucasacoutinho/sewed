@@ -64,7 +64,7 @@ To run this program in an Electrobun project, change the runner import to `impor
 
 Use `App.renderer("settings", { bindings })` for a named page and `App.asset("worker")` for a bundled worker.
 
-Both runners accept `renderers` and `assetsDir` as options in the second argument to `run`.
+Both runners accept `renderers` and `assetsDir` as options in the second argument to `run`. On Electron, `App.asset("worker/clock")` also looks in the app's `dist` directory when launched with `electron .`. An explicit `assetsDir` limits the Electron search to that directory. Extensionless names resolve to a matching module with an `.mjs`, `.js` or `.cjs` suffix.
 
 - **Electron** also accepts `declarations`. Existing apps can keep using `App.run` from `@sewed/core/main`. It supplies both `DesktopHost` and `ElectronContext`.
 - **Electrobun** also accepts `renderer`, `dialogs`, `appInfo`, `runtime` and `utilitySerialization`. At startup the runner loads `electrobun/main` from `.hutch/devkit`. Each window connects to its own authenticated WebSocket on `127.0.0.1`. The connection carries text and binary frames directly.
@@ -115,7 +115,7 @@ For independent reads, `Effect.forEach(rows, row => client.read(row), { concurre
 
 ## AOT compilation for Electrobun
 
-[Build your app](electrobun.md#build-a-local-bundle) and make a copy of the bundle. **Run each build on a fresh copy.** `buildAot` replaces the launcher in place and removes the separate Bun interpreter by default.
+[Build your app](electrobun.md#build-a-local-bundle) and make a copy of the bundle. **Run each build on a fresh copy.** `buildAot` replaces the launcher in place and removes the separate Bun interpreter by default. Native builds with declared `utilities` keep the interpreter because Bun 1.5 native executables cannot run a subprocess as the Bun CLI. For dynamically loaded utilities, pass `pruneInterpreter: false` and keep `bun` or `bun.exe` alongside the launcher.
 
 From your project root, pass the path to the copy. Sewed uses the bundle's Bun to compile `src/main/app.ts` with the SDK in `.hutch/devkit`.
 

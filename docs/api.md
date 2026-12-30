@@ -13,6 +13,7 @@ Choose an import based on where an operation runs. The types tell you which serv
 | `@sewed/core/main`    | Work with Electron-specific windows, sessions and policies in main. |
 | `@sewed/core/worker`  | Implement handlers inside a worker thread.                          |
 | `@sewed/core/utility` | Implement handlers in a utility process.                            |
+| `@sewed/builder`      | Package desktop apps and generate update metadata.                  |
 | `@sewed/react`        | Mount the renderer, call a service or subscribe to a stream.        |
 | `@sewed/core/testing` | Exercise the contracts in Node with memory layers and real workers. |
 
@@ -84,7 +85,7 @@ Worker.define(Protocol, (implement) =>
 );
 ```
 
-`Worker.define(protocol, handlers)` accepts an ordinary Effect RPC handler Layer and returns an opaque definition. The consumer default-exports it from a separate module. `Worker.spawn(Worker.entry(url, protocol))` loads that module in a real Node worker thread inside the main process and defaults to zero dependency bindings (`Keys = never`) so extra bindings are rejected at compile time. `Worker.entry<typeof import("./worker.js")>(url, protocol)` types the entry from the worker module's default export without importing that module into main, and `Worker.entry(url, protocol, { bindings: [Slot] })` declares the dependency slots in place. A worker definition is not a Layer that can accidentally be provided to a renderer. When bundling main or worker entries, leave `@sewed/core` external so its worker bootstrap and preload resolve relative to the installed package.
+`Worker.define(protocol, handlers)` accepts an ordinary Effect RPC handler Layer and returns an opaque definition. The consumer default-exports it from a separate module. `Worker.spawn(Worker.entry(url, protocol))` loads that module in a real Node worker thread inside the main process and defaults to zero dependency bindings (`Keys = never`) so extra bindings are rejected at compile time. `Worker.entry<typeof import("./worker.js")>(url, protocol)` types the entry from the worker module's default export without importing that module into main, and `Worker.entry(url, protocol, { bindings: [Slot] })` declares the dependency slots in place. A worker definition is not a Layer that can accidentally be provided to a renderer. Use [bundleElectron](desktop-hosts.md#electron-production-bundles) to bundle main and worker entries and copy the preload. If you keep `@sewed/core` external, ship it with the app so the worker bootstrap and preload can resolve at runtime.
 
 `Worker.define(protocol, handlers, { bindings: [Slot] })` declares worker dependencies and allows the handler Layer to require `ClientContext`. Main selects the instances with `Worker.spawn(entry, { bindings: [Binding.to(Slot, owner)] })`. The worker's clients are available during handler construction. Startup rejects missing, extra, and duplicate dependency keys. Calls can target another worker or a main host; the target keeps its original scope. Cancellation and consumer exit close downstream requests without terminating the dependency. See [worker binding dependencies](worker-bindings.md) for the channel and lifetime contract.
 
