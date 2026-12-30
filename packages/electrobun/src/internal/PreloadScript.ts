@@ -1,7 +1,7 @@
 import { SewedError } from "@sewed/core";
 import type { Connection, ConnectionBridge, Wire } from "@sewed/core/desktop";
 
-const BINARY_DATA_TAG = 1;
+import { headerSize, makeFramer, readChannel } from "./ChannelFrame.ts";
 
 interface PendingRequest {
   readonly resolve: (value: { readonly result: unknown; readonly chan?: number }) => void;
@@ -64,8 +64,7 @@ export const createWebSocketBridge = (
   const channelById = new Map<string, number>();
   let lastChan = -1;
   let lastEntry: ChannelEntry | undefined;
-  let txScratch = new Uint8Array(16 * 1024 + 3);
-  const maxScratchBytes = 256 * 1024 + 3;
+  const frame = makeFramer(256 * 1024 + 9);
 
   const lookupChannel = (chan: number): ChannelEntry | undefined => {
     if (chan === lastChan && lastEntry !== undefined && !lastEntry.closed) return lastEntry;
@@ -181,11 +180,11 @@ export const createWebSocketBridge = (
         }
         if (data instanceof ArrayBuffer) {
           const bytes = new Uint8Array(data);
-          if (bytes.byteLength < 3 || bytes[0] !== BINARY_DATA_TAG) return;
-          const chan = (bytes[1] ?? 0) | ((bytes[2] ?? 0) << 8);
+          const chan = readChannel(bytes);
+          if (chan === undefined) return;
           const entry = lookupChannel(chan);
           if (entry === undefined) return;
-          const payload = bytes.subarray(3);
+          const payload = bytes.subarray(headerSize(chan));
           if (entry.receive !== undefined) entry.receive(payload);
           else entry.pending.push(new Uint8Array(payload));
         }
@@ -252,7 +251,12 @@ export const createWebSocketBridge = (
       if (token !== session || channels.size >= 128 || channelById.has(connId))
         throw new SewedError({ code: "Protocol", message: "Invalid binding connection request" });
       const { chan } = await request({ t: "open", session: token, slot, connId });
-      if (typeof chan !== "number")
+      if (
+        typeof chan !== "number" ||
+        !Number.isSafeInteger(chan) ||
+        chan <= 0 ||
+        channels.has(chan)
+      )
         throw new SewedError({ code: "Protocol", message: "Host did not assign a channel" });
       const entry: ChannelEntry = { connId, chan, pending: [], closed: false };
       channels.set(chan, entry);
@@ -275,47 +279,15 @@ export const createWebSocketBridge = (
       };
 
       const textPrefix = `D:${chan}:`;
-      const chanLo = chan & 0xff;
-      const chanHi = (chan >> 8) & 0xff;
-
       const connection: Connection = {
-        binaryHeadroom: 3,
+        binaryHeadroom: headerSize(chan),
         send(wire) {
           if (entry.closed || socket === undefined || socket.readyState !== WS.OPEN)
             throw new SewedError({ code: "Closed", message: "Binding connection closed" });
           if (typeof wire === "string") {
             socket.send(`${textPrefix}${wire}`);
           } else {
-            if (
-              wire.byteOffset === 3 &&
-              wire.buffer instanceof ArrayBuffer &&
-              wire.buffer.byteLength === wire.byteLength + 3
-            ) {
-              const framed = new Uint8Array(wire.buffer, 0, wire.byteLength + 3);
-              if (framed[0] === 0 && framed[1] === 0 && framed[2] === 0) {
-                framed[0] = BINARY_DATA_TAG;
-                framed[1] = chanLo;
-                framed[2] = chanHi;
-                socket.send(framed);
-                return;
-              }
-            }
-            const total = 3 + wire.byteLength;
-            if (total <= maxScratchBytes) {
-              if (txScratch.byteLength < total) txScratch = new Uint8Array(total);
-              txScratch[0] = BINARY_DATA_TAG;
-              txScratch[1] = chanLo;
-              txScratch[2] = chanHi;
-              txScratch.set(wire, 3);
-              socket.send(txScratch.subarray(0, total));
-            } else {
-              const frame = new Uint8Array(total);
-              frame[0] = BINARY_DATA_TAG;
-              frame[1] = chanLo;
-              frame[2] = chanHi;
-              frame.set(wire, 3);
-              socket.send(frame);
-            }
+            socket.send(frame(chan, wire));
           }
         },
         subscribe(receive, onClose) {
@@ -498,10 +470,15 @@ export const generatePreloadScript = (port: number, token: string): string =>
         }
         if (d instanceof ArrayBuffer) {
           const bytes = new Uint8Array(d);
-          if (bytes.byteLength < 3 || bytes[0] !== 1) return;
-          const ch = lookup(bytes[1] | (bytes[2] << 8));
+          let channel;
+          if (bytes[0] === 1 && bytes.length >= 3) channel = bytes[1] | (bytes[2] << 8);
+          else if (bytes[0] === 2 && bytes.length >= 9) {
+            channel = new DataView(d).getFloat64(1, true);
+            if (!Number.isSafeInteger(channel) || channel <= 65535) return;
+          } else return;
+          const ch = lookup(channel);
           if (!ch) return;
-          const view = bytes.subarray(3);
+          const view = bytes.subarray(channel <= 65535 ? 3 : 9);
           if (ch.receive) ch.receive(view); else ch.pending.push(new Uint8Array(view));
         }
       });
@@ -539,6 +516,8 @@ export const generatePreloadScript = (port: number, token: string): string =>
         throw makeError("Protocol", "Invalid binding connection");
       const reply = await req({ t: "open", session: token, slot, connId });
       const chan = reply.chan;
+      if (!Number.isSafeInteger(chan) || chan <= 0 || channels.has(chan))
+        throw makeError("Protocol", "Invalid binding channel");
       const entry = { connId, chan, pending: [], closed: false, receive: undefined, onClose: undefined };
       channels.set(chan, entry);
       channelById.set(connId, chan);
@@ -554,41 +533,34 @@ export const generatePreloadScript = (port: number, token: string): string =>
         if (entry.onClose) entry.onClose(makeError("Closed", "Binding closed"));
       };
       const textPrefix = "D:" + chan + ":";
-      const chanLo = chan & 255;
-      const chanHi = (chan >> 8) & 255;
+      const size = chan <= 65535 ? 3 : 9;
+      const header = new Uint8Array(size);
+      if (size === 3) header.set([1, chan & 255, chan >> 8]);
+      else {
+        header[0] = 2;
+        new DataView(header.buffer).setFloat64(1, chan, true);
+      }
       return {
-        binaryHeadroom: 3,
+        binaryHeadroom: size,
         send(wire) {
           if (entry.closed || !ws || ws.readyState !== 1) throw makeError("Closed", "Binding closed");
-          if (typeof wire === "string") { ws.send(textPrefix + wire); }
-          else {
-            if (wire.byteOffset === 3 && wire.buffer instanceof ArrayBuffer && wire.buffer.byteLength === wire.byteLength + 3) {
-              const framed = new Uint8Array(wire.buffer, 0, wire.byteLength + 3);
-              if (framed[0] === 0 && framed[1] === 0 && framed[2] === 0) {
-                framed[0] = 1;
-                framed[1] = chanLo;
-                framed[2] = chanHi;
-                ws.send(framed);
-                return;
-              }
-            }
-            const total = 3 + wire.byteLength;
-            if (total <= 262147) {
-              if (txScratch.byteLength < total) txScratch = new Uint8Array(total);
-              txScratch[0] = 1;
-              txScratch[1] = chanLo;
-              txScratch[2] = chanHi;
-              txScratch.set(wire, 3);
-              ws.send(txScratch.subarray(0, total));
-            } else {
-              const frame = new Uint8Array(total);
-              frame[0] = 1;
-              frame[1] = chanLo;
-              frame[2] = chanHi;
-              frame.set(wire, 3);
-              ws.send(frame);
+          if (typeof wire === "string") { ws.send(textPrefix + wire); return; }
+          const total = size + wire.byteLength;
+          if (wire.byteOffset === size && wire.buffer instanceof ArrayBuffer && wire.buffer.byteLength === total) {
+            const framed = new Uint8Array(wire.buffer);
+            let i = 0;
+            while (i < size && framed[i] === 0) i++;
+            if (i === size) {
+              framed.set(header);
+              ws.send(framed);
+              return;
             }
           }
+          if (total <= 262153 && txScratch.byteLength < total) txScratch = new Uint8Array(total);
+          const frame = total <= txScratch.byteLength ? txScratch.subarray(0, total) : new Uint8Array(total);
+          frame.set(header);
+          frame.set(wire, size);
+          ws.send(frame);
         },
         subscribe(receive, onClose) {
           if (entry.closed) { onClose(makeError("Closed", "Binding closed")); return () => {}; }

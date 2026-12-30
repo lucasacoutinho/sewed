@@ -83,7 +83,7 @@ export interface AotBundleOptions extends AotProjectOptions {
 export interface AotLauncherOptions extends AotBundleOptions {
   /** Executable filename. Defaults to `launcher` or `launcher.exe` on Windows. */
   readonly binaryName?: string;
-  /** Remove the separate Bun interpreter and startup scripts. Defaults to true. */
+  /** Remove the separate Bun interpreter and startup scripts. Native builds with utilities require Bun. */
   readonly pruneInterpreter?: boolean;
   /** Load `.env` at runtime. Defaults to false. */
   readonly autoloadDotenv?: boolean;
@@ -734,7 +734,7 @@ export function checkAot(
 
 /**
  * Compile a copy of an Electrobun bundle in place. By default, the bundle's Bun compiles
- * `src/main/app.ts` into a standalone launcher and Sewed removes the separate interpreter.
+ * `src/main/app.ts` into a standalone launcher. Native builds with utilities keep Bun.
  * Use `mode: "bytecode"` to keep the original launcher or check `checkAot(appDir).ok` before
  * selecting `mode: "native"`.
  */
@@ -749,6 +749,20 @@ export function buildAot(
   const { cwd, entrypoint, devkitDir } = resolveProject(options);
   const mode: AotMode = options.mode ?? "compile";
   const layout = resolveBundleLayout(resolve(cwd, options.appDir));
+  const binaryName = safeAssetName(options.binaryName ?? layout.defaultBinaryName);
+  const requiresBun = mode === "native" && Object.keys(options.utilities ?? {}).length > 0;
+  if (
+    mode !== "bytecode" &&
+    join(layout.binDir, binaryName).toLowerCase() === layout.bundledBun.toLowerCase()
+  ) {
+    throw new Error("The launcher binaryName must differ from the Bun interpreter name");
+  }
+  if (requiresBun && options.pruneInterpreter) {
+    throw new Error("Native utilities require Bun. Set pruneInterpreter to false.");
+  }
+  if (requiresBun && !existsSync(layout.bundledBun)) {
+    throw new Error(`Native utilities require a bundled Bun interpreter at ${layout.bundledBun}`);
+  }
   const bunBinary = resolveBun(cwd, options.bunPath, layout);
   const devkitPaths = readDevkitPaths(devkitDir);
   const minify = options.minify ?? true;
@@ -854,7 +868,6 @@ export function buildAot(
       };
     }
 
-    const binaryName = safeAssetName(options.binaryName ?? layout.defaultBinaryName);
     const entryStubPath = join(staging, "entry-aot.ts");
     const launcherPath = join(staging, "launcher-aot.ts");
     writeFileSync(entryStubPath, `import ${JSON.stringify(entrypoint)};\n`);
@@ -879,7 +892,7 @@ export function buildAot(
     writeFileSync(outputPath, readFileSync(tempOut));
     if (process.platform !== "win32") chmodSync(outputPath, 0o755);
 
-    if (options.pruneInterpreter ?? true) {
+    if (options.pruneInterpreter ?? !requiresBun) {
       const toRemove = [
         layout.bundledBun,
         join(layout.resourcesDir, "main.js"),

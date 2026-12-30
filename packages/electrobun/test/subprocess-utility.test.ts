@@ -25,6 +25,7 @@ const FaultyProtocol = RpcGroup.make(
       kind: Schema.Literals(["throw", "signal", "invalid-control", "invalid-diagnostics", "block"]),
     },
   }),
+  Rpc.make("stall"),
 );
 const Faulty = Binding.slot("subprocess/faulty", FaultyProtocol);
 const faulty = Utility.entry(
@@ -205,6 +206,42 @@ test(
         ).pipe(Effect.provide(DesktopBridge.mainLayer)),
       );
     }
+  },
+);
+
+test(
+  "subprocess overload reports a gap and exit clears the in-flight request",
+  { timeout: 20000 },
+  async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const diagnostics = yield* Diagnostics.make({ capacity: 2048, tracing: true });
+          yield* Effect.gen(function* () {
+            const utility = yield* DesktopBridge.spawnSubprocess(faulty);
+            yield* Effect.gen(function* () {
+              const client = yield* Faulty();
+              const pending = yield* Effect.forkChild(client.stall());
+              const live = yield* eventually(diagnostics, (s) => s.dropped > 0);
+              assert.equal(live.complete, false);
+              assert.ok(
+                live.requests.some((r) => r.ownerId === utility.id && r.procedure === "stall"),
+              );
+              assert.ok(
+                live.events.some(
+                  ({ event }) => event._tag === "EventsDropped" && event.ownerId === utility.id,
+                ),
+              );
+              yield* utility.terminate;
+              yield* Fiber.await(pending);
+              const ended = yield* diagnostics.snapshot;
+              assert.equal(ended.requests.length, 0);
+              assert.equal(ended.owners.length, 0);
+            }).pipe(Effect.provide(Binding.layer([Binding.to(Faulty, utility)])));
+          }).pipe(Effect.provide(diagnostics.layer));
+        }),
+      ).pipe(Effect.provide(DesktopBridge.mainLayer)),
+    );
   },
 );
 

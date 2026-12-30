@@ -5,10 +5,11 @@ import { SewedError } from "@sewed/core";
 import { DesktopBridge } from "@sewed/core/desktop";
 import type { Connection, SessionBridge, Wire } from "@sewed/core/desktop";
 
+import { headerSize, makeFramer, readChannel } from "./ChannelFrame.ts";
+
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES = DesktopBridge.maxMessageBytes + 1024;
 const PROTOCOL_PREFIX = "sewed.";
-const BINARY_DATA_TAG = 1;
 
 interface SocketLike {
   sendText(data: string): void;
@@ -124,33 +125,7 @@ const encodeWsFrame = (opcode: number, payload: Buffer): Buffer => {
   return frame;
 };
 
-const frameBinaryWithHeadroom = (chan: number, payload: Uint8Array): Uint8Array | undefined => {
-  if (
-    payload.byteOffset === 3 &&
-    payload.buffer instanceof ArrayBuffer &&
-    payload.buffer.byteLength === payload.byteLength + 3
-  ) {
-    const framed = new Uint8Array(payload.buffer, 0, payload.byteLength + 3);
-    if (framed[0] === 0 && framed[1] === 0 && framed[2] === 0) {
-      framed[0] = BINARY_DATA_TAG;
-      framed[1] = chan & 0xff;
-      framed[2] = (chan >> 8) & 0xff;
-      return framed;
-    }
-  }
-  return undefined;
-};
-
-const packBinaryDataFrame = (chan: number, payload: Uint8Array): Uint8Array => {
-  const inPlace = frameBinaryWithHeadroom(chan, payload);
-  if (inPlace !== undefined) return inPlace;
-  const frame = new Uint8Array(3 + payload.byteLength);
-  frame[0] = BINARY_DATA_TAG;
-  frame[1] = chan & 0xff;
-  frame[2] = (chan >> 8) & 0xff;
-  frame.set(payload, 3);
-  return frame;
-};
+const packBinaryDataFrame = makeFramer();
 
 interface BunServeWs {
   readonly data: { readonly surface: RegisteredSurface; socket?: SocketLike | undefined };
@@ -321,7 +296,7 @@ const createLoopbackCore = () => {
       }
       case "open": {
         const chan = surface.nextChan++;
-        if (chan > 0xffff) {
+        if (!Number.isSafeInteger(chan)) {
           socket.sendText(
             `C:${JSON.stringify({ t: "err", id: message.id, code: "Limit", message: "Channel limit exceeded" })}`,
           );
@@ -335,7 +310,7 @@ const createLoopbackCore = () => {
         };
         const textPrefix = `D:${chan}:`;
         const connection: Connection = {
-          binaryHeadroom: 3,
+          binaryHeadroom: headerSize(chan),
           send(wire) {
             if (peerState.closed || surface.socket !== socket)
               throw new SewedError({ code: "Closed", message: "Renderer connection closed" });
@@ -436,11 +411,11 @@ const createLoopbackCore = () => {
   };
 
   const handleBinary = (surface: RegisteredSurface, bytes: Uint8Array) => {
-    if (bytes.byteLength < 3 || bytes[0] !== BINARY_DATA_TAG) return;
-    const chan = (bytes[1] ?? 0) | ((bytes[2] ?? 0) << 8);
+    const chan = readChannel(bytes);
+    if (chan === undefined) return;
     const peer = lookupPeer(surface, chan);
     if (peer === undefined) return;
-    const payload = bytes.subarray(3);
+    const payload = bytes.subarray(headerSize(chan));
     if (peer.receive !== undefined) peer.receive(payload);
     else peer.pending.push(new Uint8Array(payload));
   };
@@ -514,7 +489,7 @@ const startBunLoopbackServer = (bun: BunGlobal): LoopbackServer => {
   } = createLoopbackCore();
   // Bun's uWebSockets copies sendBinary() synchronously into its native write buffer,
   // so a shared scratch buffer avoids allocating a fresh 64 KiB+ frame on messages without headroom.
-  let bunScratch = new Uint8Array(64 * 1024 + 3);
+  const frame = makeFramer(MAX_FRAME_BYTES);
   const server = bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -541,22 +516,7 @@ const startBunLoopbackServer = (bun: BunGlobal): LoopbackServer => {
             ws.sendBinary(data, false);
           },
           sendBinaryChannel: (chan, payload) => {
-            const inPlace = frameBinaryWithHeadroom(chan, payload);
-            if (inPlace !== undefined) {
-              ws.sendBinary(inPlace, false);
-              return;
-            }
-            const total = 3 + payload.byteLength;
-            if (total <= MAX_FRAME_BYTES) {
-              if (bunScratch.byteLength < total) bunScratch = new Uint8Array(total);
-              bunScratch[0] = BINARY_DATA_TAG;
-              bunScratch[1] = chan & 0xff;
-              bunScratch[2] = (chan >> 8) & 0xff;
-              bunScratch.set(payload, 3);
-              ws.sendBinary(bunScratch.subarray(0, total), false);
-            } else {
-              ws.sendBinary(packBinaryDataFrame(chan, payload), false);
-            }
+            ws.sendBinary(frame(chan, payload), false);
           },
           close: (code, reason) => {
             ws.close(code, reason);

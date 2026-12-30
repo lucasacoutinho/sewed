@@ -13,12 +13,12 @@ export default defineConfig({
     sewed({ main: "src/main/app.ts", runtime: "electrobun", tsconfig: "tsconfig.electron.json" }),
     react(),
     {
-      name: "development-csp",
-      apply: "serve",
-      transformIndexHtml(html) {
+      name: "electrobun-csp",
+      transformIndexHtml(html, context) {
+        const inline = context.server ? " 'unsafe-inline'" : "";
         return html.replace(
           "script-src 'self'; style-src 'self'",
-          "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:*",
+          `script-src 'self'${inline}; style-src 'self'${inline}; connect-src 'self' ws://127.0.0.1:*`,
         );
       },
     },

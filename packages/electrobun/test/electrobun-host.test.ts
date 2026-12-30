@@ -32,6 +32,7 @@ import {
   BrowserWindow,
   Clipboard,
   Cookies,
+  type ConnectionBridge,
   DesktopBridge,
   DesktopHost,
   Dialog,
@@ -65,6 +66,7 @@ import {
 } from "../src/internal/WindowsTray.ts";
 import { electrobunAliases } from "../src/vite.ts";
 import { startLoopbackServer, startLoopbackServerSync } from "../src/internal/LoopbackServer.ts";
+import { makeFramer, readChannel } from "../src/internal/ChannelFrame.ts";
 import { createWebSocketBridge, generatePreloadScript } from "../src/internal/PreloadScript.ts";
 import type {
   ElectrobunBrowserView,
@@ -1452,8 +1454,9 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     );
     writeFileSync(
       join(cwd, "build"),
-      `const out = process.argv.find(arg => arg.startsWith("--outdir=")).slice("--outdir=".length);
-       require("node:fs").writeFileSync(require("node:path").join(out, "index.js"), process.argv.at(-1));`,
+      `const arg = key => process.argv.find(a => a.startsWith(key + "="))?.slice(key.length + 1);
+       const out = arg("--outfile") ?? require("node:path").join(arg("--outdir"), arg("--entry-naming"));
+       require("node:fs").writeFileSync(out, process.argv.at(-1));`,
     );
     const check = checkAot("My App", { cwd, explain: "guards" });
     assert.equal(check.ok, true, check.stderr);
@@ -1478,9 +1481,28 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     assert.equal(result.outputPath, join(layout.bunDir, "index.js"));
     assert.equal(readFileSync(result.outputPath, "utf8"), entrypoint);
 
+    const native = { cwd, mode: "native", utilities: { "job.cjs": entrypoint } } as const;
+    assert.throws(
+      () => buildAot("My App", { ...native, pruneInterpreter: true }),
+      /pruneInterpreter/,
+    );
+    assert.throws(
+      () =>
+        buildAot("My App", {
+          ...native,
+          binaryName: process.platform === "win32" ? "bun.exe" : "bun",
+        }),
+      /binaryName/,
+    );
+    const standalone = buildAot("My App", native);
+    assert.ok(existsSync(standalone.outputPath));
+    assert.ok(existsSync(layout.bundledBun));
+    assert.ok(existsSync(join(layout.bunDir, "job.cjs")));
+
     const custom = { cwd, entrypoint: "other.ts", bunPath: node };
     writeFileSync(join(cwd, custom.entrypoint), "");
     rmSync(layout.bundledBun);
+    assert.throws(() => buildAot("My App", { ...native, bunPath: node }), /bundled Bun/);
     assert.equal(
       JSON.parse(checkAot({ ...custom, appDir: "My App" }).stdout).argv.at(-1),
       join(cwd, "other.ts"),
@@ -1931,6 +1953,8 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
   // Verify generated preload script pipelines eager hello on WebSocket open and consumes it once.
   const script = generatePreloadScript(12345, "a".repeat(64));
   const sentFrames: string[] = [];
+  const ids = [1, 2, 65537];
+  const framer = makeFramer();
   type Listener = (ev?: { readonly data?: unknown }) => void;
   class FakeWebSocket {
     static OPEN = 1;
@@ -1948,9 +1972,23 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
       list.push(fn);
       this.listeners.set(type, list);
     }
-    send(data: string) {
+    send(data: string | Uint8Array) {
+      if (typeof data !== "string") {
+        const chan = readChannel(data);
+        assert.equal(chan, 65537);
+        for (const fn of this.listeners.get("message") ?? []) {
+          fn({ data: framer(1, Uint8Array.of(0xff)).buffer });
+          fn({ data: framer(2, Uint8Array.of(0x22)).buffer });
+          fn({ data: data.slice().buffer });
+        }
+        return;
+      }
       sentFrames.push(data);
       const parsed = JSON.parse(data.slice(2)) as { readonly id: number; readonly t: string };
+      if (parsed.t === "open") {
+        const reply = `C:${JSON.stringify({ t: "ok", id: parsed.id, chan: ids.shift() })}`;
+        for (const fn of this.listeners.get("message") ?? []) fn({ data: reply });
+      }
       if (parsed.t === "hello") {
         queueMicrotask(() => {
           const reply = `C:${JSON.stringify({
@@ -1968,7 +2006,7 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
   }
   const fakeWindow: {
     top?: unknown;
-    sewed?: { hello: () => Promise<{ readonly session: string }> };
+    sewed?: Pick<ConnectionBridge, "open"> & { hello: () => Promise<{ readonly session: string }> };
   } = {};
   fakeWindow.top = fakeWindow;
   const runPreload = new Function("window", "location", "WebSocket", script) as (
@@ -1985,4 +2023,19 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
   assert.equal(result.session, "eager-session");
   // Consumed the prefetched hello without sending a duplicate request.
   assert.equal(sentFrames.length, 1);
+
+  const open = (id: string) => fakeWindow.sewed!.open(result.session, "slot", id);
+  (await open("retired")).close();
+  const persistent = await open("persistent");
+  const wide = await open("wide");
+  assert.equal(wide.binaryHeadroom, 9);
+  const received: unknown[] = [];
+  const unexpectedClose = () => assert.fail("Unexpected preload disconnect");
+  persistent.subscribe((value) => received.push(["persistent", value]), unexpectedClose);
+  wide.subscribe((value) => received.push(["wide", value]), unexpectedClose);
+  wide.send(Uint8Array.of(0x33));
+  assert.deepEqual(received, [
+    ["persistent", Uint8Array.of(0x22)],
+    ["wide", Uint8Array.of(0x33)],
+  ]);
 });
