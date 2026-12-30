@@ -67,25 +67,6 @@ export const make = (owner: Owner) => {
         encoding,
       ),
     );
-  const sendUnaryExitSync = (
-    id: number,
-    response: Extract<FromServerEncoded, { _tag: "Exit" }>,
-  ): void => {
-    const client = clients.get(id);
-    if (!client || !client.requests.has(response.requestId)) return;
-    const headroom = encoding === "binary" ? (client.connection.binaryHeadroom ?? 0) : 0;
-    let message: Wire;
-    try {
-      message = encode(response, encoding, maxMessageBytes, headroom);
-    } catch (cause) {
-      if (!(cause instanceof SewedError) || cause.code !== "Limit") throw cause;
-      endRequest(id, client, response.requestId, "failure");
-      overLimit(client, response.requestId);
-      return;
-    }
-    endRequest(id, client, response.requestId, outcomeOf(response.exit));
-    client.send(message);
-  };
   const send = (id: number, response: FromServerEncoded): Effect.Effect<void> => {
     const client = clients.get(id);
     if (!client) return Effect.void;
@@ -232,5 +213,5 @@ export const make = (owner: Owner) => {
       }
     }).pipe(Effect.ensuring(Effect.sync(() => client.acknowledgments.delete(key))));
   };
-  return Object.assign(send, { sendUnaryExitSync });
+  return send;
 };
