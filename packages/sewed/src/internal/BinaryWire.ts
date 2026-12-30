@@ -409,7 +409,9 @@ const packIntoArena = (
     if (len <= 64) {
       ensure(2 + len * 3);
       const start = pos;
-      const hdrSlot = len <= 10 ? 1 : 2;
+      // Reserve a fixstr header unless the UTF-16 length alone rules it out.
+      // Only shift the encoded bytes when UTF-8 expansion crosses 31 bytes.
+      const hdrSlot = len <= 31 ? 1 : 2;
       let p = start + hdrSlot;
       for (let i = 0; i < len; i++) {
         const c = str.charCodeAt(i);
@@ -855,6 +857,49 @@ export const sizeOfBinary = (message: unknown): number => {
   } catch (cause) {
     if (arena.byteLength > ordinaryArenaBytes) resetArena();
     throw cause;
+  }
+};
+
+/**
+ * Fill one frame whose last field is an array. Only the first item that crosses
+ * the boundary needs its own copy. Neither it nor the returned packet may alias
+ * the shared arena while the sender waits for an acknowledgment.
+ */
+export const packChunkFrame = (
+  prefix: Uint8Array,
+  values: readonly unknown[],
+  index: number,
+  limit: number,
+  pending: Uint8Array | undefined,
+): { message: Uint8Array; nextIndex: number; pending: Uint8Array | undefined } | undefined => {
+  const itemLimit = limit - prefix.byteLength - 1;
+  if (itemLimit < 1) return undefined;
+  let count = pending === undefined ? 0 : 1;
+  const firstBytes = pending?.byteLength ?? 0;
+  let used = 0;
+  let next: Uint8Array | undefined;
+  try {
+    while (index < values.length) {
+      const item = values[index++];
+      const fast = packIntoArena(item, itemLimit, used, false);
+      const size = fast === -1 ? packSlowIntoArena(item, itemLimit, used) : fast;
+      if (size < 0) return undefined;
+      const header = arrayHeaderBytes(count + 1);
+      if (prefix.byteLength + header + firstBytes + used + size > limit) {
+        next = arena.slice(used, used + size);
+        break;
+      }
+      used += size;
+      count++;
+    }
+    const message = new Uint8Array(prefix.byteLength + arrayHeaderBytes(count) + firstBytes + used);
+    message.set(prefix);
+    const start = writeArrayHeader(message, prefix.byteLength, count);
+    if (pending !== undefined) message.set(pending, start);
+    message.set(arena.subarray(0, used), start + firstBytes);
+    return { message, nextIndex: index, pending: next };
+  } finally {
+    if (arena.byteLength > ordinaryArenaBytes) resetArena();
   }
 };
 

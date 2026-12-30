@@ -54,6 +54,16 @@ test("binary strings, map keys and bytes round-trip across header widths", () =>
   }
 });
 
+test("short UTF-8 strings choose the header by encoded byte length", () => {
+  for (const text of ["€".repeat(10), "a".repeat(27) + "𐐷", "a".repeat(28) + "𐐷", "€".repeat(31)]) {
+    const bytes = new TextEncoder().encode(text);
+    const header = bytes.length <= 31 ? [0xa0 | bytes.length] : [0xd9, bytes.length];
+    const packet = Uint8Array.of(...header, ...bytes);
+    assert.deepEqual(encodeBinaryIfFits(text, packet.length), packet);
+    assert.equal(encodeBinaryIfFits(text, packet.length - 1), undefined);
+  }
+});
+
 test("binary validation preserves word tails and rejects reordered numeric map keys", () => {
   for (let padding = 0; padding < 16; padding++) {
     const prefix = Array.from({ length: padding }, () => 0);
@@ -267,6 +277,31 @@ test("binary stream fragmentation preserves value order and owns queued packet b
     assert.ok(value instanceof Uint8Array);
     assert.deepEqual(Uint8Array.from(value), values[index]);
   });
+});
+
+test("split frames and buffered values survive another encode between acknowledgments", () => {
+  const base = { _tag: "Chunk", requestId: "r".repeat(20_000) } as const;
+  const first = new Uint8Array(160 * 1024).fill(1);
+  const second = new Uint8Array(160 * 1024).fill(2);
+  const tail = { text: "lone\ud800" };
+  const frames = encodeChunks({ ...base, values: [first, second, tail] }, "binary");
+  const a = frames.next();
+  assert.ok(!a.done && !a.value.final);
+  encodeBinary("z".repeat(200_000));
+  const b = frames.next();
+  assert.ok(!b.done && b.value.final);
+  assert.equal(frames.next().done, true);
+  assert.deepEqual(a.value.message, encodeBinary({ ...base, values: [first] }));
+  assert.deepEqual(b.value.message, encodeBinary({ ...base, values: [second, tail] }));
+
+  const oversized = encodeChunks(
+    { ...base, values: [first, new Uint8Array(maxMessageBytes)] },
+    "binary",
+  );
+  assert.throws(
+    () => oversized.next(),
+    (error: unknown) => error instanceof SewedError && error.code === "Limit",
+  );
 });
 
 test("binary batches account for array header growth at the exact envelope bound", () => {

@@ -271,8 +271,8 @@ fresh state on resubscription and explicit reads, native destruction on scope cl
 
 ### Worker transport
 
-Two real worker threads serve the same protocol, one with JSON and one with MessagePack, through
-public `Binding.deferred` shared clients. Each encoding runs this fixed workload:
+Two real worker threads serve JSON and MessagePack through public `Binding.deferred` shared
+clients. Each encoding runs the same four cases.
 
 | Case                 | Work per round                                                 |
 | -------------------- | -------------------------------------------------------------- |
@@ -286,9 +286,16 @@ checked for content and order outside the timed interval. The consumer also chec
 placement, typed failures and successful worker shutdown.
 
 After two warmup rounds, seven measured rounds rotate the case order deterministically.
-`rpc_workload_ms` reports the median sum of all eight worker case timings; lower is better.
+`rpc_workload_ms` reports the median sum of all eight elapsed case timings. Lower is better.
+`rpc_workload_cpu_ms` reports the median CPU time spent by the process across the same cases.
+It includes the client, both workers and runtime threads. It can exceed elapsed time when threads
+run in parallel. Compare the two metrics to spot delays from scheduling and worker wakeups.
 The `json_*_ms` and `binary_*_ms` metrics report each case's median. `rpc_workload_mad_pct` reports
 the median absolute deviation of round totals as a percentage of their median.
+
+The MessagePack worker also echoes 256 separate 32-byte fields per request. Each round makes
+128 calls with eight in flight. `binary_byte_batch_ms` reports the median elapsed time for that
+round. This case runs separately so the eight-case workload remains comparable.
 
 Timings exclude compilation, consumer typechecking, bundling, process startup, client connection
 setup, assertions and shutdown. The workload uses fixed inputs and a fixed V8 seed, with no network

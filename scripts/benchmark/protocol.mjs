@@ -13,6 +13,10 @@ export const configuration = Object.freeze({
   smallStreamItems: 1024,
   splitStreamCalls: 4,
   splitStreamItems: 256,
+  byteBatchCalls: 128,
+  byteBatchConcurrency: 8,
+  byteBatchParts: 256,
+  bytePartSize: 32,
 });
 
 const Record = Schema.Struct({
@@ -29,7 +33,12 @@ export const jsonProtocol = RpcGroup.make(
   Rpc.make("small", { success: Item, error: SewedError, stream: true }),
   Rpc.make("split", { success: Item, error: SewedError, stream: true }),
 );
-export const binaryProtocol = Binary.protocol(jsonProtocol);
+const parts = Schema.Array(Binary.Bytes);
+export const binaryProtocol = Binary.protocol(
+  jsonProtocol.add(
+    Rpc.make("echoParts", { payload: { parts }, success: parts, error: SewedError }),
+  ),
+);
 export const jsonSlot = Binding.slot("benchmark-json", jsonProtocol);
 export const binarySlot = Binding.slot("benchmark-binary", binaryProtocol);
 

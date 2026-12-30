@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Worker RPC now preserves client state, constructs wrapped handlers once, and applies the same concurrency limit with diagnostics on or off.
+- Binary RPC checks byte fields across JavaScript realms without allocating a string per field. Split MessagePack streams reuse the encoder buffer. The benchmark reports byte batches and process CPU time separately.
 - Utility startup failures and interruptions release the subprocess before returning. Electrobun utilities forward diagnostics, and owner closures report exit codes and crash categories when available.
 - Electron resolves extensionless worker and utility assets from the app, its `dist` directory, or an explicit `assetsDir`. The Forge adapter uses the same Electron peer range as core.
 - Long-lived Electrobun windows can open more than 65,535 channels. Production starters allow the loopback bridge, and native builds with declared utilities retain Bun.

@@ -38,12 +38,16 @@ test("isBytes refuses what only looks like bytes", () => {
   assert.equal(isBytes(otherRealm("new Uint8ClampedArray([1,2,3,4])")), false);
   assert.equal(isBytes(otherRealm("new DataView(new ArrayBuffer(4))")), false);
   assert.equal(isBytes(new Uint8ClampedArray([1, 2, 3, 4])), false);
+  const renamed = Object.defineProperty(new Uint16Array(2), Symbol.toStringTag, {
+    value: "Uint8Array",
+  });
+  assert.equal(isBytes(renamed), false);
   assert.equal(isBytes(new DataView(new ArrayBuffer(4))), false);
   assert.equal(isBytes({ byteLength: 4 }), false);
   assert.equal(
     isBytes({ byteLength: 4, [Symbol.toStringTag]: "Uint8Array" }),
     false,
-    "a spoofed tag has no typed-array slot, so ArrayBuffer.isView refuses it",
+    "a spoofed tag has no typed-array slot",
   );
   assert.equal(
     isBytes(new Proxy(new Uint8Array([1, 2, 3, 4]), {})),

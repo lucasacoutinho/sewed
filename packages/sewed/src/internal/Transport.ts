@@ -387,24 +387,6 @@ export function encode(
   return json;
 }
 
-const assembleBinaryChunkFrame = (
-  prefix: Uint8Array,
-  prefixLen: number,
-  items: readonly Uint8Array[],
-  itemsBytes: number,
-): Uint8Array => {
-  const headerLen = BinaryWire.arrayHeaderBytes(items.length);
-  const frame = new Uint8Array(prefixLen + headerLen + itemsBytes);
-  frame.set(prefix.subarray(0, prefixLen), 0);
-  let offset = BinaryWire.writeArrayHeader(frame, prefixLen, items.length);
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]!;
-    frame.set(item, offset);
-    offset += item.byteLength;
-  }
-  return frame;
-};
-
 const hasCustomToJson = (value: unknown): boolean =>
   typeof value === "bigint" ||
   typeof value === "function" ||
@@ -493,28 +475,22 @@ export function* encodeChunks(
     const keys = Object.keys(chunk);
     const prefix = BinaryWire.encodeBinary({ ...chunk, values: [] });
     if (keys[keys.length - 1] === "values" && prefix[prefix.byteLength - 1] === 0x90) {
-      const overhead = prefix.byteLength - 1;
-      const itemLimit = maxMessageBytes - overhead - 1;
-      if (itemLimit < 0) throw limitError(maxMessageBytes);
-      let items: Uint8Array[] = [];
-      let bytes = 0;
-      for (let i = 0; i < count; i++) {
-        const encoded = BinaryWire.encodeBinaryIfFits(chunk.values[i], itemLimit);
-        if (encoded === undefined) throw limitError(maxMessageBytes);
-        const size = encoded.byteLength;
-        const header = BinaryWire.arrayHeaderBytes(items.length + 1);
-        if (items.length > 0 && overhead + header + bytes + size > maxMessageBytes) {
-          yield {
-            message: assembleBinaryChunkFrame(prefix, overhead, items, bytes),
-            final: false,
-          };
-          items = [];
-          bytes = 0;
-        }
-        items.push(encoded);
-        bytes += size;
-      }
-      yield { message: assembleBinaryChunkFrame(prefix, overhead, items, bytes), final: true };
+      const header = prefix.subarray(0, -1);
+      let index = 0;
+      let pending: Uint8Array | undefined;
+      do {
+        const frame = BinaryWire.packChunkFrame(
+          header,
+          chunk.values,
+          index,
+          maxMessageBytes,
+          pending,
+        );
+        if (frame === undefined) throw limitError(maxMessageBytes);
+        index = frame.nextIndex;
+        pending = frame.pending;
+        yield { message: frame.message, final: pending === undefined };
+      } while (pending !== undefined);
       return;
     }
     const overhead = prefix.byteLength - 1;

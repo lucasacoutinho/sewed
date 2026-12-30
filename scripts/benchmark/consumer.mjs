@@ -36,11 +36,13 @@ const splitExpected = Array.from({ length: configuration.splitStreamCalls }, () 
  */
 const timed = (program, validate) =>
   Effect.gen(function* () {
+    const before = process.cpuUsage();
     const start = performance.now();
     const result = yield* program;
     const elapsed = performance.now() - start;
+    const { user, system } = process.cpuUsage(before);
     validate(result);
-    return elapsed;
+    return { elapsed, cpuMs: (user + system) / 1000 };
   });
 
 /** @param {Client} client @param {string} encoding */
@@ -123,20 +125,44 @@ const result = await Effect.runPromise(
         /** @type {Map<string, number[]>} */
         const samples = new Map(cases.map(({ name }) => [name, []]));
         const totals = [];
+        const cpuTotals = [];
         for (let round = 0; round < configuration.samples; round++) {
           let total = 0;
+          let cpuTotal = 0;
           for (let offset = 0; offset < cases.length; offset++) {
             const entry = cases[(round + offset) % cases.length];
             assert.ok(entry !== undefined);
-            const elapsed = yield* entry.run;
+            const { elapsed, cpuMs } = yield* entry.run;
             const values = samples.get(entry.name);
             assert.ok(values !== undefined);
             values.push(elapsed);
             total += elapsed;
+            cpuTotal += cpuMs;
           }
           totals.push(total);
+          cpuTotals.push(cpuTotal);
         }
-        return { totals, samples };
+        // Keep binary byte fields separate so the eight-case workload stays comparable.
+        const parts = Array.from({ length: configuration.byteBatchParts }, (_, i) =>
+          new Uint8Array(configuration.bytePartSize).fill(i),
+        );
+        const batch = timed(
+          Effect.forEach(
+            Array.from({ length: configuration.byteBatchCalls }),
+            () => binary.echoParts({ parts }),
+            { concurrency: configuration.byteBatchConcurrency },
+          ),
+          (results) => {
+            for (const result of results) assert.deepEqual(result, parts);
+          },
+        );
+        const byteSamples = [];
+        for (let round = 0; round < configuration.warmups; round++) yield* batch;
+        for (let round = 0; round < configuration.samples; round++) {
+          byteSamples.push((yield* batch).elapsed);
+        }
+        samples.set("binary_byte_batch_ms", byteSamples);
+        return { totals, cpuTotals, samples };
       }).pipe(
         Effect.provide(
           Binding.layer([Binding.to(jsonSlot, jsonOwner), Binding.to(binarySlot, binaryOwner)]),
@@ -154,6 +180,7 @@ const result = await Effect.runPromise(
 const workload = median(result.totals);
 const metrics = [
   ["rpc_workload_ms", workload],
+  ["rpc_workload_cpu_ms", median(result.cpuTotals)],
   ...Array.from(result.samples, ([name, values]) => [name, median(values)]),
   [
     "rpc_workload_mad_pct",

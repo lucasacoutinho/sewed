@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { Binding, Diagnostics } from "@sewed/core";
 import * as Testing from "@sewed/core/testing";
 import { Protocol } from "./rpc-worker.mjs";
 
 const slot = Binding.slot("dispatch", Protocol);
 for (const enabled of [false, true]) {
-  test(`worker preserves shared RPC client state, wrappers and concurrency with diagnostics ${enabled ? "on" : "off"}`, async () => {
+  test(`worker preserves shared RPC client state, wrappers, cancellation and concurrency with diagnostics ${enabled ? "on" : "off"}`, async () => {
     const program = Effect.gen(function* () {
       const owner = yield* Testing.Worker.spawn(
         Testing.Worker.entry(new URL("./rpc-worker.mjs", import.meta.url), Protocol),
@@ -18,6 +18,10 @@ for (const enabled of [false, true]) {
         assert.equal(yield* client.next(), 1);
         assert.equal(yield* client.forked(), 1);
         assert.equal(yield* client.guarded(), 2);
+        const held = yield* Effect.forkChild(client.hold());
+        yield* client.started().pipe(Effect.timeout("5 seconds"));
+        yield* Fiber.interrupt(held);
+        yield* client.released().pipe(Effect.timeout("5 seconds"));
         assert.equal(yield* client.next(), 2);
         const separate = yield* Binding.deferred(slot, { connection: "per-call" });
         assert.equal(yield* separate.next(), 1);
