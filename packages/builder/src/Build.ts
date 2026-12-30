@@ -41,6 +41,7 @@ export const buildDesktop = async (
           ...(options.platform === undefined ? {} : { platform: options.platform }),
           ...(options.arch === undefined ? {} : { arch: options.arch }),
           ...(options.version === undefined ? {} : { version: options.version }),
+          ...(options.channel === undefined ? {} : { channel: options.channel }),
           ...(options.dirOnly === undefined ? {} : { dirOnly: options.dirOnly }),
           ...(options.publish === undefined ? {} : { publish: options.publish }),
           ...(options.signExecutable === undefined

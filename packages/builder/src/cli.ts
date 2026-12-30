@@ -129,9 +129,15 @@ const main = async (): Promise<void> => {
       out["electron"] = generateElectronBuilderConfig(config, {
         ...(args.platform === undefined ? {} : { platform: args.platform }),
         ...(args.arch === undefined ? {} : { arch: args.arch }),
+        ...(args.version === undefined ? {} : { version: args.version }),
+        ...(args.channel === undefined ? {} : { channel: args.channel }),
         ...(args.signExecutable === undefined ? {} : { signExecutable: args.signExecutable }),
       });
-      out["electronAppUpdateYml"] = generateElectronAppUpdateYml(config) ?? null;
+      out["electronAppUpdateYml"] =
+        generateElectronAppUpdateYml(
+          config,
+          args.channel === undefined ? {} : { channel: args.channel },
+        ) ?? null;
     }
     if (args.target === "electrobun" || args.target === "all") {
       out["electrobun"] = generateElectrobunConfig(config, {

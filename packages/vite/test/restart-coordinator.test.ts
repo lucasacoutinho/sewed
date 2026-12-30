@@ -58,6 +58,46 @@ setInterval(() => {}, 1000);
   }
 });
 
+test(
+  "signal shutdown mode stops without opening an IPC channel",
+  { skip: process.platform === "win32" },
+  async () => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-signal-shutdown-")));
+    const ready = join(directory, "ready");
+    const finished = join(directory, "finalized");
+    const program = join(directory, "cli.mjs");
+    await writeFile(
+      program,
+      `import { writeFileSync } from "node:fs";
+process.on("SIGTERM", () => {
+  writeFileSync(process.argv[3], JSON.stringify({ hasIpc: typeof process.send === "function" }));
+  process.exit(0);
+});
+writeFileSync(process.argv[2], "ready");
+setInterval(() => {}, 1000);
+`,
+    );
+    const processHandle = await launchManagedProcess({
+      command: process.execPath,
+      args: [program, ready, finished],
+      cwd: directory,
+      shutdown: "signal",
+    });
+    try {
+      assert.equal(await waitForFile(ready), "ready");
+      const started = Date.now();
+      const exit = await stopManagedProcess(processHandle, 2_000, 500);
+      assert.deepEqual(exit, { code: 0, signal: null });
+      assert.ok(Date.now() - started < 1_500);
+      assert.deepEqual(JSON.parse(await readFile(finished, "utf8")), { hasIpc: false });
+      assert.equal(processIsAlive(processHandle.pid), false);
+    } finally {
+      await stopManagedProcess(processHandle, 100, 500);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 test("keeps watching after an initial build failure and recovers on a later request", async () => {
   const events: RestartEvent[] = [];
   const discarded: number[] = [];

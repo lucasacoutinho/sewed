@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -63,6 +63,207 @@ test("an initially invalid inherited config recovers when the parent config is f
     (directory) =>
       writeFile(join(directory, "base.json"), '{"compilerOptions":{"target":"invalid"}}\n'),
   );
+});
+
+test(
+  "electrobun runtime launches manifest bin script via Node and restarts with SIGTERM",
+  { skip: process.platform === "win32" },
+  async () => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-electrobun-")));
+    const logPath = join(directory, "events.jsonl");
+    const events: SewedViteEvent[] = [];
+    await mkdir(join(directory, "src/main"), { recursive: true });
+    await mkdir(join(directory, "src/shared"), { recursive: true });
+    await mkdir(join(directory, "node_modules/electrobun/bin"), { recursive: true });
+    await symlink(typescript, join(directory, "node_modules/typescript"), "junction");
+    await writeFile(join(directory, "package.json"), '{"type":"module"}\n');
+    await writeFile(join(directory, "src/shared/value.ts"), "export const value = 1;\n");
+    await writeFile(
+      join(directory, "src/main/app.ts"),
+      'import { value } from "../shared/value.js"; export const app = value;\n',
+    );
+    await writeFile(
+      join(directory, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "NodeNext", rootDir: "src", skipLibCheck: true },
+        files: ["src/main/app.ts"],
+      }),
+    );
+    await writeFile(
+      join(directory, "node_modules/electrobun/package.json"),
+      JSON.stringify({ name: "electrobun", bin: { electrobun: "./bin/cli.mjs" } }),
+    );
+    await writeFile(
+      join(directory, "node_modules/electrobun/bin/cli.mjs"),
+      `import { appendFileSync } from "node:fs";
+const log = process.env.ELECTROBUN_LOG;
+const record = (entry) => {
+  if (log !== undefined) appendFileSync(log, JSON.stringify(entry) + "\\n");
+};
+process.on("SIGTERM", () => {
+  record({ kind: "sigterm", generation: process.env.SEWED_GENERATION });
+  process.exit(0);
+});
+record({
+  kind: "start",
+  args: process.argv.slice(2),
+  hasIpc: typeof process.send === "function",
+  generation: process.env.SEWED_GENERATION,
+  rendererUrl: process.env.SEWED_RENDERER_URL,
+});
+setInterval(() => {}, 1000);
+`,
+    );
+
+    const readLog = async () => {
+      try {
+        const text = (await readFile(logPath, "utf8")).trim();
+        if (text === "") return [];
+        return text.split("\n").map(
+          (line) =>
+            JSON.parse(line) as {
+              readonly kind: string;
+              readonly args?: readonly string[];
+              readonly hasIpc?: boolean;
+              readonly generation?: string;
+              readonly rendererUrl?: string;
+            },
+        );
+      } catch {
+        return [];
+      }
+    };
+    const waitForStart = async (generation: string) => {
+      const deadline = Date.now() + 4_000;
+      while (Date.now() < deadline) {
+        const current = await readLog();
+        if (current.some((entry) => entry.kind === "start" && entry.generation === generation)) {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.fail(`Timed out waiting for electrobun fixture generation ${generation}`);
+    };
+
+    const server = await createServer({
+      configFile: false,
+      root: directory,
+      logLevel: "silent",
+      server: { host: "127.0.0.1", port: 0 },
+      plugins: [
+        sewed({
+          cwd: directory,
+          main: "src/main/app.ts",
+          runtime: "electrobun",
+          electrobunArgs: ["dev", "--watch=false"],
+          env: { ELECTROBUN_LOG: logPath },
+          debounceMs: 10,
+          onEvent: (event) => events.push(event),
+        }),
+      ],
+    });
+    let closed = false;
+    try {
+      await server.listen();
+      await until(() => events.some((event) => event.type === "started"));
+      await waitForStart("1");
+      await writeFile(join(directory, "src/shared/value.ts"), "export const value = 2;\n");
+      await until(() => events.filter((event) => event.type === "started").length === 2);
+      await waitForStart("2");
+      await server.close();
+      closed = true;
+      const entries = await readLog();
+      const starts = entries.filter((entry) => entry.kind === "start");
+      const stops = entries.filter((entry) => entry.kind === "sigterm");
+      assert.equal(starts.length, 2);
+      assert.deepEqual(starts[0]?.args, ["dev", "--watch=false"]);
+      assert.equal(starts[0]?.hasIpc, false);
+      assert.match(starts[0]?.rendererUrl ?? "", /^http:\/\/127\.0\.0\.1:\d+\/$/);
+      assert.deepEqual(
+        stops.map((entry) => entry.generation),
+        ["1", "2"],
+      );
+    } finally {
+      if (!closed) await server.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test("electrobun runtime preserves a direct executable override", async () => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-electrobun-bin-")));
+  const marker = join(directory, "started.json");
+  const release = join(directory, "release");
+  const events: SewedViteEvent[] = [];
+  await mkdir(join(directory, "src/main"), { recursive: true });
+  await mkdir(join(directory, "node_modules"), { recursive: true });
+  await symlink(typescript, join(directory, "node_modules/typescript"), "junction");
+  await writeFile(join(directory, "package.json"), '{"type":"module"}\n');
+  await writeFile(join(directory, "src/main/app.ts"), "export const app = 1;\n");
+  await writeFile(
+    join(directory, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: { module: "NodeNext", rootDir: "src", skipLibCheck: true },
+      files: ["src/main/app.ts"],
+    }),
+  );
+
+  const script = `import { existsSync, writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(marker)}, JSON.stringify({
+  hasIpc: typeof process.send === "function",
+  rendererUrl: process.env.SEWED_RENDERER_URL,
+  generation: process.env.SEWED_GENERATION,
+}));
+const timer = setInterval(() => {
+  if (existsSync(${JSON.stringify(release)})) {
+    clearInterval(timer);
+    process.exit(0);
+  }
+}, 20);
+process.on("SIGTERM", () => process.exit(0));`;
+
+  const server = await createServer({
+    configFile: false,
+    root: directory,
+    logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0 },
+    plugins: [
+      sewed({
+        cwd: directory,
+        main: "src/main/app.ts",
+        runtime: "electrobun",
+        electrobunPath: process.execPath,
+        electrobunArgs: ["--input-type=module", "-e", script],
+        debounceMs: 10,
+        onEvent: (event) => events.push(event),
+      }),
+    ],
+  });
+  try {
+    await server.listen();
+    await until(() => events.some((event) => event.type === "started"));
+    let payload: { readonly hasIpc: boolean; readonly rendererUrl: string; readonly generation: string } | undefined;
+    const deadline = Date.now() + 4_000;
+    while (Date.now() < deadline && payload === undefined) {
+      try {
+        payload = JSON.parse(await readFile(marker, "utf8")) as {
+          readonly hasIpc: boolean;
+          readonly rendererUrl: string;
+          readonly generation: string;
+        };
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+    assert.ok(payload !== undefined);
+    assert.equal(payload.hasIpc, false);
+    assert.equal(payload.generation, "1");
+    assert.match(payload.rendererUrl, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    await writeFile(release, "done");
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 async function fixture(

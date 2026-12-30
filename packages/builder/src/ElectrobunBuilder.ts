@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AotBuildOptions, AotWindowsOptions } from "@sewed/electrobun/aot";
 import {
   resolveAppVersion,
@@ -24,6 +24,13 @@ import {
   type DesktopBuildResult,
   type ReleaseChannel,
 } from "./Config.ts";
+import {
+  assertDeclaredAssetsExist,
+  collectEntryAssets,
+  stageDeclaredBunAssets,
+  validateNonAotAsset,
+} from "./internal/entries.ts";
+import { resolveBuilderTool } from "./internal/toolCli.ts";
 import { stageExtraResources } from "./Resources.ts";
 import { generateElectrobunVersionJson, resolveElectrobunBaseUrl } from "./Updates.ts";
 
@@ -57,10 +64,49 @@ export const generateElectrobunConfig = (
   const renderer = eb.renderer ?? "native";
   const baseUrl = resolveElectrobunBaseUrl(config);
 
+  const assets = collectEntryAssets(config.entry);
+  const hasAot = eb.aot !== undefined;
   const copy: Record<string, string> = {
     [config.entry.renderer]: "views/mainview",
-    ...(eb.extraCopy ?? {}),
   };
+  const assetSources = new Map<string, string>();
+  const assetDests = new Map<string, string>();
+  if (!hasAot) {
+    for (const asset of assets) {
+      validateNonAotAsset("electrobun", asset);
+      const dest = `bun/${asset.output}`;
+      const existingDest = copy[asset.source];
+      if (existingDest !== undefined && existingDest !== dest) {
+        throw new Error(
+          `Conflicting Electrobun copy source ${JSON.stringify(asset.source)}: mapped to both ${JSON.stringify(existingDest)} and ${JSON.stringify(dest)}.`,
+        );
+      }
+      const existingSource = assetDests.get(dest);
+      if (existingSource !== undefined && existingSource !== asset.source) {
+        throw new Error(
+          `Conflicting Electrobun copy destination ${JSON.stringify(dest)}: mapped from both ${JSON.stringify(existingSource)} and ${JSON.stringify(asset.source)}.`,
+        );
+      }
+      copy[asset.source] = dest;
+      assetSources.set(asset.source, dest);
+      assetDests.set(dest, asset.source);
+    }
+  }
+  for (const [src, dst] of Object.entries(eb.extraCopy ?? {})) {
+    const declaredDest = assetSources.get(src);
+    if (declaredDest !== undefined && declaredDest !== dst) {
+      throw new Error(
+        `Conflicting Electrobun copy rule for ${JSON.stringify(src)}: entry assets map it to ${JSON.stringify(declaredDest)} while electrobun.extraCopy maps it to ${JSON.stringify(dst)}.`,
+      );
+    }
+    const declaredSource = assetDests.get(dst);
+    if (declaredSource !== undefined && declaredSource !== src) {
+      throw new Error(
+        `Conflicting Electrobun copy destination ${JSON.stringify(dst)}: entry assets map ${JSON.stringify(declaredSource)} while electrobun.extraCopy maps ${JSON.stringify(src)}.`,
+      );
+    }
+    copy[src] = dst;
+  }
 
   const winIcon = resolveIconPath(config.icon, "win");
   const macIcon = resolveIconPath(config.icon, "mac");
@@ -312,6 +358,17 @@ const resolveAotModuleUrl = (cwd: string): string | undefined => {
   }
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const resolveOwnModuleUrl = (fileBase: string): string => {
+  const siblingJs = new URL(`./${fileBase}.js`, import.meta.url);
+  if (existsSync(fileURLToPath(siblingJs))) return siblingJs.href;
+  const libJs = new URL(`../lib/${fileBase}.js`, import.meta.url);
+  if (existsSync(fileURLToPath(libJs))) return libJs.href;
+  return new URL(`./${fileBase}.ts`, import.meta.url).href;
+};
+
 const writePostBuildScript = (params: {
   readonly stagingDir: string;
   readonly cwd: string;
@@ -323,14 +380,20 @@ const writePostBuildScript = (params: {
 }): { readonly scriptPath: string; readonly receiptPath: string } => {
   const scriptPath = join(params.stagingDir, "sewed-electrobun-postbuild.mjs");
   const receiptPath = join(params.stagingDir, "postbuild-receipt.json");
-  const resourcesModuleUrl = new URL("./Resources.js", import.meta.url).href;
-  const updatesModuleUrl = new URL("./Updates.js", import.meta.url).href;
+  const resourcesModuleUrl = resolveOwnModuleUrl("Resources");
+  const updatesModuleUrl = resolveOwnModuleUrl("Updates");
   const aotModuleUrl =
     params.config.electrobun?.aot !== undefined ? resolveAotModuleUrl(params.cwd) : undefined;
   const aotOptions = buildElectrobunAotOptions("__APP_DIR__", params.cwd, params.config, {
     version: params.version,
     platform: params.platform,
   });
+  const nonAotAssets =
+    params.config.electrobun?.aot === undefined ? collectEntryAssets(params.config.entry) : [];
+  const rawExtraScripts = params.config.electrobun?.extraConfig?.["scripts"];
+  const rawPostBuild = isRecord(rawExtraScripts) ? rawExtraScripts["postBuild"] : undefined;
+  const existingPostBuild =
+    typeof rawPostBuild === "string" ? resolve(params.cwd, rawPostBuild) : undefined;
   const payload = {
     cwd: params.cwd,
     platform: params.platform,
@@ -340,6 +403,8 @@ const writePostBuildScript = (params: {
     receiptPath,
     aotModuleUrl,
     aotOptions,
+    nonAotAssets,
+    ...(existingPostBuild === undefined ? {} : { existingPostBuild }),
     config: {
       appId: params.config.appId,
       productName: params.config.productName,
@@ -350,8 +415,9 @@ const writePostBuildScript = (params: {
       electrobun: params.config.electrobun,
     },
   };
-  const script = `import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+  const script = `import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { stageExtraResources } from ${JSON.stringify(resourcesModuleUrl)};
 import { generateElectrobunVersionJson } from ${JSON.stringify(updatesModuleUrl)};
 
@@ -362,6 +428,13 @@ if (!buildDir) {
 }
 
 const findAppDir = (root) => {
+  if (
+    existsSync(join(root, "Contents", "MacOS")) ||
+    existsSync(join(root, "Resources")) ||
+    existsSync(join(root, "bin"))
+  ) {
+    return root;
+  }
   const entries = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory());
   const preferred = entries.find(
     (e) =>
@@ -386,6 +459,13 @@ stageExtraResources(params.config.extraResources, {
   platform: params.platform,
   arch: params.arch,
 });
+
+for (const asset of params.nonAotAssets) {
+  const sourcePath = resolve(params.cwd, asset.source);
+  const destPath = join(resourcesDir, "app", "bun", ...asset.output.split("/"));
+  mkdirSync(dirname(destPath), { recursive: true });
+  cpSync(sourcePath, destPath, { force: true });
+}
 
 let updateConfigPath;
 if (params.config.updater?.enabled !== false) {
@@ -418,6 +498,10 @@ if (params.aotOptions) {
     appDir,
   });
   aotOutputPath = res.outputPath;
+}
+
+if (params.existingPostBuild) {
+  await import(pathToFileURL(params.existingPostBuild).href);
 }
 
 writeFileSync(
@@ -470,6 +554,13 @@ export const buildElectrobun = async (
   };
   await config.hooks?.beforeBuild?.(hookCtx);
 
+  const assets = collectEntryAssets(config.entry);
+  const hasAot = config.electrobun?.aot !== undefined;
+  if (!hasAot) {
+    for (const asset of assets) validateNonAotAsset("electrobun", asset);
+    assertDeclaredAssetsExist("electrobun", cwd, assets);
+  }
+
   let appOutDir: string;
   let postBuildReceipt:
     | {
@@ -513,17 +604,25 @@ export const buildElectrobun = async (
         "utf8",
       );
       const args = ["build", `--env=${electrobunEnv}`];
-      const command = options.electrobunBin ?? (process.platform === "win32" ? "pnpm.cmd" : "pnpm");
-      const spawnArgs =
-        options.electrobunBin !== undefined ? args : ["exec", "electrobun", ...args];
-      const result = spawnSync(command, spawnArgs, { cwd, stdio: "inherit" });
+      const invocation = resolveBuilderTool({
+        cwd,
+        packageName: "electrobun",
+        binName: "electrobun",
+        ...(options.electrobunBin === undefined ? {} : { explicitBin: options.electrobunBin }),
+        args,
+      });
+      const result = spawnSync(invocation.command, invocation.args, { cwd, stdio: "inherit" });
       if (result.error !== undefined) {
         throw new Error(`Failed to execute electrobun: ${result.error.message}`, {
           cause: result.error,
         });
       }
       if (result.status !== 0) {
-        throw new Error(`electrobun build exited with code ${result.status ?? 1}`);
+        const detail =
+          result.signal !== null
+            ? `terminated by signal ${result.signal}`
+            : `exited with code ${result.status ?? 1}`;
+        throw new Error(`electrobun build ${detail}`);
       }
       if (receiptPath !== undefined && existsSync(receiptPath)) {
         postBuildReceipt = JSON.parse(readFileSync(receiptPath, "utf8")) as {
@@ -563,6 +662,9 @@ export const buildElectrobun = async (
       platform,
       arch,
     });
+    if (!hasAot && assets.length > 0) {
+      stageDeclaredBunAssets(assets, { cwd, resourcesDir });
+    }
 
     updateConfigPath =
       config.updater?.enabled === false

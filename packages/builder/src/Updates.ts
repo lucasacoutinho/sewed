@@ -35,11 +35,15 @@ export const resolvePublishFeed = (config: DesktopBuildConfig): Updater.Feed => 
  * Generates `resources/app-update.yml` for `electron-updater`, matching `electron-builder`'s own
  * publish metadata so even unpacked `--dir` builds carry valid auto-update configuration.
  */
-export const generateElectronAppUpdateYml = (config: DesktopBuildConfig): string | undefined => {
+export const generateElectronAppUpdateYml = (
+  config: DesktopBuildConfig,
+  options?: { readonly channel?: ReleaseChannel },
+): string | undefined => {
   if (config.updater?.enabled === false || config.publish === undefined) return undefined;
   const slug = config.productName.toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "app";
   const cacheDir =
     config.updater?.updaterCacheDirName ?? config.publish.updaterCacheDirName ?? `${slug}-updater`;
+  const channel = options?.channel ?? config.updater?.channel;
   const lines: string[] = [];
   if (config.publish.provider === "github") {
     lines.push(`owner: ${config.publish.owner}`);
@@ -53,8 +57,8 @@ export const generateElectronAppUpdateYml = (config: DesktopBuildConfig): string
     lines.push("provider: generic");
     lines.push(`url: ${config.publish.url}`);
   }
-  if (config.updater?.channel !== undefined && config.updater.channel !== "stable") {
-    lines.push(`channel: ${config.updater.channel}`);
+  if (channel !== undefined && channel !== "stable") {
+    lines.push(`channel: ${channel}`);
   }
   lines.push(`updaterCacheDirName: ${cacheDir}`);
   return `${lines.join("\n")}\n`;
