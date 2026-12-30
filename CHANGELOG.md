@@ -6,6 +6,8 @@
 - Utility startup failures and interruptions release the subprocess before returning. Electrobun utilities forward diagnostics, and owner closures report exit codes and crash categories when available.
 - Electron resolves extensionless worker and utility assets from the app, its `dist` directory, or an explicit `assetsDir`. The Forge adapter uses the same Electron peer range as core.
 - Long-lived Electrobun windows can open more than 65,535 channels. Production starters allow the loopback bridge, and native builds with declared utilities retain Bun.
+- Vite and the desktop builder run project-local CLIs. Electrobun restarts signal the development process tree.
+- The builder packages the declared main, workers and utilities, and writes Electron updater settings before creating installers.
 
 ## 1.2.0 (2026-12-13)
 

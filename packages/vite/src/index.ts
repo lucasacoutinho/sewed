@@ -1,6 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Plugin, ViteDevServer } from "vite";
 import { launchManagedProcess, stopManagedProcess } from "./internal/process.js";
 import {
@@ -161,11 +162,13 @@ export function sewed(options: SewedViteOptions): Plugin {
                 ? {}
                 : { electrobunPath: options.electrobunPath }),
             });
+            const isJs = /\.[cm]?js$/i.test(electrobun);
             return launchManagedProcess({
-              command: electrobun,
-              args: electrobunArgs,
+              command: isJs ? process.execPath : electrobun,
+              args: isJs ? [electrobun, ...electrobunArgs] : electrobunArgs,
               cwd: activeProjectDir,
               env,
+              shutdown: "signal",
             });
           }
           const electron = resolveElectron({
@@ -177,6 +180,7 @@ export function sewed(options: SewedViteOptions): Plugin {
             args: [...electronArgs, artifact.stageDir],
             cwd: activeProjectDir,
             env,
+            shutdown: "ipc",
           });
         },
         stop: (processHandle) => stopManagedProcess(processHandle),
@@ -329,7 +333,7 @@ export function resolveElectron(options?: {
 
 /**
  * Resolves the Electrobun CLI binary a launcher spawns for `runtime: "electrobun"`. Checks an
- * explicit `electrobunPath`, then `node_modules/.bin/electrobun` under `cwd`, and finally `"electrobun"`
+ * explicit `electrobunPath`, then the installed package’s `bin` entry, then `electrobun`
  * on `PATH`.
  */
 export function resolveElectrobun(options?: {
@@ -341,12 +345,42 @@ export function resolveElectrobun(options?: {
   if (electrobunPath !== undefined)
     return isAbsolute(electrobunPath) ? electrobunPath : resolve(projectDir, electrobunPath);
   const require = createRequire(join(projectDir, "package.json"));
+  let manifestPath: string;
   try {
-    const manifestPath = require.resolve("electrobun/package.json");
-    return join(dirname(manifestPath), "bin", "electrobun.cjs");
+    manifestPath = require.resolve("electrobun/package.json");
   } catch {
     return "electrobun";
   }
+  const raw: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const bin = raw !== null && typeof raw === "object" && "bin" in raw ? raw.bin : undefined;
+  const entry =
+    typeof bin === "string"
+      ? bin.trim()
+      : bin !== null &&
+          typeof bin === "object" &&
+          "electrobun" in bin &&
+          typeof bin.electrobun === "string"
+        ? bin.electrobun.trim()
+        : undefined;
+  if (entry === undefined || entry === "") {
+    throw new Error(
+      `@sewed/vite found electrobun at ${manifestPath}, but its package.json declares no "electrobun" bin entry.`,
+    );
+  }
+  const pkgDir = dirname(manifestPath);
+  const resolved = resolve(pkgDir, entry);
+  const rel = relative(pkgDir, resolved);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(
+      `@sewed/vite resolved electrobun bin ${JSON.stringify(entry)} outside ${pkgDir}.`,
+    );
+  }
+  if (!existsSync(resolved)) {
+    throw new Error(
+      `@sewed/vite resolved electrobun bin ${resolved} from ${manifestPath}, but the file does not exist.`,
+    );
+  }
+  return resolved;
 }
 
 function rendererUrl(server: ViteDevServer): string {

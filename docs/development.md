@@ -14,7 +14,7 @@ sewed({
 });
 ```
 
-Both starters use the filename `tsconfig.electron.json` for the main and worker TypeScript project. The `runtime` option selects the host. The plugin launches `electrobun dev` and passes the Vite URL to `App.renderer` through `SEWED_RENDERER_URL`. Use `electrobunPath` to select a local CLI or `electrobunArgs` to replace the default `["dev"]` arguments.
+Both starters use the filename `tsconfig.electron.json` for the main and worker TypeScript project. The `runtime` option selects the host. The plugin resolves the project's installed `electrobun` CLI, launches `electrobun dev` and passes the Vite URL to `App.renderer` through `SEWED_RENDERER_URL`. Use `electrobunPath` to select a local CLI or `electrobunArgs` to replace the default `["dev"]` arguments.
 
 ## Electron
 
@@ -65,6 +65,7 @@ The separate `@sewed/devtools/vite` entry exports `sewedDevTools(options)`, an o
 
 ## Terminal shutdown
 
+On Electrobun, restarting or closing the development server signals the whole CLI process tree. On Electron,
 Ctrl+C closes the Vite server and waits for Sewed's owned Electron process group
 before exiting. Managed Electron children receive a private parent-process
 shutdown message so application and worker scopes can finalize even when normal

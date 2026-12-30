@@ -101,34 +101,48 @@ export function runCommand(
   });
 }
 
+export type ManagedShutdownMode = "ipc" | "signal";
+
 export async function launchManagedProcess(options: {
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env?: NodeJS.ProcessEnv;
+  readonly shutdown?: ManagedShutdownMode;
 }): Promise<ManagedProcess> {
+  const shutdown = options.shutdown ?? "ipc";
   const child = spawn(options.command, [...options.args], {
     cwd: options.cwd,
     env: options.env,
     detached: process.platform !== "win32",
-    stdio: ["inherit", "inherit", "inherit", "ipc"],
+    stdio: shutdown === "signal" ? "inherit" : ["inherit", "inherit", "inherit", "ipc"],
   });
   const leaderExit = waitForExit(child);
   await waitForSpawn(child);
   const pid = child.pid;
   if (pid === undefined) {
-    throw new Error("The Electron process did not expose a process id after spawning");
+    throw new Error("The owned development process did not expose a process id after spawning");
   }
+  let gone = false;
   return {
     pid,
-    exit: waitForManagedExit(pid, leaderExit),
+    exit: waitForManagedExit(pid, leaderExit, () => {
+      gone = true;
+    }),
     requestShutdown: () => {
+      if (gone) return;
+      if (shutdown === "signal") {
+        // taskkill needs /F to stop a console process without a window.
+        void terminateProcessTree(pid, process.platform === "win32" ? "SIGKILL" : "SIGTERM");
+        return;
+      }
       if (child.connected) {
         child.send("sewed:shutdown", (error) => {
-          if (error !== null && child.exitCode === null && child.signalCode === null)
-            child.kill("SIGTERM");
+          if (error !== null && !gone) void terminateProcessTree(pid, "SIGTERM");
         });
-      } else child.kill("SIGTERM");
+      } else {
+        void terminateProcessTree(pid, "SIGTERM");
+      }
     },
   };
 }
@@ -181,12 +195,16 @@ function waitForExit(child: ChildProcess): Promise<ProcessExit> {
 async function waitForManagedExit(
   pid: number,
   leaderExit: Promise<ProcessExit>,
+  onGone?: () => void,
 ): Promise<ProcessExit> {
   const exit = await leaderExit;
   const deniedUntil = Date.now() + deniedGraceMs;
   while (true) {
     const probe = probeProcessTree(pid);
-    if (probe.state === "gone") return exit;
+    if (probe.state === "gone") {
+      onGone?.();
+      return exit;
+    }
     if (probe.state === "denied" && Date.now() >= deniedUntil) throw probe.error;
     await new Promise<void>((resolve) => setTimeout(resolve, 20));
   }

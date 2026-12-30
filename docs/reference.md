@@ -19002,7 +19002,7 @@ interface ElectronBundleOptions {
 ### `resolveElectrobun`
 
 Resolves the Electrobun CLI binary a launcher spawns for `runtime: "electrobun"`. Checks an
-explicit `electrobunPath`, then `node_modules/.bin/electrobun` under `cwd`, and finally `"electrobun"`
+explicit `electrobunPath`, then the installed package’s `bin` entry, then `electrobun`
 on `PATH`.
 
 ```ts
@@ -19821,6 +19821,7 @@ interface ElectronBuildOptions {
   readonly platform?: BuildPlatform;
   readonly arch?: BuildArch;
   readonly version?: string;
+  readonly channel?: ReleaseChannel;
   readonly dirOnly?: boolean;
   readonly publish?: "never" | "always" | "onTag" | "onTagOrDraft";
   readonly signExecutable?: boolean;
@@ -19968,7 +19969,9 @@ Generates `resources/app-update.yml` for `electron-updater`, matching `electron-
 publish metadata so even unpacked `--dir` builds carry valid auto-update configuration.
 
 ```ts
-const generateElectronAppUpdateYml: (config: DesktopBuildConfig) => string | undefined;
+const generateElectronAppUpdateYml: (config: DesktopBuildConfig, options?: {
+    readonly channel?: ReleaseChannel;
+}) => string | undefined;
 ```
 
 ### `generateElectronBuilderConfig`
@@ -19980,6 +19983,8 @@ Keeps Electron and Electrobun aligned on `appId`, `productName`, `extraResources
 const generateElectronBuilderConfig: (config: DesktopBuildConfig, options?: {
     readonly platform?: BuildPlatform;
     readonly arch?: BuildArch;
+    readonly version?: string;
+    readonly channel?: ReleaseChannel;
     readonly signExecutable?: boolean;
 }) => Record<string, unknown>;
 ```

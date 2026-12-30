@@ -1,7 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import {
   resolveAppVersion,
   resolveIconPath,
@@ -12,7 +20,17 @@ import {
   type BuildPlatform,
   type DesktopBuildConfig,
   type DesktopBuildResult,
+  type ElectronFileRule,
+  type ReleaseChannel,
 } from "./Config.ts";
+import {
+  assertDeclaredAssetsExist,
+  collectEntryAssets,
+  normalizeEntryPath,
+  resolveElectronAssetRoot,
+  validateNonAotAsset,
+} from "./internal/entries.ts";
+import { resolveBuilderTool } from "./internal/toolCli.ts";
 import { generateElectronAppUpdateYml } from "./Updates.ts";
 
 export interface ElectronBuildOptions {
@@ -20,11 +38,15 @@ export interface ElectronBuildOptions {
   readonly platform?: BuildPlatform;
   readonly arch?: BuildArch;
   readonly version?: string;
+  readonly channel?: ReleaseChannel;
   readonly dirOnly?: boolean;
   readonly publish?: "never" | "always" | "onTag" | "onTagOrDraft";
   readonly signExecutable?: boolean;
   readonly electronBuilderBin?: string;
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const defaultTargetsFor = (platform: BuildPlatform, arch: BuildArch) => {
   if (platform === "win") return [{ target: "nsis", arch: [arch] }];
@@ -39,27 +61,99 @@ const defaultTargetsFor = (platform: BuildPlatform, arch: BuildArch) => {
   ];
 };
 
-/**
- * Projects a declarative `DesktopBuildConfig` into an `electron-builder` configuration object.
- * Keeps Electron and Electrobun aligned on `appId`, `productName`, `extraResources`, and `publish`.
- */
-export const generateElectronBuilderConfig = (
+const createElectronBuilderConfig = (
   config: DesktopBuildConfig,
   options: {
     readonly platform?: BuildPlatform;
     readonly arch?: BuildArch;
+    readonly version?: string;
+    readonly channel?: ReleaseChannel;
     readonly signExecutable?: boolean;
   } = {},
+  staged?: { readonly dir: string; readonly cwd: string },
 ): Record<string, unknown> => {
   const arch = options.arch ?? toBuildArch();
   const electron = config.electron ?? {};
+  const extraConfig = electron.extraConfig ?? {};
   const outputDir = config.outputDir ?? "release";
   const winIcon = electron.win?.icon ?? resolveIconPath(config.icon, "win");
   const macIcon = electron.mac?.icon ?? resolveIconPath(config.icon, "mac");
   const linuxIcon = electron.linux?.icon ?? resolveIconPath(config.icon, "linux");
 
+  const mainEntry = normalizeEntryPath(config.entry.main, "entry.main");
+  const rawExtraMetadata = extraConfig["extraMetadata"];
+  const existingExtraMetadata: Record<string, unknown> = isRecord(rawExtraMetadata)
+    ? { ...rawExtraMetadata }
+    : {};
+  if (typeof existingExtraMetadata["main"] === "string") {
+    const existingMain = normalizeEntryPath(
+      existingExtraMetadata["main"],
+      "electron.extraConfig.extraMetadata.main",
+    );
+    if (existingMain !== mainEntry) {
+      throw new Error(
+        `Conflicting Electron main entrypoints: entry.main is ${JSON.stringify(mainEntry)} while electron.extraConfig.extraMetadata.main is ${JSON.stringify(existingExtraMetadata["main"])}.`,
+      );
+    }
+  }
+  const resolvedVersion =
+    options.version ??
+    (config.version !== undefined && config.version.trim().length > 0
+      ? config.version.trim()
+      : undefined);
+  const extraMetadata: Record<string, unknown> = {
+    ...existingExtraMetadata,
+    main: mainEntry,
+    ...(resolvedVersion === undefined ? {} : { version: resolvedVersion }),
+  };
+
+  const assets = collectEntryAssets(config.entry);
+  const assetRoot = assets.length ? resolveElectronAssetRoot(config.entry) : ".";
+  const assetFileRules: ElectronFileRule[] = [];
+  if (staged) assertDeclaredAssetsExist("electron", staged.cwd, assets);
+  let includesStaged = false;
+  for (const asset of assets) {
+    validateNonAotAsset("electron", asset);
+    const destination = posix.join(assetRoot, asset.output);
+    if (destination === mainEntry)
+      throw new Error(`Entry asset conflicts with entry.main: ${destination}`);
+    // electron-builder filters directories by filename. Stage renamed files before it walks them.
+    if (posix.basename(asset.source) !== posix.basename(destination)) {
+      if (!staged) {
+        throw new Error(
+          `Electron static config cannot rename ${asset.kind} asset ${asset.source}. Use buildElectron or match the output filename.`,
+        );
+      }
+      const target = join(staged.dir, destination);
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(resolve(staged.cwd, asset.source), target);
+      if (!includesStaged) {
+        assetFileRules.push({ from: staged.dir, to: ".", filter: ["**/*"] });
+        includesStaged = true;
+      }
+    } else {
+      assetFileRules.push({
+        from: posix.dirname(asset.source),
+        to: posix.dirname(destination),
+        filter: [posix.basename(asset.source)],
+      });
+    }
+  }
+
+  const rawExtraFiles = extraConfig["files"];
+  const baseFiles = electron.files ?? (Array.isArray(rawExtraFiles) ? rawExtraFiles : undefined);
+  const files =
+    assetFileRules.length > 0 ? [...(baseFiles ?? ["**/*"]), ...assetFileRules] : baseFiles;
+
+  const channel = options.channel ?? config.updater?.channel;
+  const updaterCacheDirName =
+    config.updater?.updaterCacheDirName ?? config.publish?.updaterCacheDirName;
+  const updateOptions = {
+    ...(channel === undefined || channel === "stable" ? {} : { channel }),
+    ...(updaterCacheDirName === undefined ? {} : { updaterCacheDirName }),
+  };
   const publish =
-    config.publish === undefined
+    config.publish === undefined || config.updater?.enabled === false
       ? undefined
       : config.publish.provider === "github"
         ? {
@@ -68,10 +162,12 @@ export const generateElectronBuilderConfig = (
             repo: config.publish.repo,
             releaseType: config.publish.releaseType ?? "release",
             ...(config.publish.host === undefined ? {} : { host: config.publish.host }),
+            ...updateOptions,
           }
         : {
             provider: "generic",
             url: config.publish.url,
+            ...updateOptions,
           };
 
   const signExecutable =
@@ -91,7 +187,6 @@ export const generateElectronBuilderConfig = (
       output: outputDir,
       ...(electron.buildResources === undefined ? {} : { buildResources: electron.buildResources }),
     },
-    ...(electron.files === undefined ? {} : { files: electron.files }),
     ...(config.extraResources === undefined
       ? {}
       : {
@@ -127,9 +222,26 @@ export const generateElectronBuilderConfig = (
       target: electron.win?.target ?? defaultTargetsFor("win", arch),
     },
     ...(electron.nsis === undefined ? {} : { nsis: electron.nsis }),
-    ...(electron.extraConfig ?? {}),
+    ...extraConfig,
+    ...(files === undefined ? {} : { files }),
+    extraMetadata,
   };
 };
+
+/**
+ * Projects a declarative `DesktopBuildConfig` into an `electron-builder` configuration object.
+ * Keeps Electron and Electrobun aligned on `appId`, `productName`, `extraResources`, and `publish`.
+ */
+export const generateElectronBuilderConfig = (
+  config: DesktopBuildConfig,
+  options: {
+    readonly platform?: BuildPlatform;
+    readonly arch?: BuildArch;
+    readonly version?: string;
+    readonly channel?: ReleaseChannel;
+    readonly signExecutable?: boolean;
+  } = {},
+): Record<string, unknown> => createElectronBuilderConfig(config, options);
 
 const unpackedDirName = (platform: BuildPlatform, arch: BuildArch): string => {
   if (platform === "win") return arch === "arm64" ? "win-arm64-unpacked" : "win-unpacked";
@@ -141,6 +253,89 @@ const resourcesDirOf = (appOutDir: string, platform: BuildPlatform, productName:
   platform === "mac"
     ? join(appOutDir, `${productName}.app`, "Contents", "Resources")
     : join(appOutDir, "resources");
+
+const writeAfterPackScript = (params: {
+  readonly stagingDir: string;
+  readonly productName: string;
+  readonly updateYml: string;
+  readonly existingAfterPack?: string;
+}): { readonly scriptPath: string; readonly receiptPath: string } => {
+  const scriptPath = join(params.stagingDir, "after-pack.cjs");
+  const receiptPath = join(params.stagingDir, "after-pack-receipt.json");
+  const payload = {
+    productName: params.productName,
+    updateYml: params.updateYml,
+    receiptPath,
+    ...(params.existingAfterPack === undefined
+      ? {}
+      : { existingAfterPack: params.existingAfterPack }),
+  };
+  const script = `"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const payload = ${JSON.stringify(payload)};
+
+function resolveResourcesDir(context) {
+  if (typeof context.packager?.getResourcesDir === "function") {
+    return context.packager.getResourcesDir(context.appOutDir);
+  }
+  return context.electronPlatformName === "darwin"
+    ? path.join(context.appOutDir, payload.productName + ".app", "Contents", "Resources")
+    : path.join(context.appOutDir, "resources");
+}
+
+async function afterPack(context) {
+  const appOutDir = path.resolve(context.appOutDir);
+  const resourcesDir = resolveResourcesDir(context);
+  fs.mkdirSync(resourcesDir, { recursive: true });
+  const updateConfigPath = path.join(resourcesDir, "app-update.yml");
+  fs.writeFileSync(updateConfigPath, payload.updateYml, "utf8");
+  fs.writeFileSync(
+    payload.receiptPath,
+    JSON.stringify({ appOutDir, resourcesDir, updateConfigPath }, null, 2),
+    "utf8",
+  );
+  if (payload.existingAfterPack) {
+    const mod = await import(pathToFileURL(payload.existingAfterPack).href);
+    const fn =
+      typeof mod.default === "function"
+        ? mod.default
+        : typeof mod.afterPack === "function"
+          ? mod.afterPack
+          : undefined;
+    if (!fn) throw new Error("The configured afterPack module does not export a function");
+    await fn(context);
+  }
+}
+
+module.exports = afterPack;
+module.exports.default = afterPack;
+module.exports.afterPack = afterPack;
+`;
+  writeFileSync(scriptPath, script, "utf8");
+  return { scriptPath, receiptPath };
+};
+
+interface AfterPackReceipt {
+  readonly appOutDir?: string;
+  readonly resourcesDir?: string;
+  readonly updateConfigPath?: string;
+}
+
+const readAfterPackReceipt = (receiptPath: string): AfterPackReceipt | undefined => {
+  if (!existsSync(receiptPath)) return undefined;
+  const parsed: unknown = JSON.parse(readFileSync(receiptPath, "utf8"));
+  if (!isRecord(parsed)) return undefined;
+  return {
+    ...(typeof parsed["appOutDir"] === "string" ? { appOutDir: parsed["appOutDir"] } : {}),
+    ...(typeof parsed["resourcesDir"] === "string" ? { resourcesDir: parsed["resourcesDir"] } : {}),
+    ...(typeof parsed["updateConfigPath"] === "string"
+      ? { updateConfigPath: parsed["updateConfigPath"] }
+      : {}),
+  };
+};
 
 /**
  * Packages the Electron target via `electron-builder`, running shared `beforeBuild` / `afterPack`
@@ -155,6 +350,7 @@ export const buildElectron = async (
   const nodePlatform = toNodePlatform(platform);
   const arch = options.arch ?? toBuildArch();
   const version = options.version ?? resolveAppVersion(config, cwd);
+  const channel = options.channel ?? config.updater?.channel;
   const outputDir = resolve(cwd, config.outputDir ?? "release");
   const dirOnly = options.dirOnly ?? false;
 
@@ -170,21 +366,30 @@ export const buildElectron = async (
   };
   await config.hooks?.beforeBuild?.(hookCtx);
 
-  const generated = generateElectronBuilderConfig(config, {
-    platform,
-    arch,
-    ...(options.signExecutable === undefined ? {} : { signExecutable: options.signExecutable }),
-  });
-
+  const mainEntry = normalizeEntryPath(config.entry.main, "entry.main");
   const hasExplicitNodeModules = (config.electron?.files ?? []).some((rule) =>
     typeof rule === "string"
       ? rule.includes("node_modules")
       : rule.from.includes("node_modules") || rule.to.includes("node_modules"),
   );
   const skipDepDiscovery = config.electron?.skipDependencyDiscovery ?? hasExplicitNodeModules;
+  const updateYml = generateElectronAppUpdateYml(config, channel === undefined ? {} : { channel });
 
   const staging = mkdtempSync(join(tmpdir(), "sewed-builder-electron-"));
+  let receipt: AfterPackReceipt | undefined;
   try {
+    const generated = createElectronBuilderConfig(
+      config,
+      {
+        platform,
+        arch,
+        version,
+        ...(channel === undefined ? {} : { channel }),
+        ...(options.signExecutable === undefined ? {} : { signExecutable: options.signExecutable }),
+      },
+      { cwd, dir: join(staging, "entry-assets") },
+    );
+
     if (skipDepDiscovery && generated["beforeBuild"] === undefined) {
       const beforeBuildPath = join(staging, "before-build.mjs");
       writeFileSync(
@@ -197,6 +402,27 @@ export const buildElectron = async (
       // automatic node_modules crawling) when `npmRebuild` is not explicitly set to false.
       delete generated["npmRebuild"];
     }
+
+    let receiptPath: string | undefined;
+    if (updateYml !== undefined) {
+      const priorAfterPack = generated["afterPack"];
+      if (priorAfterPack !== undefined && typeof priorAfterPack !== "string") {
+        throw new Error(
+          "electron.extraConfig.afterPack must be a module path string when serialized for electron-builder",
+        );
+      }
+      const prepared = writeAfterPackScript({
+        stagingDir: staging,
+        productName: config.productName,
+        updateYml,
+        ...(priorAfterPack === undefined
+          ? {}
+          : { existingAfterPack: resolve(cwd, priorAfterPack) }),
+      });
+      generated["afterPack"] = prepared.scriptPath;
+      receiptPath = prepared.receiptPath;
+    }
+
     const configPath = join(staging, "electron-builder.json");
     writeFileSync(configPath, `${JSON.stringify(generated, null, 2)}\n`);
 
@@ -211,31 +437,45 @@ export const buildElectron = async (
       "--publish",
       options.publish ?? "never",
       `-c.extraMetadata.version=${version}`,
+      `-c.extraMetadata.main=${mainEntry}`,
     ];
 
-    const command =
-      options.electronBuilderBin ?? (process.platform === "win32" ? "pnpm.cmd" : "pnpm");
-    const spawnArgs =
-      options.electronBuilderBin !== undefined ? args : ["exec", "electron-builder", ...args];
-    const result = spawnSync(command, spawnArgs, { cwd, stdio: "inherit" });
+    const invocation = resolveBuilderTool({
+      cwd,
+      packageName: "electron-builder",
+      binName: "electron-builder",
+      ...(options.electronBuilderBin === undefined
+        ? {}
+        : { explicitBin: options.electronBuilderBin }),
+      args,
+    });
+    const result = spawnSync(invocation.command, invocation.args, { cwd, stdio: "inherit" });
     if (result.error !== undefined) {
       throw new Error(`Failed to execute electron-builder: ${result.error.message}`, {
         cause: result.error,
       });
     }
     if (result.status !== 0) {
-      throw new Error(`electron-builder exited with code ${result.status ?? 1}`);
+      const detail =
+        result.signal !== null
+          ? `terminated by signal ${result.signal}`
+          : `exited with code ${result.status ?? 1}`;
+      throw new Error(`electron-builder ${detail}`);
     }
+    if (receiptPath !== undefined) receipt = readAfterPackReceipt(receiptPath);
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
 
-  const appOutDir = join(outputDir, unpackedDirName(platform, arch));
-  const resourcesDir = resourcesDirOf(appOutDir, platform, config.productName);
-  let updateConfigPath: string | undefined;
+  const appOutDir = receipt?.appOutDir ?? join(outputDir, unpackedDirName(platform, arch));
+  const resourcesDir =
+    receipt?.resourcesDir ?? resourcesDirOf(appOutDir, platform, config.productName);
+  let updateConfigPath = receipt?.updateConfigPath;
 
-  const updateYml = generateElectronAppUpdateYml(config);
-  if (updateYml !== undefined && existsSync(resourcesDir)) {
+  if (updateConfigPath === undefined && updateYml !== undefined) {
+    if (!dirOnly || !existsSync(resourcesDir)) {
+      throw new Error("electron-builder did not run the afterPack hook for app-update.yml");
+    }
     mkdirSync(resourcesDir, { recursive: true });
     updateConfigPath = join(resourcesDir, "app-update.yml");
     writeFileSync(updateConfigPath, updateYml, "utf8");

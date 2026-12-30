@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { sewed, type SewedViteEvent } from "../src/index.js";
+import { sewed, type SewedViteEvent, type SewedViteOptions } from "../src/index.js";
 
 const typescript = fileURLToPath(new URL("../../../node_modules/typescript", import.meta.url));
 const child = `process.on("message", (message) => {
@@ -65,6 +66,77 @@ test("an initially invalid inherited config recovers when the parent config is f
   );
 });
 
+test("Electrobun starts the project's CLI script and restarts its process tree after an edit", async () => {
+  await fixture(
+    { files: ["src/main/app.ts"] },
+    async ({ directory, events }) => {
+      const generation = async (id: number) => {
+        const marker = join(directory, "ready-" + id);
+        await until(() => existsSync(marker));
+        const ready: unknown = JSON.parse(await readFile(marker, "utf8"));
+        assert.deepEqual(ready, { args: ["dev", "--watch=false"], ipc: false, renderer: true });
+      };
+      await generation(1);
+      await quiet(events);
+      const latest = events.at(-1);
+      assert.equal(latest?.type, "started");
+      const started = latest.generation;
+      await writeFile(join(directory, "src/shared/value.ts"), "export const value = 2;\n");
+      await until(() => events.some((e) => e.type === "started" && e.generation > started));
+      const next = events.find((e) => e.type === "started" && e.generation > started);
+      assert.ok(next);
+      await generation(next.generation);
+      if (process.platform !== "win32")
+        assert.equal(await readFile(join(directory, "stopped-" + started), "utf8"), "SIGTERM");
+    },
+    async (directory) => {
+      const pkg = join(directory, "node_modules/electrobun");
+      await mkdir(join(pkg, "bin"), { recursive: true });
+      await writeFile(
+        join(pkg, "package.json"),
+        JSON.stringify({ name: "electrobun", bin: { electrobun: "./bin/cli.mjs" } }),
+      );
+      await writeFile(
+        join(pkg, "bin/cli.mjs"),
+        `import { writeFileSync } from "node:fs";
+const id = process.env.SEWED_GENERATION;
+process.on("SIGTERM", () => {
+  writeFileSync("stopped-" + id, "SIGTERM");
+  process.exit(0);
+});
+writeFileSync("ready-" + id, JSON.stringify({
+  args: process.argv.slice(2),
+  ipc: typeof process.send === "function",
+  renderer: new URL(process.env.SEWED_RENDERER_URL).hostname === "127.0.0.1",
+}));
+setInterval(() => {}, 1000);
+`,
+      );
+    },
+    { runtime: "electrobun", electrobunArgs: ["dev", "--watch=false"] },
+  );
+});
+
+test("Electrobun accepts a direct executable override", async () => {
+  const program = `import {writeFileSync} from "node:fs";
+writeFileSync("launched", String(typeof process.send));
+setInterval(() => {}, 1000);`;
+  await fixture(
+    { files: ["src/main/app.ts"] },
+    async ({ directory }) => {
+      const marker = join(directory, "launched");
+      await until(() => existsSync(marker));
+      assert.equal(await readFile(marker, "utf8"), "undefined");
+    },
+    undefined,
+    {
+      runtime: "electrobun",
+      electrobunPath: process.execPath,
+      electrobunArgs: ["--input-type=module", "-e", program],
+    },
+  );
+});
+
 async function fixture(
   sources: {
     readonly files?: readonly string[];
@@ -76,6 +148,7 @@ async function fixture(
     readonly events: SewedViteEvent[];
   }) => Promise<void>,
   setup?: (directory: string) => Promise<void>,
+  host: Pick<SewedViteOptions, "runtime" | "electrobunPath" | "electrobunArgs"> = {},
 ): Promise<void> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-development-")));
   const events: SewedViteEvent[] = [];
@@ -108,6 +181,7 @@ async function fixture(
         main: "src/main/app.ts",
         electronPath: process.execPath,
         electronArgs: ["--input-type=module", "-e", child],
+        ...host,
         debounceMs: 10,
         onEvent: (event) => events.push(event),
       }),

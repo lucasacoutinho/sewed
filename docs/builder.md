@@ -57,9 +57,8 @@ export default defineDesktopBuild({
     main: "dist/main.js",
     electrobunMain: "src/main/EntryElectrobun.ts",
     renderer: "dist/renderer",
-    utilities: {
-      "worker.cjs": "src/main/worker.ts",
-    },
+    workers: { "clock.cjs": "dist/clock.cjs" },
+    utilities: { "indexer.cjs": "dist/indexer.cjs" },
   },
   extraResources: [
     { from: "resources/cli", to: "cli" },
@@ -80,17 +79,25 @@ export default defineDesktopBuild({
 });
 ```
 
+### Entry files
+
+`entry.main` sets the packaged Electron app's `main` field. `entry.electrobunMain` selects the Bun entry when the hosts use different programs.
+
+Map each worker and utility output name to the file to package. Electron and non-AOT Electrobun builds copy JavaScript modules as supplied. Run your compiler first or use `hooks.beforeBuild`. A manifest used only for Electrobun AOT can point to TypeScript sources. For native builds with declared utilities, keep the bundled Bun interpreter.
+
+In the example above, `App.asset("clock")` resolves to `dist/clock.cjs` on Electron and `Resources/app/bun/clock.cjs` on Electrobun. With a custom Electron output directory, pass its path as `assetsDir` to `run`.
+
 ### Aligned updater metadata
 
-One `publish` block drives both runtimes so packaged builds and runtime update checks never drift apart:
+Both runtimes use the manifest's `publish` block.
 
 - `resolvePublishFeed(config)` derives the runtime `Updater.Feed` for `@sewed/core/desktop`.
-- `buildElectron` generates `electron-builder` configuration and writes `resources/app-update.yml`, even on `--dir` unpacked builds.
+- `buildElectron` generates `electron-builder` configuration and writes `resources/app-update.yml` during packaging, before the installer is created. This includes `updater.channel` and `updater.updaterCacheDirName` overrides. Unpacked `--dir` builds also receive the file.
 - `buildElectrobun` generates `electrobun.config.ts` with `release.baseUrl`, stages `extraResources` (honoring `${os}`, `${arch}`, and include/exclude globs), writes `Resources/version.json`, and runs `@sewed/electrobun/aot` when `electrobun.aot` is set.
 
 ## CLI usage
 
-Run `sewed-build` to build one or both targets from the same manifest:
+Install `electron-builder` or `electrobun` in the app project for each target you build. `sewed-build` resolves the installed CLI through its package manifest. The examples use pnpm. You can also invoke `sewed-build` with `npx` or `bunx`.
 
 ```sh title="Build Electrobun"
 pnpm exec sewed-build --target electrobun
