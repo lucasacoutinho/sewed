@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isSafeRelativePath, isWithin, rendererOverride } from "./DesktopPaths.ts";
+import { assetUrl, electronRoots, isWithin, rendererOverride } from "./DesktopPaths.ts";
 import { app, dialog, globalShortcut, shell } from "electron";
 import type { OpenDialogOptions, SaveDialogOptions } from "electron";
 import { Effect, Schema, Stream } from "effect";
@@ -389,13 +389,8 @@ const resolveElectronRendererUrl = (
 ): URL => {
   const configured = rendererOverride(name, overrides);
   if (configured !== undefined) return configured;
-  const mainScriptDir =
-    typeof process.argv[1] === "string" && process.argv[1].length > 0
-      ? dirname(resolve(process.argv[1]))
-      : undefined;
-  const bases = [mainScriptDir, app.getAppPath(), process.cwd()].filter(
-    (dir): dir is string => dir !== undefined && dir.length > 0,
-  );
+  const appRoot = app.getAppPath();
+  const bases = electronRoots(appRoot, process.argv[1]);
   const relCandidates =
     name === "main"
       ? ["../renderer/index.html", "renderer/index.html", "dist/renderer/index.html", "index.html"]
@@ -410,41 +405,19 @@ const resolveElectronRendererUrl = (
   for (const base of bases) {
     for (const rel of relCandidates) {
       const candidate = resolve(base, rel);
-      if (existsSync(candidate)) return new URL(pathToFileURL(candidate).href);
+      if (isWithin(appRoot, candidate) && existsSync(candidate))
+        return new URL(pathToFileURL(candidate).href);
     }
   }
-  const fallbackBase = mainScriptDir ?? app.getAppPath();
-  return new URL(pathToFileURL(resolve(fallbackBase, relCandidates[0]!)).href);
-};
-
-const resolveElectronAssetUrl = (assetPath: string, assetsDir?: string): URL => {
-  if (!isSafeRelativePath(assetPath)) {
-    throw new SewedError({ code: "Protocol", message: `Invalid asset path: ${assetPath}` });
-  }
-  const mainScriptDir =
-    typeof process.argv[1] === "string" && process.argv[1].length > 0
-      ? dirname(resolve(process.argv[1]))
-      : undefined;
-  const bases = [
-    assetsDir !== undefined ? resolve(assetsDir) : undefined,
-    mainScriptDir,
-    mainScriptDir !== undefined ? dirname(mainScriptDir) : undefined,
-    app.getAppPath(),
-    process.cwd(),
-  ].filter((dir): dir is string => dir !== undefined && dir.length > 0);
-  const hasExt = /\.[a-z0-9]+$/i.test(assetPath);
-  const candidates = hasExt
-    ? [assetPath]
-    : [assetPath, `${assetPath}.mjs`, `${assetPath}.js`, `${assetPath}.cjs`];
-  for (const base of bases) {
-    for (const rel of candidates) {
-      const target = resolve(base, rel);
-      if (isWithin(base, target) && existsSync(target)) return new URL(pathToFileURL(target).href);
-    }
-  }
-  const fallbackBase = bases[0] ?? process.cwd();
   return new URL(
-    pathToFileURL(resolve(fallbackBase, hasExt ? assetPath : `${assetPath}.mjs`)).href,
+    pathToFileURL(
+      resolve(
+        appRoot,
+        "dist",
+        "renderer",
+        name === "main" ? "index.html" : name.endsWith(".html") ? name : `${name}/index.html`,
+      ),
+    ).href,
   );
 };
 
@@ -475,7 +448,13 @@ export const makeDriver = (options?: ElectronDriverOptions): DesktopDriver => ({
       Effect.andThen(
         MainContext,
         Effect.try({
-          try: () => resolveElectronAssetUrl(assetPath, options?.assetsDir),
+          try: () =>
+            assetUrl(
+              assetPath,
+              options?.assetsDir === undefined
+                ? electronRoots(app.getAppPath(), process.argv[1])
+                : [resolve(options.assetsDir)],
+            ),
           catch: (cause) =>
             cause instanceof SewedError
               ? cause

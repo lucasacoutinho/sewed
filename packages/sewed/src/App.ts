@@ -748,6 +748,13 @@ export const declare = (options: Application.Identity): Declaration.Declaration 
 export const declareWillFinishLaunching = (run: () => void): Declaration.Declaration =>
   Declarations.willFinishLaunching(app, run);
 
+export interface RunOptions {
+  /** Explicit renderer URLs keyed by surface name. */
+  readonly renderers?: Readonly<Record<string, URL | string>>;
+  /** Base directory for worker and utility assets. */
+  readonly assetsDir?: string;
+}
+
 /**
  * Runs the application: installs the launch and quit listeners, applies every declaration in
  * order — failing `Startup` on the first that cannot apply — waits for Electron readiness, and
@@ -761,6 +768,7 @@ export const declareWillFinishLaunching = (run: () => void): Declaration.Declara
 export const run = <E>(
   declarations: readonly Declaration.Entry[],
   program: Effect.Effect<unknown, E, MainContext | DesktopHost | ElectronContext | Scope.Scope>,
+  options?: RunOptions,
 ) => {
   const quitRequested = Deferred.makeUnsafe<number | undefined>();
   const requestShutdown = (code?: number) =>
@@ -918,7 +926,12 @@ export const run = <E>(
       Effect.provideService(AppRuntime.Owner, owner),
       Effect.provideService(MainContext, mainIdentity),
       Effect.provideService(ElectronContext, electronIdentity),
-      Effect.provideService(DesktopHost, ElectronDesktopHost.getDriver()),
+      Effect.provideService(
+        DesktopHost,
+        options === undefined
+          ? ElectronDesktopHost.getDriver()
+          : ElectronDesktopHost.makeDriver(options),
+      ),
       Effect.onExit((exit) =>
         Effect.gen(function* () {
           finished = true;

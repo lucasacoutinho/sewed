@@ -44,6 +44,6 @@
   "peerDependencies": {
     "@sewed/core": "1.2.0",
     "effect": "4.2.1",
-    "electron": ">=44"
+    "electron": ">=41 <46"
   }
 }

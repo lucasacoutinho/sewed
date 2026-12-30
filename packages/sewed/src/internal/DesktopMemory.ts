@@ -1,5 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import { Deferred, Effect, Layer, Schema, Scope, Stream, SubscriptionRef } from "effect";
 import * as Application from "../Application.ts";
 import type * as Clipboard from "../Clipboard.ts";
@@ -33,7 +32,7 @@ import * as AppRuntime from "./AppRuntime.ts";
 import * as BindingContract from "./BindingContract.ts";
 import * as CloseGate from "./CloseGate.ts";
 import * as Registry from "./DecisionRegistry.ts";
-import { isWithin, rendererOverride } from "./DesktopPaths.ts";
+import { assetUrl, rendererOverride } from "./DesktopPaths.ts";
 import * as Observers from "./Observers.ts";
 import {
   makeUpdaterHandle,
@@ -380,23 +379,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
         Effect.andThen(
           MainContext,
           Effect.try({
-            try: () => {
-              if (assetPath === "" || isAbsolute(assetPath) || assetPath.includes("\0")) {
-                throw new SewedError({
-                  code: "Protocol",
-                  message: `Invalid asset path: ${assetPath}`,
-                });
-              }
-              const root = resolve(options.assetsDir ?? process.cwd());
-              const target = resolve(root, assetPath);
-              if (!isWithin(root, target)) {
-                throw new SewedError({
-                  code: "Protocol",
-                  message: `Asset path escapes assets directory: ${assetPath}`,
-                });
-              }
-              return new URL(pathToFileURL(target).href);
-            },
+            try: () => assetUrl(assetPath, [resolve(options.assetsDir ?? process.cwd())]),
             catch: (cause) =>
               cause instanceof SewedError
                 ? cause

@@ -1,5 +1,3 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
 import { Effect, Layer, Stream } from "effect";
 import type { Scope } from "effect";
 import {
@@ -9,26 +7,15 @@ import {
   type Automation,
   type GuestView as GuestViewTypes,
 } from "@sewed/core";
-import { DesktopHost, type DesktopContext } from "@sewed/core/desktop";
+import type { DesktopContext } from "@sewed/core/desktop";
 import * as Main from "@sewed/core/main";
 
 export { ElectronContext };
 
-export interface RunOptions {
+export interface RunOptions extends Main.App.RunOptions {
   /** Pre-readiness Electron declarations (`App.declare`, `Paths.declare`, `CommandLine.declare`). */
   readonly declarations?: readonly Main.Declaration.Entry[];
-  /** Optional explicit renderer URL overrides keyed by surface name (e.g. `"main"`). */
-  readonly renderers?: Readonly<Record<string, URL | string>>;
-  /** Optional base directory for `App.asset(...)` worker/utility resolution. */
-  readonly assetsDir?: string;
 }
-
-const isSafePath = (value: string): boolean =>
-  value !== "" &&
-  !isAbsolute(value) &&
-  !value.includes("\\") &&
-  !value.includes("\0") &&
-  !value.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
 
 /**
  * Runs a portable Sewed desktop program (or an Electron-specific program requiring
@@ -51,76 +38,7 @@ export function run<E>(
 ) {
   if (Effect.isEffect(first)) {
     const options = second !== undefined && !Effect.isEffect(second) ? second : undefined;
-    const declarations = options?.declarations ?? [];
-    if (options?.renderers === undefined && options?.assetsDir === undefined) {
-      return Main.App.run(declarations, first);
-    }
-    const renderers = options.renderers;
-    const assetsDir = options.assetsDir !== undefined ? resolve(options.assetsDir) : undefined;
-    const wrapped = Effect.provideServiceEffect(
-      first,
-      DesktopHost,
-      Effect.map(DesktopHost, (base) => ({
-        ...base,
-        app: {
-          ...base.app,
-          ...(renderers === undefined
-            ? {}
-            : {
-                rendererUrl: (name = "main") => {
-                  const override = renderers[name];
-                  if (override === undefined) return base.app.rendererUrl(name);
-                  return Effect.andThen(
-                    MainContext,
-                    Effect.try({
-                      try: () => (typeof override === "string" ? new URL(override) : override),
-                      catch: (cause) =>
-                        new SewedError({
-                          code: "Protocol",
-                          message: `Invalid renderer URL override for ${name}`,
-                          cause,
-                        }),
-                    }),
-                  );
-                },
-              }),
-          ...(assetsDir === undefined
-            ? {}
-            : {
-                assetUrl: (assetPath: string) =>
-                  Effect.andThen(
-                    MainContext,
-                    Effect.try({
-                      try: () => {
-                        if (!isSafePath(assetPath))
-                          throw new SewedError({
-                            code: "Protocol",
-                            message: `Invalid asset path: ${assetPath}`,
-                          });
-                        const target = resolve(assetsDir, assetPath);
-                        const rel = relative(assetsDir, target);
-                        if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-                          throw new SewedError({
-                            code: "Protocol",
-                            message: `Asset path escapes assets directory: ${assetPath}`,
-                          });
-                        return new URL(pathToFileURL(target).href);
-                      },
-                      catch: (cause) =>
-                        cause instanceof SewedError
-                          ? cause
-                          : new SewedError({
-                              code: "Protocol",
-                              message: "Could not resolve asset URL",
-                              cause,
-                            }),
-                    }),
-                  ),
-              }),
-        },
-      })),
-    );
-    return Main.App.run(declarations, wrapped);
+    return Main.App.run(options?.declarations ?? [], first, options);
   }
   if (second === undefined || !Effect.isEffect(second))
     throw new SewedError({ code: "Protocol", message: "Electron.run requires an Effect program" });
