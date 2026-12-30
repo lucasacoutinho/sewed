@@ -128,6 +128,7 @@ pnpm install          # installs dependencies and patches tsc with @effect/tsgo
 pnpm build            # builds all packages and bundles the preload
 pnpm test             # builds, runs release and API reference checks, typechecks, and runs tests
 pnpm test:affected    # runs the same checks and selects tests using a local Tiacore cache
+pnpm lint             # runs type-aware lint checks across the workspace
 pnpm format:check     # checks formatting with oxfmt
 pnpm website:build    # builds the Astro and Starlight docs site
 pnpm check:consumer   # packs all tarballs and tests fresh and frozen scaffolded consumers
@@ -135,6 +136,8 @@ pnpm check:packaging  # packages a scaffolded app with Electron Forge and boots 
 ```
 
 The workspace pins Effect 4.2.1. Keep the Effect version from your starter when using a published release.
+
+Run `pnpm build` before `pnpm lint` so the type-aware rules in [Cloudflare's Oxlint preset](https://github.com/cloudflare/oxlint-config) can resolve workspace declarations. To check one file or directory, run `pnpm exec oxlint <path>`. Compiler diagnostics stay with `pnpm test` and `pnpm website:check`, which use the workspace and Astro project settings.
 
 `pnpm test:affected` records a baseline under `.artifacts/tiacore` on the first run and reruns affected test files after edits. It falls back to the full suite if the native adapter is unavailable or a file exceeds Tiacore's 30-second limit. `pnpm test` always runs the full suite with a 60-second timeout per test.
 
