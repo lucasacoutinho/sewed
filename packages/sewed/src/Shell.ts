@@ -1,10 +1,10 @@
 import { Context, Schema } from "effect";
 import type { Effect, Scope } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Capability from "./Capability.ts";
+import { define as capabilityDefine } from "./Capability.ts";
 import { SewedError } from "./SewedError.ts";
-import * as UrlRule from "./UrlRule.ts";
-import * as WebRequest from "./WebRequest.ts";
+import { Origin, Document } from "./UrlRule.ts";
+import { Pattern } from "./WebRequest.ts";
 
 const mailbox = /^[^@\s,;<>]+@[^@\s,;<>]+$/;
 
@@ -29,9 +29,7 @@ export type Mailto = typeof Mailto.Type;
  * `openPath` or `showItemInFolder` with a configured root instead, or an exact `document` rule
  * that compares one whole URL rather than matching a wildcard against it.
  */
-export const Policy = Schema.Array(
-  Schema.Union([UrlRule.Origin, UrlRule.Document, Mailto, WebRequest.Pattern]),
-);
+export const Policy = Schema.Array(Schema.Union([Origin, Document, Mailto, Pattern]));
 export type Policy = typeof Policy.Type;
 
 export const OpenResult = Schema.Struct({ opened: Schema.Boolean, message: Schema.String });
@@ -57,14 +55,14 @@ export interface Options {
   /** Origins, documents, mail recipients, and match patterns `openExternal` may open. */
   readonly policy: Policy;
   /** Absolute directories whose contents `openPath`, `showItemInFolder`, and `trashItem` may touch. */
-  readonly paths?: readonly string[];
+  readonly paths?: ReadonlyArray<string>;
 }
 
 /**
  * The whole shell surface as one capability: `Shell.native` in `@sewed/core/main` carries the policy,
  * `Capability.client` reaches it from a document, and `Testing.Shell.memory` stands in for tests.
  */
-export const capability = Capability.define("shell", protocol);
+export const capability = capabilityDefine("shell", protocol);
 
 /**
  * The path a scope has admitted, on top of whatever roots `Shell.native` was configured with.

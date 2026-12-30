@@ -21,28 +21,37 @@
         return null;
       }
     };
+    const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
     const resolve = (preference) => {
-      if (preference === "light" || preference === "dark") return preference;
-      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      if (preference === "light" || preference === "dark") {
+        return preference;
+      }
+      return systemTheme.matches ? "dark" : "light";
     };
     const apply = () => {
       document.documentElement.dataset.theme = resolve(read() || "dark");
     };
     apply();
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    systemTheme.addEventListener("change", () => {
       const stored = read();
-      if (stored === "auto") apply();
+      if (stored === "auto") {
+        apply();
+      }
     });
     return {
       updatePickers(theme = read() || "dark") {
         document.querySelectorAll("starlight-theme-select").forEach((picker) => {
           const select = picker.querySelector("select");
-          if (select) select.value = theme;
+          if (select) {
+            select.value = theme;
+          }
           const template = document.querySelector("#theme-icons");
           const icon = template && template.content.querySelector("." + theme);
           if (icon) {
             const current = picker.querySelector("svg.label-icon");
-            if (current) current.outerHTML = icon.outerHTML;
+            if (current) {
+              current.outerHTML = icon.outerHTML;
+            }
           }
         });
       },

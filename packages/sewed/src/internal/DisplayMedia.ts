@@ -1,8 +1,8 @@
 import type { Session } from "electron";
-import * as Decidables from "../Decidables.ts";
-import * as NativeAnswer from "./NativeAnswer.ts";
+import { Session as DecidablesSession } from "../Decidables.ts";
+import { run as nativeAnswerRun } from "./NativeAnswer.ts";
 import { originOfRaw } from "./Origin.ts";
-import type * as Registry from "./DecisionRegistry.ts";
+import type { Resolver } from "./DecisionRegistry.ts";
 
 /**
  * Installs the display media handler that resolves `Decidables.Session.DisplayMedia` against
@@ -24,23 +24,25 @@ import type * as Registry from "./DecisionRegistry.ts";
  * answer `reply` receives is already a valid `DesktopCapturer.Decision` with no decoding left to do
  * here.
  */
-export const install = (native: Session, registry: Registry.Resolver<"session">): void => {
+export const install = (native: Session, registry: Resolver<"session">): void => {
   native.setDisplayMediaRequestHandler((request, callback) => {
-    NativeAnswer.run({
-      label: Decidables.Session.DisplayMedia.key,
-      resolution: registry.resolveAsync(Decidables.Session.DisplayMedia, {
+    nativeAnswerRun({
+      label: DecidablesSession.DisplayMedia.key,
+      resolution: registry.resolveAsync(DecidablesSession.DisplayMedia, {
         origin: originOfRaw(request.securityOrigin),
         videoRequested: request.videoRequested,
         audioRequested: request.audioRequested,
         userGesture: request.userGesture,
       }),
       reply: (decision) => {
-        if (decision.kind === "deny") callback({});
-        else
+        if (decision.kind === "deny") {
+          callback({});
+        } else {
           callback({
             video: { id: decision.id, name: "" },
-            ...(decision.audio === undefined ? {} : { audio: decision.audio }),
+            ...(decision.audio === undefined ? null : { audio: decision.audio }),
           });
+        }
       },
       failed: () => callback({}),
     });

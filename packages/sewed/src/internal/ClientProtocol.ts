@@ -1,13 +1,14 @@
 import { Cause, Deferred, Effect, Fiber, Queue, Scope, Semaphore } from "effect";
 import { RpcClient } from "effect/rpc";
-import { RpcClientError } from "effect/rpc/RpcClientError";
+import type { RpcClientError } from "effect/rpc/RpcClientError";
 import type { FromClientEncoded, FromServerEncoded } from "effect/rpc/RpcMessage";
 import { SewedError } from "../SewedError.ts";
-import * as BinaryWire from "./BinaryWire.ts";
+import { codecFor as binaryWireCodecFor } from "./BinaryWire.ts";
 import type { AnswerBound, Bound } from "./Bulk.ts";
 import type { Encoding } from "./Encoding.ts";
-import * as PendingBytes from "./PendingBytes.ts";
-import * as QueueDiagnostics from "./QueueDiagnostics.ts";
+import { make as pendingBytesMake } from "./PendingBytes.ts";
+import type { Reservation } from "./PendingBytes.ts";
+import { observe } from "./QueueDiagnostics.ts";
 import {
   aliasOf,
   bulkField,
@@ -23,11 +24,21 @@ import {
   rpcError,
   sizeOf,
   Undecodable,
-  type AnswerPart,
-  type Connection,
-  type PartAck,
-  type Wire,
 } from "./Transport.ts";
+import type { AnswerPart, Connection, PartAck, Wire } from "./Transport.ts";
+
+const ignore = () => {};
+
+// Built where it is needed rather than on every send: an ordinary request, acknowledgment
+// or ping pays nothing for a feature it does not use, and an `Error` subclass costs a
+// stack capture.
+const besideEnvelope = () =>
+  rpcError(
+    new SewedError({
+      code: "Limit",
+      message: "The request beside its bulk field exceeds the envelope limit",
+    }),
+  );
 
 const makeResponseQueue = Queue.bounded<FromServerEncoded>(2);
 
@@ -45,7 +56,7 @@ export interface FastUnary {
     requestId: number,
     tag: string,
     payload: unknown,
-    headers: readonly (readonly [string, string])[],
+    headers: ReadonlyArray<readonly [string, string]>,
     onResponse: (response: FromServerEncoded) => void,
   ) => RpcClientError | undefined;
   readonly cancel: (requestId: number) => void;
@@ -77,9 +88,9 @@ interface OpenRequest {
    * request — its answer, its caller's interruption, a lost connection — retires the
    * assembly with it.
    */
-  answer: { readonly parts: Uint8Array[]; bytes: number } | "complete" | undefined;
+  answer: { readonly parts: Array<Uint8Array>; bytes: number } | "complete" | undefined;
   /** What this request's partial bulk answer holds against the connection's budget. */
-  reservation: PendingBytes.Reservation | undefined;
+  reservation: Reservation | undefined;
 }
 
 export const clientProtocolWithFastUnary = (
@@ -105,7 +116,7 @@ export const clientProtocolWithFastUnary = (
         const surrounding = yield* Effect.context<never>();
         const runSync = Effect.runSyncWith(surrounding);
         const runFork = Effect.runForkWith(surrounding);
-        const pendingBytes = yield* Effect.sync(() => PendingBytes.make(options.maxPendingBytes));
+        const pendingBytes = yield* Effect.sync(() => pendingBytesMake(options.maxPendingBytes));
         const scope = yield* Scope.fork(yield* Effect.scope);
         // One bulk request crosses a connection at a time, so its owner holds one assembly and the
         // memory a connection costs is bounded by the largest declared bound. Only a bulk send
@@ -125,7 +136,7 @@ export const clientProtocolWithFastUnary = (
         const recipients = new Set<number>();
         const requests = new Map<string | number, OpenRequest>();
         const activeDecodes = new Map<string | number, Fiber.Fiber<void>>();
-        yield* QueueDiagnostics.observe(
+        yield* observe(
           () =>
             Queue.sizeUnsafe(inbox) +
             [...requests.values()].reduce(
@@ -137,11 +148,13 @@ export const clientProtocolWithFastUnary = (
           { kind: "rpc-client", activeRequests: () => requests.size },
         );
         let failure: RpcClientError | undefined;
-        let unsubscribe = () => {};
+        let unsubscribe: () => void = ignore;
         let connectionClosed = false;
         let pendingResponses = 0;
         const closeConnection = () => {
-          if (connectionClosed) return;
+          if (connectionClosed) {
+            return;
+          }
           connectionClosed = true;
           unsubscribe();
           connection.close();
@@ -177,7 +190,9 @@ export const clientProtocolWithFastUnary = (
           // synchronously, answering every request typed, before the microtask queue can turn and
           // that scheduled `Scope.close` ever runs, so no interruption reaches a caller ahead of its
           // typed answer here. A test pins both halves of this order.
-          if (first) onFailure?.();
+          if (first) {
+            onFailure?.();
+          }
           // A Limit (the inbox or a request's own response queue overflowing) is itself the reason
           // every in-flight request below is about to lose its connection; carried as `cause` on
           // their own synthetic failures rather than dropped, for a caller that reads that far (T7).
@@ -200,7 +215,7 @@ export const clientProtocolWithFastUnary = (
                 code: "Closed",
                 message: "Connection closed before the bulk request was delivered",
                 reason: "transport/closed-before-send",
-                ...(diagnosis === undefined ? {} : { cause: diagnosis }),
+                ...(diagnosis === undefined ? null : { cause: diagnosis }),
               }),
             );
             for (const [key, waiting] of undelivered) {
@@ -235,15 +250,20 @@ export const clientProtocolWithFastUnary = (
                   "transport/closed-before-send",
                   diagnosis,
                 );
-            if (request.fast !== undefined) request.fast(exit);
-            else runSync(write(request.clientId, exit));
+            if (request.fast !== undefined) {
+              request.fast(exit);
+            } else {
+              runSync(write(request.clientId, exit));
+            }
           }
           for (const [key, decoding] of activeDecodes) {
             activeDecodes.delete(key);
             decoding.interruptUnsafe();
           }
           Queue.failCauseUnsafe(inbox, Cause.fail(reported));
-          if (first) closeConnection();
+          if (first) {
+            closeConnection();
+          }
         };
         const deliverUnaryExit = (
           key: string | number,
@@ -259,7 +279,9 @@ export const clientProtocolWithFastUnary = (
           if (fiber.pollUnsafe() === undefined) {
             activeDecodes.set(key, fiber);
             fiber.addObserver(() => {
-              if (activeDecodes.get(key) === fiber) activeDecodes.delete(key);
+              if (activeDecodes.get(key) === fiber) {
+                activeDecodes.delete(key);
+              }
             });
           }
         };
@@ -271,12 +293,16 @@ export const clientProtocolWithFastUnary = (
               while (true) {
                 const response = yield* takeResponse;
                 yield* write(request.clientId, response);
-                if (response._tag === "Exit") return;
+                if (response._tag === "Exit") {
+                  return;
+                }
               }
             }).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
-                  if (requests.get(key)?.stream?.queue === queue) retire(key);
+                  if (requests.get(key)?.stream?.queue === queue) {
+                    retire(key);
+                  }
                 }),
               ),
               Effect.forkIn(scope, { startImmediately: true }),
@@ -298,13 +324,14 @@ export const clientProtocolWithFastUnary = (
                   return;
                 }
               } else {
-                if (!Queue.offerUnsafe(request.stream.queue, response))
+                if (!Queue.offerUnsafe(request.stream.queue, response)) {
                   fail(
                     new SewedError({
                       code: "Limit",
                       message: "RPC request response queue is full",
                     }),
                   );
+                }
                 return;
               }
             }
@@ -331,7 +358,9 @@ export const clientProtocolWithFastUnary = (
         const receiveAnswerPart = (part: AnswerPart): void => {
           const key = part.requestId;
           const request = requests.get(key);
-          if (request === undefined || request.answer === "complete") return;
+          if (request === undefined || request.answer === "complete") {
+            return;
+          }
           const bound = answerBounds.get(request.tag);
           const size = part.bytes.byteLength;
           const assembly = request.answer ?? { parts: [], bytes: 0 };
@@ -402,8 +431,11 @@ export const clientProtocolWithFastUnary = (
             "The host's answer could not be decoded",
             "transport/undecodable-answer",
           );
-          if (request.fast !== undefined) request.fast(refusal);
-          else runSync(write(request.clientId, refusal));
+          if (request.fast !== undefined) {
+            request.fast(refusal);
+          } else {
+            runSync(write(request.clientId, refusal));
+          }
           try {
             connection.send(encode({ _tag: "Interrupt", requestId: key }, encoding));
           } catch (error) {
@@ -419,20 +451,24 @@ export const clientProtocolWithFastUnary = (
               const alias = aliasOf(decoded.requestId);
               const request = alias === undefined ? undefined : requests.get(alias);
               if (alias !== undefined && request !== undefined) {
-                if (decoded._tag === "PartAck")
+                if (decoded._tag === "PartAck") {
                   fail(
                     new SewedError({
                       code: "Protocol",
                       message: "Invalid acknowledgment identity",
                     }),
                   );
-                else refuse(alias, request);
+                } else {
+                  refuse(alias, request);
+                }
                 return;
               }
             }
             if (decoded._tag === "PartAck") {
               const acknowledged = partAcks.get(decoded.requestId);
-              if (acknowledged !== undefined) Deferred.doneUnsafe(acknowledged, Effect.void);
+              if (acknowledged !== undefined) {
+                Deferred.doneUnsafe(acknowledged, Effect.void);
+              }
               return;
             }
             if (decoded._tag === "AnswerPart") {
@@ -444,18 +480,23 @@ export const clientProtocolWithFastUnary = (
             // A packet that parsed and names a request this client is waiting on fails that
             // request. One that did not parse, or names nothing here, cannot be attributed.
             const key =
-              error instanceof Undecodable && error.requestId !== undefined
-                ? error.requestId
-                : undefined;
+              Undecodable.is(error) && error.requestId !== undefined ? error.requestId : undefined;
             const request = key === undefined ? undefined : requests.get(key);
-            if (key === undefined || request === undefined) fail(error);
-            else refuse(key, request);
+            if (key === undefined || request === undefined) {
+              fail(error);
+            } else {
+              refuse(key, request);
+            }
           }
         }, fail);
-        if (connectionClosed) unsubscribe();
+        if (connectionClosed) {
+          unsubscribe();
+        }
         yield* Effect.addFinalizer(() =>
           Effect.suspend(() => {
-            for (const [key, request] of [...requests]) {
+            // Answering a request resumes its caller, so walk the requests held when this began.
+            const unanswered = [...requests];
+            for (const [key, request] of unanswered) {
               interrupt(key);
               request.fast?.({
                 _tag: "Exit",
@@ -464,7 +505,9 @@ export const clientProtocolWithFastUnary = (
               });
             }
             closeConnection();
-            if (activeDecodes.size === 0) return Effect.void;
+            if (activeDecodes.size === 0) {
+              return Effect.void;
+            }
             const pending = [...activeDecodes.values()];
             activeDecodes.clear();
             return Effect.forEach(pending, Fiber.interrupt, { discard: true });
@@ -474,7 +517,8 @@ export const clientProtocolWithFastUnary = (
           Effect.flatMap((response) => {
             if (response._tag !== "Chunk" && response._tag !== "Exit") {
               if (response._tag === "Defect") {
-                for (const [key, request] of [...requests]) {
+                const unanswered = [...requests];
+                for (const [key, request] of unanswered) {
                   if (request.fast !== undefined) {
                     retire(key);
                     request.fast(response);
@@ -496,19 +540,22 @@ export const clientProtocolWithFastUnary = (
             return Effect.sync(() => {
               try {
                 const request = requests.get(response.requestId);
-                if (request === undefined) return;
+                if (request === undefined) {
+                  return;
+                }
                 if (response._tag === "Exit" && request.stream === undefined) {
                   deliverUnaryExit(response.requestId, request, response);
                   return;
                 }
                 const stream = request.stream ?? startStream(response.requestId, request);
-                if (!Queue.offerUnsafe(stream.queue, response))
+                if (!Queue.offerUnsafe(stream.queue, response)) {
                   fail(
                     new SewedError({
                       code: "Limit",
                       message: "RPC request response queue is full",
                     }),
                   );
+                }
               } finally {
                 pendingResponses--;
               }
@@ -524,16 +571,6 @@ export const clientProtocolWithFastUnary = (
           ),
           Effect.forkScoped,
         );
-        // Built where it is needed rather than on every send: an ordinary request, acknowledgment
-        // or ping pays nothing for a feature it does not use, and an `Error` subclass costs a
-        // stack capture.
-        const besideEnvelope = () =>
-          rpcError(
-            new SewedError({
-              code: "Limit",
-              message: "The request beside its bulk field exceeds the envelope limit",
-            }),
-          );
         // A request too large for one envelope leaves as slices of its own encoded packet, one in
         // flight, each answered by the owner's PartAck before the next is sent — the mirror of the
         // acknowledgment a split stream batch already waits for. A slice is sized by trying: half
@@ -576,9 +613,9 @@ export const clientProtocolWithFastUnary = (
               let frame: Wire;
               try {
                 frame = encode(part, encoding);
-              } catch (cause) {
+              } catch (error) {
                 const narrowed =
-                  cause instanceof SewedError && cause.code === "Limit"
+                  error instanceof SewedError && error.code === "Limit"
                     ? narrower(slice)
                     : undefined;
                 if (narrowed !== undefined) {
@@ -589,14 +626,14 @@ export const clientProtocolWithFastUnary = (
                 // the owner would refuse for being too small. A part that does not fit an envelope
                 // even at the floor cannot be sent at all, and saying so is better than sending one
                 // that will close the connection.
-                return yield* cause instanceof SewedError && cause.code === "Limit"
+                return yield* error instanceof SewedError && error.code === "Limit"
                   ? rpcError(
                       new SewedError({
                         code: "Protocol",
                         message: `A bulk part of the smallest allowed ${minPartBytes} bytes does not fit one envelope`,
                       }),
                     )
-                  : rpcError(cause);
+                  : rpcError(error);
               }
               // The owner's acknowledgment can arrive while `send` is still on the stack, so the
               // wait is registered before the part leaves. The finalizer covers that whole window,
@@ -604,7 +641,9 @@ export const clientProtocolWithFastUnary = (
               // otherwise leave an entry behind for a request that is no longer being sent.
               const acknowledged = final ? undefined : Deferred.makeUnsafe<void, RpcClientError>();
               yield* Effect.gen(function* () {
-                if (acknowledged !== undefined) partAcks.set(key, acknowledged);
+                if (acknowledged !== undefined) {
+                  partAcks.set(key, acknowledged);
+                }
                 // `possiblyReceived` runs inside this same `try`, right after `connection.send`,
                 // rather than as this generator's own next step: even a synchronous `Effect.try`
                 // hands its result back to a `yield*` through the fiber's own resume path, which
@@ -614,17 +653,22 @@ export const clientProtocolWithFastUnary = (
                 yield* Effect.try({
                   try: () => {
                     connection.send(frame);
-                    if (final) possiblyReceived();
+                    if (final) {
+                      possiblyReceived();
+                    }
                   },
                   catch: rpcError,
                 }).pipe(Effect.tapError((error) => Effect.sync(() => fail(error))));
                 offset = end;
-                if (acknowledged !== undefined) yield* Deferred.await(acknowledged);
+                if (acknowledged !== undefined) {
+                  yield* Deferred.await(acknowledged);
+                }
               }).pipe(
                 Effect.ensuring(
                   Effect.sync(() => {
-                    if (acknowledged !== undefined && partAcks.get(key) === acknowledged)
+                    if (acknowledged !== undefined && partAcks.get(key) === acknowledged) {
                       partAcks.delete(key);
+                    }
                   }),
                 ),
               );
@@ -634,14 +678,17 @@ export const clientProtocolWithFastUnary = (
         const binaryHeadroom = encoding === "binary" ? (connection.binaryHeadroom ?? 0) : 0;
         fastUnary = {
           send(requestId, tag, payload, headers, onResponse) {
-            if (failure !== undefined) return failure;
-            if (requests.size >= maxRequestsPerConnection || requests.has(requestId))
+            if (failure !== undefined) {
+              return failure;
+            }
+            if (requests.size >= maxRequestsPerConnection || requests.has(requestId)) {
               return rpcError(
                 new SewedError({
                   code: "Limit",
                   message: "RPC client has too many requests or a duplicate identity",
                 }),
               );
+            }
             let wire: Wire;
             try {
               wire = encode(
@@ -650,8 +697,8 @@ export const clientProtocolWithFastUnary = (
                 maxMessageBytes,
                 binaryHeadroom,
               );
-            } catch (cause) {
-              return rpcError(cause);
+            } catch (error) {
+              return rpcError(error);
             }
             const entry: OpenRequest = {
               stream: undefined,
@@ -667,14 +714,14 @@ export const clientProtocolWithFastUnary = (
               connection.send(wire);
               entry.sent = true;
               return undefined;
-            } catch (cause) {
+            } catch (error_) {
               retire(requestId);
               const error = rpcError(
                 new SewedError({
                   code: "Closed",
                   message: "Connection closed before the request was sent",
                   reason: "transport/closed-before-send",
-                  cause,
+                  cause: error_,
                 }),
               );
               fail(error);
@@ -682,22 +729,28 @@ export const clientProtocolWithFastUnary = (
             }
           },
           cancel(requestId) {
-            if (!requests.has(requestId)) return;
+            if (!requests.has(requestId)) {
+              return;
+            }
             interrupt(requestId);
-            if (failure !== undefined) return;
+            if (failure !== undefined) {
+              return;
+            }
             try {
               connection.send(
                 encode({ _tag: "Interrupt", requestId }, encoding, maxMessageBytes, binaryHeadroom),
               );
-            } catch (cause) {
-              fail(rpcError(cause));
+            } catch (error) {
+              fail(rpcError(error));
             }
           },
         };
         return {
           send: (id: number, message: FromClientEncoded): Effect.Effect<void, RpcClientError> => {
             recipients.add(id);
-            if (failure) return Effect.fail(failure);
+            if (failure) {
+              return Effect.fail(failure);
+            }
             // A declared operation's bulk field is measured exactly, before anything is sent, so
             // an oversized attachment costs the caller no wire and the owner no buffer. The rest
             // of that request keeps one envelope's allowance on top; every other packet keeps the
@@ -738,11 +791,11 @@ export const clientProtocolWithFastUnary = (
                 bound === undefined ? maxMessageBytes : bound.maxBytes + maxMessageBytes,
                 bound === undefined ? binaryHeadroom : 0,
               );
-            } catch (cause) {
+            } catch (error) {
               return Effect.fail(
-                bound !== undefined && cause instanceof SewedError && cause.code === "Limit"
+                bound !== undefined && error instanceof SewedError && error.code === "Limit"
                   ? besideEnvelope()
-                  : rpcError(cause),
+                  : rpcError(error),
               );
             }
             // Only the declared field is allowed to be bulk. Everything else in the request —
@@ -775,13 +828,14 @@ export const clientProtocolWithFastUnary = (
                 );
               }
               // A request that still fits one envelope is sent whole.
-              if (wire.byteLength > maxMessageBytes)
+              if (wire.byteLength > maxMessageBytes) {
                 sliced = { id: message.id, tag: message.tag, packet: wire };
+              }
             }
             let requestEntry: OpenRequest | undefined;
             if (message._tag === "Request") {
               const key = message.id;
-              if (requests.size >= maxRequestsPerConnection || requests.has(key))
+              if (requests.size >= maxRequestsPerConnection || requests.has(key)) {
                 return Effect.fail(
                   rpcError(
                     new SewedError({
@@ -790,6 +844,7 @@ export const clientProtocolWithFastUnary = (
                     }),
                   ),
                 );
+              }
               requestEntry = {
                 stream: undefined,
                 clientId: id,
@@ -819,9 +874,13 @@ export const clientProtocolWithFastUnary = (
               // removal to the `Effect.ensuring` below (which still runs, for every other way this
               // send can end) would answer `Closed` from that map regardless of `sent`.
               const possiblyReceived = () => {
-                if (undelivered.get(key) === closed) undelivered.delete(key);
+                if (undelivered.get(key) === closed) {
+                  undelivered.delete(key);
+                }
                 const entry = requests.get(key);
-                if (entry !== undefined) entry.sent = true;
+                if (entry !== undefined) {
+                  entry.sent = true;
+                }
               };
               return Semaphore.withPermits(
                 gate,
@@ -834,16 +893,20 @@ export const clientProtocolWithFastUnary = (
                 Effect.tapError(() => Effect.sync(() => interrupt(key))),
                 Effect.ensuring(
                   Effect.sync(() => {
-                    if (undelivered.get(key) === closed) undelivered.delete(key);
+                    if (undelivered.get(key) === closed) {
+                      undelivered.delete(key);
+                    }
                   }),
                 ),
               );
             }
             try {
               connection.send(wire);
-              if (requestEntry !== undefined) requestEntry.sent = true;
+              if (requestEntry !== undefined) {
+                requestEntry.sent = true;
+              }
               return Effect.void;
-            } catch (cause) {
+            } catch (error_) {
               const error =
                 message._tag === "Request"
                   ? rpcError(
@@ -851,17 +914,17 @@ export const clientProtocolWithFastUnary = (
                         code: "Closed",
                         message: "Connection closed before the request was sent",
                         reason: "transport/closed-before-send",
-                        cause,
+                        cause: error_,
                       }),
                     )
-                  : rpcError(cause);
+                  : rpcError(error_);
               fail(error);
               return Effect.fail(error);
             }
           },
           supportsAck: true,
           supportsTransferables: false,
-          codecFor: BinaryWire.codecFor,
+          codecFor: binaryWireCodecFor,
         };
       }),
     ).pipe(Effect.map((protocol) => ({ protocol, fastUnary })));

@@ -1,18 +1,17 @@
-import { Effect, Scope, Stream } from "effect";
-import {
-  Decidables,
-  Decision,
+import type { Scope, Stream } from "effect";
+import { Effect } from "effect";
+import type {
   DesktopCapturer as CaptureData,
   InAppPurchase as StoreData,
   MainContext,
   Menu,
-  Renderer,
   SewedError,
   SystemPreferences as PreferencesData,
   TouchBar as TouchBarData,
 } from "@sewed/core";
+import { Decidables, Decision, Renderer } from "@sewed/core";
+import type { BrowserWindow } from "@sewed/core/main";
 import {
-  BrowserWindow,
   DesktopCapturer,
   InAppPurchase,
   PushNotifications,
@@ -48,8 +47,11 @@ Renderer.run(entry, SystemPreferences.animation);
 // Desktop capture lists sources; the session decider chooses one, installed on the session's own
 // registry through Decidables.Session.DisplayMedia — there is no dedicated setter, and no null-
 // removal path: closing the decider's own scope is what removes it.
-const sources: Effect.Effect<readonly CaptureData.Source[], SewedError, MainContext> =
-  DesktopCapturer.sources({ types: ["screen"], thumbnailSize: { width: 64, height: 64 } });
+const sources: Effect.Effect<
+  ReadonlyArray<CaptureData.Source>,
+  SewedError,
+  MainContext
+> = DesktopCapturer.sources({ types: ["screen"], thumbnailSize: { width: 64, height: 64 } });
 const policy: Effect.Effect<void, SewedError, MainContext | Scope.Scope> = session.decide(
   Decidables.Session.DisplayMedia,
   // A decider's own Effect never carries a typed failure (`Decision.async`'s signature is
@@ -67,7 +69,7 @@ const policy: Effect.Effect<void, SewedError, MainContext | Scope.Scope> = sessi
 void sources;
 void policy;
 // @ts-expect-error setDisplayMedia is gone; screen sharing is now Decidables.Session.DisplayMedia.
-Session.setDisplayMedia(session, null);
+void Session.setDisplayMedia;
 // @ts-expect-error Capture source types are a closed set.
 DesktopCapturer.sources({ types: ["tab"] });
 
@@ -112,7 +114,7 @@ const share: Effect.Effect<void, SewedError, MainContext> = window.menu.share(
 );
 const sharing: Menu.SharingItem = { texts: ["hello"] };
 // A role list has its own type, exported from the root Menu namespace beside the item it builds.
-const roleNames: readonly Menu.RoleName[] = ["undo", "redo", "editMenu"];
+const roleNames: ReadonlyArray<Menu.RoleName> = ["undo", "redo", "editMenu"];
 const roleItem: Menu.Role = { kind: "role", role: "undo" };
 void roleNames;
 void roleItem;
@@ -120,11 +122,17 @@ void roleItem;
 const badRole: Menu.RoleName = "notARole";
 void badRole;
 const payments: Effect.Effect<boolean, SewedError, MainContext> = InAppPurchase.canMakePayments;
-const products: Effect.Effect<readonly StoreData.Product[], SewedError, MainContext> =
-  InAppPurchase.products(["pro"]);
+const products: Effect.Effect<
+  ReadonlyArray<StoreData.Product>,
+  SewedError,
+  MainContext
+> = InAppPurchase.products(["pro"]);
 const purchase: Effect.Effect<boolean, SewedError, MainContext> = InAppPurchase.purchase("pro", 2);
-const transactions: Stream.Stream<readonly StoreData.Transaction[], SewedError, MainContext> =
-  InAppPurchase.transactions;
+const transactions: Stream.Stream<
+  ReadonlyArray<StoreData.Transaction>,
+  SewedError,
+  MainContext
+> = InAppPurchase.transactions;
 const token: Effect.Effect<string, SewedError, MainContext> = PushNotifications.register;
 const pushes: Stream.Stream<unknown, SewedError, MainContext> = PushNotifications.notifications;
 void share;

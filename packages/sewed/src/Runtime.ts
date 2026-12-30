@@ -1,32 +1,33 @@
-import { Context, Deferred, Effect, Fiber, Option, Queue, Scope, Tracer } from "effect";
-import { Rpc, RpcSchema, RpcServer } from "effect/rpc";
-import type { RpcGroup } from "effect/rpc";
+import { propsOf } from "./Binding.ts";
+import { Context, Deferred, Effect, Fiber, Option, Queue, Tracer } from "effect";
+import type { Scope } from "effect";
+import { RpcSchema, RpcServer } from "effect/rpc";
+import type { Rpc, RpcGroup } from "effect/rpc";
 import type { FromClientEncoded } from "effect/rpc/RpcMessage";
 import { SewedError } from "./SewedError.ts";
 import { generateInstanceId } from "./InstanceId.ts";
 import { location, OwnerContext, sink } from "./internal/Diagnostics.ts";
-import {
-  maxPendingMessages,
-  type Connection,
-  Undecodable,
-  type Wire,
-} from "./internal/Transport.ts";
+import { maxPendingMessages, Undecodable } from "./internal/Transport.ts";
+import type { Connection, Wire } from "./internal/Transport.ts";
 import { answerBoundsOf, boundsOf } from "./internal/Bulk.ts";
 import { encodingOf } from "./internal/Encoding.ts";
-import * as BinaryWire from "./internal/BinaryWire.ts";
-import {
-  dropAssembly,
-  type Client,
-  type Incoming,
-  type OpenRequest,
-  type RequestId,
-} from "./internal/OwnerClient.ts";
-import * as OwnerReceive from "./internal/OwnerReceive.ts";
-import * as OwnerSend from "./internal/OwnerSend.ts";
-import * as QueueDiagnostics from "./internal/QueueDiagnostics.ts";
-import * as StreamDiagnostics from "./internal/StreamDiagnostics.ts";
-import * as PendingBytes from "./internal/PendingBytes.ts";
+import { codecFor as binaryWireCodecFor } from "./internal/BinaryWire.ts";
+import { dropAssembly } from "./internal/OwnerClient.ts";
+import type { Client, Incoming, OpenRequest, RequestId } from "./internal/OwnerClient.ts";
+import { make as ownerReceiveMake } from "./internal/OwnerReceive.ts";
+import type { Owner } from "./internal/OwnerReceive.ts";
+import { make as ownerSendMake } from "./internal/OwnerSend.ts";
+import { observe } from "./internal/QueueDiagnostics.ts";
+import { make as streamDiagnosticsMake } from "./internal/StreamDiagnostics.ts";
+import type { Identity } from "./internal/StreamDiagnostics.ts";
+import { make as pendingBytesMake } from "./internal/PendingBytes.ts";
 import { isBytes } from "./internal/Bytes.ts";
+
+const markHandling = (open: OpenRequest) => {
+  if (open.stage !== "ended") {
+    open.stage = "handling";
+  }
+};
 
 export type HandlerServices<Rpcs extends Rpc.Any> =
   | Rpc.ToHandler<Rpcs>
@@ -38,14 +39,14 @@ export const server = <Rpcs extends Rpc.Any>(
   options: { readonly ownerId?: string; readonly maxPendingBytes?: number } = {},
 ) =>
   Effect.gen(function* () {
-    const pendingBytes = yield* Effect.sync(() => PendingBytes.make(options.maxPendingBytes));
+    const pendingBytes = yield* Effect.sync(() => pendingBytesMake(options.maxPendingBytes));
     const encoding = encodingOf(protocol);
     const workerOwner = yield* Effect.serviceOption(OwnerContext);
     const ownerId =
       options.ownerId ??
       (Option.isSome(workerOwner) ? workerOwner.value.id : yield* generateInstanceId());
     const serverContext = yield* Effect.context<Rpc.ServicesServer<Rpcs>>();
-    const ownerServerServices = new Map(serverContext.mapUnsafe);
+    const ownerServerServices = new Map<string, unknown>(serverContext.mapUnsafe);
     for (const [key, value] of ownerServerServices) {
       if (
         typeof value === "object" &&
@@ -65,30 +66,33 @@ export const server = <Rpcs extends Rpc.Any>(
     observer?.emit({ _tag: "OwnerStarted", ownerId, ...placement });
     const bounds = boundsOf(protocol);
     const answerBounds = answerBoundsOf(protocol);
-    const transfers = observer === undefined ? undefined : StreamDiagnostics.make(observer.emit);
-    const identity = (clientId: number, requestId: RequestId): StreamDiagnostics.Identity => ({
+    const transfers = observer === undefined ? undefined : streamDiagnosticsMake(observer.emit);
+    const identity = (clientId: number, requestId: RequestId): Identity => ({
       ownerId,
       clientId,
       requestId: String(requestId),
       placement,
     });
-    let onStarted: OwnerReceive.Owner["onStarted"] = undefined;
+    let onStarted: Owner["onStarted"] = undefined;
     if (observer !== undefined) {
       const streamProcedures = new Set<string>();
       for (const [tag, request] of protocol.requests) {
-        if (Rpc.isRpc(request) && RpcSchema.isStreamSchema(request.successSchema))
+        if (RpcSchema.isStreamSchema(propsOf(request).successSchema)) {
           streamProcedures.add(tag);
+        }
       }
       onStarted = (clientId, request) => {
-        if (streamProcedures.has(request.tag)) transfers?.start(identity(clientId, request.id));
+        if (streamProcedures.has(request.tag)) {
+          transfers?.start(identity(clientId, request.id));
+        }
         observer.emit({
           _tag: "RequestStarted",
           ownerId,
           clientId,
           requestId: String(request.id),
           procedure: request.tag,
-          ...(request.traceId === undefined ? {} : { traceId: request.traceId }),
-          ...(request.spanId === undefined ? {} : { spanId: request.spanId }),
+          ...(request.traceId === undefined ? null : { traceId: request.traceId }),
+          ...(request.spanId === undefined ? null : { spanId: request.spanId }),
         });
       };
     }
@@ -96,7 +100,7 @@ export const server = <Rpcs extends Rpc.Any>(
     let closed = false;
     const clients = new Map<number, Client>();
     const inbox = yield* Queue.bounded<Incoming>(maxPendingMessages);
-    yield* QueueDiagnostics.observe(() => Queue.sizeUnsafe(inbox), maxPendingMessages, {
+    yield* observe(() => Queue.sizeUnsafe(inbox), maxPendingMessages, {
       kind: "rpc-server",
       ownerId,
       activeRequests: () =>
@@ -105,14 +109,18 @@ export const server = <Rpcs extends Rpc.Any>(
     const disconnects = yield* Queue.make<number>();
     const disconnect = (id: number, reason = "connection-closed") => {
       const client = clients.get(id);
-      if (!client) return;
+      if (!client) {
+        return;
+      }
       clients.delete(id);
       dropAssembly(client);
       for (const [requestId, request] of client.requests) {
         const stage = request.stage;
         request.stage = "ended";
         request.reservation.release();
-        if (typeof stage !== "string") stage.interruptUnsafe();
+        if (typeof stage !== "string") {
+          stage.interruptUnsafe();
+        }
         transfers?.finish(identity(id, requestId));
         observer?.emit({
           _tag: "RequestEnded",
@@ -132,8 +140,9 @@ export const server = <Rpcs extends Rpc.Any>(
       // never reaches this wait. The connection is closed and the client unregistered first: a
       // released wait can resume inline, inside this very call, and its next write must find
       // the client gone rather than a live connection to send one more frame down.
-      for (const acknowledgment of client.acknowledgments.values())
+      for (const acknowledgment of client.acknowledgments.values()) {
         Deferred.doneUnsafe(acknowledgment, Effect.void);
+      }
       Queue.offerUnsafe(disconnects, id);
     };
     /**
@@ -149,7 +158,9 @@ export const server = <Rpcs extends Rpc.Any>(
       outcome: "success" | "failure" | "interrupted",
     ) => {
       const request = client.requests.get(requestId);
-      if (clients.get(clientId) !== client || request === undefined) return;
+      if (clients.get(clientId) !== client || request === undefined) {
+        return;
+      }
       client.requests.delete(requestId);
       request.stage = "ended";
       request.reservation.release();
@@ -177,25 +188,30 @@ export const server = <Rpcs extends Rpc.Any>(
     // starts without allocating a fresh Effect.withFiber wrapper or closure per call.
     const dispatchRequestEffect = Effect.withFiber<void>((running) => {
       const clientId = pendingClientId;
-      const message = pendingMessage!;
-      const open = pendingOpen!;
+      const message = pendingMessage;
+      const open = pendingOpen;
+      if (!message || !open || !dispatchWrite) {
+        return Effect.die("No pending RPC request");
+      }
       pendingMessage = undefined;
       pendingOpen = undefined;
-      if (open.stage === "ended") return Effect.void;
+      if (open.stage === "ended") {
+        return Effect.void;
+      }
       open.stage = running;
-      return dispatchWrite!(clientId, message);
+      return dispatchWrite(clientId, message);
     });
     const activeDecodes = new Set<Fiber.Fiber<unknown, unknown>>();
-    const markHandling = (open: OpenRequest) => {
-      if (open.stage !== "ended") open.stage = "handling";
-    };
+
     const dispatchRequestNow = (
       clientId: number,
       message: Extract<FromClientEncoded, { _tag: "Request" }>,
       open: OpenRequest,
       runFork: ReturnType<typeof Effect.runForkWith<never>>,
     ): void => {
-      if (open.stage === "ended") return;
+      if (open.stage === "ended") {
+        return;
+      }
       pendingClientId = clientId;
       pendingMessage = message;
       pendingOpen = open;
@@ -219,7 +235,9 @@ export const server = <Rpcs extends Rpc.Any>(
     ): void => {
       const { clientId, message } = incoming;
       if (incoming._tag === "Control") {
-        if (!clients.has(clientId)) return;
+        if (!clients.has(clientId)) {
+          return;
+        }
         const fiber = runFork(write(clientId, message));
         if (fiber.pollUnsafe() === undefined) {
           activeDecodes.add(fiber);
@@ -274,7 +292,7 @@ export const server = <Rpcs extends Rpc.Any>(
       }
       return Queue.offerUnsafe(inbox, incoming);
     };
-    const send = OwnerSend.make({
+    const send = ownerSendMake({
       clients,
       encoding,
       answerBounds,
@@ -286,7 +304,7 @@ export const server = <Rpcs extends Rpc.Any>(
           ? undefined
           : (clientId, requestId, bytes) => transfers.frame(identity(clientId, requestId), bytes),
     });
-    const { receive, refuseUndecodable } = OwnerReceive.make({
+    const { receive, refuseUndecodable } = ownerReceiveMake({
       encoding,
       bounds,
       answerBounds,
@@ -309,7 +327,9 @@ export const server = <Rpcs extends Rpc.Any>(
               Effect.suspend(() => {
                 dispatchWrite = undefined;
                 dispatchRunFork = undefined;
-                if (activeDecodes.size === 0) return Effect.void;
+                if (activeDecodes.size === 0) {
+                  return Effect.void;
+                }
                 const pending = [...activeDecodes];
                 activeDecodes.clear();
                 return Effect.forEach(pending, Fiber.interrupt, { discard: true });
@@ -342,7 +362,7 @@ export const server = <Rpcs extends Rpc.Any>(
       supportsTransferables: false,
       supportsSpanPropagation: serverTracing,
       supportsNotifications: false,
-      codecFor: BinaryWire.codecFor,
+      codecFor: binaryWireCodecFor,
     });
     yield* RpcServer.make(protocol, {
       spanPrefix: "RpcServer",
@@ -356,10 +376,10 @@ export const server = <Rpcs extends Rpc.Any>(
               "sewed.runtime": placement.runtime,
               "sewed.runtime.id": placement.runtimeId,
               "sewed.thread.id": placement.threadId,
-              ...("processId" in placement ? { "sewed.process.id": placement.processId } : {}),
+              ...("processId" in placement ? { "sewed.process.id": placement.processId } : null),
             },
           }
-        : {}),
+        : null),
     }).pipe(
       Effect.provideService(RpcServer.Protocol, transport),
       Effect.provideContext(ownerServerContext),
@@ -368,9 +388,12 @@ export const server = <Rpcs extends Rpc.Any>(
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         closed = true;
-        for (const id of clients.keys()) disconnect(id, "owner-scope-closed");
-        if (Option.isNone(workerOwner))
+        for (const id of clients.keys()) {
+          disconnect(id, "owner-scope-closed");
+        }
+        if (Option.isNone(workerOwner)) {
           observer?.emit({ _tag: "OwnerClosed", ownerId, reason: "scope-closed" });
+        }
       }),
     );
     return {
@@ -389,7 +412,9 @@ export const server = <Rpcs extends Rpc.Any>(
           assembly: undefined,
           send: (message: Wire): boolean => {
             // A write resumed after a disconnect finds the client gone and sends nothing.
-            if (clients.get(id) !== client) return false;
+            if (clients.get(id) !== client) {
+              return false;
+            }
             try {
               connection.send(message);
               return true;
@@ -402,26 +427,34 @@ export const server = <Rpcs extends Rpc.Any>(
         clients.set(id, client);
         client.unsubscribe = connection.subscribe(
           (message) => {
-            if (clients.get(id) !== client) return;
+            if (clients.get(id) !== client) {
+              return;
+            }
             try {
-              if (typeof message !== "string" && !isBytes(message))
+              if (typeof message !== "string" && !isBytes(message)) {
                 disconnect(id, "invalid-message");
-              else receive(id, client, message);
+              } else {
+                receive(id, client, message);
+              }
             } catch (error) {
               // A whole request that parsed and names an identity not already open here fails
               // alone. A packet that did not parse, is not a request, or names a request already
               // running cannot be answered without confusing that request.
-              const requestId = error instanceof Undecodable ? error.requestId : undefined;
-              if (requestId === undefined || client.requests.has(requestId))
+              const requestId = Undecodable.is(error) ? error.requestId : undefined;
+              if (requestId === undefined || client.requests.has(requestId)) {
                 disconnect(id, "invalid-message");
-              else refuseUndecodable(id, client, requestId);
+              } else {
+                refuseUndecodable(id, client, requestId);
+              }
             }
           },
           (reason) => {
             disconnect(id, reason.code);
           },
         );
-        if (clients.get(id) !== client) client.unsubscribe();
+        if (clients.get(id) !== client) {
+          client.unsubscribe();
+        }
       },
     };
   });

@@ -14,6 +14,8 @@ export const register = (handle: SessionIdentity, session: Session): void => {
 
 export const resolve = (handle: SessionIdentity): Session => {
   const native = natives.get(handle);
-  if (native === undefined) throw new TypeError("Unknown Sewed session handle");
+  if (native === undefined) {
+    throw new TypeError("Unknown Sewed session handle");
+  }
   return native;
 };

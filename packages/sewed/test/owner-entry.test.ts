@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { once } from "node:events";
@@ -14,7 +15,7 @@ const owner = { ownerId: "test", bindings: [], diagnostics: false, tracing: fals
 const workerEntry = new URL("../lib/internal/worker-entry.js", import.meta.url);
 const utilityEntry = new URL("../lib/internal/subprocess-utility-entry.js", import.meta.url);
 
-test("file launchers boot standalone owners without loading a second runtime", async (t) => {
+void test("file launchers boot standalone owners without loading a second runtime", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "sewed-owner-entry-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
@@ -44,21 +45,29 @@ test("file launchers boot standalone owners without loading a second runtime", a
         ? new Worker(join(dir, "worker-entry.js"), { workerData: data, execArgv: [] })
         : fork(join(dir, "subprocess-utility-entry.js"), { execArgv: [] });
     t.after(async () => {
-      if (child instanceof Worker) await child.terminate();
-      else if (child.exitCode === null) child.kill();
+      if ("postMessage" in child) {
+        await child.terminate();
+      } else if (child.exitCode === null) {
+        child.kill();
+      }
     });
     const ready = once(child, "message");
     const exit = once(child, "exit");
-    if (!(child instanceof Worker)) child.send({ _tag: "Init", ...data });
+    if (!("postMessage" in child)) {
+      child.send({ _tag: "Init", ...data });
+    }
     const [message] = await ready;
     assert.equal(message._tag, "Ready", JSON.stringify(message));
-    if (child instanceof Worker) child.postMessage({ _tag: "Shutdown" });
-    else child.send({ _tag: "Shutdown" });
+    if ("postMessage" in child) {
+      child.postMessage({ _tag: "Shutdown" });
+    } else {
+      child.send({ _tag: "Shutdown" });
+    }
     assert.equal((await exit)[0], 0);
   }
 });
 
-test("a worker rejects malformed bindings before importing the entry", async () => {
+void test("a worker rejects malformed bindings before importing the entry", async () => {
   const url = "data:text/javascript,throw new Error('entry was evaluated')";
   const child = new Worker(workerEntry, {
     workerData: { ...owner, url, bindings: [{}] },
@@ -71,10 +80,12 @@ test("a worker rejects malformed bindings before importing the entry", async () 
   assert.equal((await exit)[0], 1);
 });
 
-test("a subprocess rejects malformed initialization before evaluating its utility", async (t) => {
+void test("a subprocess rejects malformed initialization before evaluating its utility", async (t) => {
   const child = fork(utilityEntry, { execArgv: [] });
   t.after(() => {
-    if (child.exitCode === null) child.kill();
+    if (child.exitCode === null) {
+      child.kill();
+    }
   });
   const exit = once(child, "exit");
   const reply = once(child, "message");
@@ -85,7 +96,7 @@ test("a subprocess rejects malformed initialization before evaluating its utilit
   assert.equal((await exit)[0], 1);
 });
 
-test("shutdown interrupts an entry suspended in import", { timeout: 5000 }, async (t) => {
+void test("shutdown interrupts an entry suspended in import", { timeout: 5000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "sewed-import-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "stall.mjs");
@@ -100,18 +111,24 @@ test("shutdown interrupts an entry suspended in import", { timeout: 5000 }, asyn
   const utility = fork(utilityEntry, { execArgv: [] });
   t.after(async () => {
     await worker.terminate();
-    if (utility.exitCode === null) utility.kill();
+    if (utility.exitCode === null) {
+      utility.kill();
+    }
   });
   const loaded = Promise.all([once(worker, "message"), once(utility, "message")]);
   const exits = Promise.all([once(worker, "exit"), once(utility, "exit")]);
   utility.send({ _tag: "Init", ...data });
-  for (const [message] of await loaded) assert.equal(message, "loading");
+  for (const [message] of await loaded) {
+    assert.equal(message, "loading");
+  }
   worker.postMessage({ _tag: "Shutdown" });
   utility.send({ _tag: "Shutdown" });
-  for (const [code] of await exits) assert.equal(code, 0);
+  for (const [code] of await exits) {
+    assert.equal(code, 0);
+  }
 });
 
-test("subprocess IPC accepts diagnostics controls and rejects malformed ones", () => {
+void test("subprocess IPC accepts diagnostics controls and rejects malformed ones", () => {
   const init = { _tag: "Init", url: utilityEntry.href, ownerId: "test", bindings: [] };
   assert.ok(isFromMain(init, false));
   assert.ok(isFromMain({ ...init, diagnostics: true, tracing: false }, false));
@@ -123,16 +140,17 @@ test("subprocess IPC accepts diagnostics controls and rejects malformed ones", (
   assert.equal(isFromChild({ _tag: "Diagnostics", events: [] }, false), false);
 });
 
-test("binary IPC honors negotiation and exposes only the selected byte range", () => {
+void test("binary IPC honors negotiation and exposes only the selected byte range", () => {
   const input = Uint8Array.of(5, 1, 2, 3, 6).subarray(1, 4);
   const data = dataMessage(1, input, true);
-  assert.ok(data._tag === "DataBin" && data.data instanceof Uint8Array);
+  assert.ok(data._tag === "DataBin" && Predicate.isUint8Array(data.data));
   assert.deepEqual(new Uint8Array(data.data.buffer), Uint8Array.of(1, 2, 3));
   assert.ok(isFromChild(data, true) && isFromMain(data, true));
   assert.equal(isFromChild(data, false), false);
   assert.equal(isFromMain(data, false), false);
   assert.ok(!isFromChild({ ...data, chan: -1 }, true));
   assert.ok(!isFromMain({ ...data, data: [1, 2, 3] }, true));
+  assert.ok(!isFromMain({ ...data, data: { [Symbol.toStringTag]: "Uint8Array" } }, true));
   const legacy = dataMessage(1, input, false);
   assert.ok(legacy._tag === "DataBin" && typeof legacy.data === "string");
   assert.deepEqual(binaryData(legacy.data), input);

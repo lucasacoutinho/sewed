@@ -1,29 +1,30 @@
 import { Effect, Schema } from "effect";
-import { Declaration, EvaluateOptions, InputEvent, type Members, type Of } from "../Automation.ts";
+import { Declaration, EvaluateOptions, InputEvent } from "../Automation.ts";
+import type { Members, Of } from "../Automation.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import type { Control } from "./WebContentsCore.ts";
 import { protocolError } from "./ProtocolError.ts";
 import { nativeError } from "./NativeOperation.ts";
 
-export interface DebuggerLike {
+export interface DebuggerLike<Reply = unknown> {
   attach(version?: string): void;
   detach(): void;
   isAttached(): boolean;
   on(event: "detach", listener: (event: Electron.Event, reason: string) => void): void;
   off(event: "detach", listener: (event: Electron.Event, reason: string) => void): void;
-  sendCommand(method: string, params?: unknown): Promise<unknown>;
+  sendCommand(method: string, params?: unknown): Promise<Reply>;
 }
 
 /** The structural subset of a WebContents the automation group drives. */
-export interface Contents {
+export interface Contents<Evaluation = unknown> {
   isDestroyed(): boolean;
-  executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
+  executeJavaScript(code: string, userGesture?: boolean): Promise<Evaluation>;
   executeJavaScriptInIsolatedWorld(
     worldId: number,
     scripts: ReadonlyArray<{ readonly code: string }>,
     userGesture?: boolean,
-  ): Promise<unknown>;
+  ): Promise<Evaluation>;
   sendInputEvent(
     event: Electron.MouseInputEvent | Electron.MouseWheelInputEvent | Electron.KeyboardInputEvent,
   ): void;
@@ -35,7 +36,15 @@ const decodeEvaluateOptions = Schema.decodeUnknownSync(EvaluateOptions);
 const decodeInput = Schema.decodeUnknownSync(InputEvent);
 const decodeJson = Schema.decodeUnknownSync(Schema.Json);
 
-export const make = <A extends Declaration = {}>(
+/** The declaration that grants nothing. */
+export type NoDeclaration = Pick<Declaration, never>;
+
+const decodeResult = <T, I>(result: Schema.Codec<T, I>, value: unknown) =>
+  Effect.mapError(Schema.decodeUnknownEffect(result)(value), (cause) =>
+    protocolError("Result does not match the declared schema", cause),
+  );
+
+export const make = <A extends Declaration = NoDeclaration>(
   declaration: A | undefined,
   contents: Contents,
   control: Pick<Control, "isClosed" | "closedError">,
@@ -51,15 +60,14 @@ export const make = <A extends Declaration = {}>(
     Effect.andThen(
       MainContext,
       Effect.suspend(() => {
-        if (!granted)
+        if (!granted) {
           return Effect.fail(protocolError(`${what} was not declared for these contents`));
-        if (control.isClosed() || contents.isDestroyed()) return Effect.fail(control.closedError());
+        }
+        if (control.isClosed() || contents.isDestroyed()) {
+          return Effect.fail(control.closedError());
+        }
         return run();
       }),
-    );
-  const decodeResult = <T, I>(result: Schema.Codec<T, I>, value: unknown) =>
-    Effect.mapError(Schema.decodeUnknownEffect(result)(value), (cause) =>
-      protocolError("Result does not match the declared schema", cause),
     );
   const failure = (message: string) => (cause: unknown) =>
     cause instanceof SewedError
@@ -75,14 +83,17 @@ export const make = <A extends Declaration = {}>(
   const attach = Effect.try({
     try: () => {
       if (ownsDebuggerAttachment) {
-        if (nativeDebugger.isAttached()) return;
+        if (nativeDebugger.isAttached()) {
+          return;
+        }
         ownsDebuggerAttachment = false;
       }
-      if (nativeDebugger.isAttached())
+      if (nativeDebugger.isAttached()) {
         throw new SewedError({
           code: "Limit",
           message: "Another debugger holds these contents",
         });
+      }
       nativeDebugger.attach("1.3");
       ownsDebuggerAttachment = true;
       nativeDebugger.on("detach", onDebuggerDetached);
@@ -124,8 +135,9 @@ export const make = <A extends Declaration = {}>(
       guarded(allowlist.size > 0, "devtools", () =>
         Effect.gen(function* () {
           const name: string = method;
-          if (!allowlist.has(name))
+          if (!allowlist.has(name)) {
             return yield* protocolError(`${name} is outside the DevTools allowlist`);
+          }
           const parameters = yield* Effect.try({
             try: () => (params === undefined ? undefined : decodeJson(params)),
             catch: (cause) => protocolError("Invalid DevTools parameters", cause),
@@ -148,7 +160,7 @@ export const make = <A extends Declaration = {}>(
             );
           },
           catch: (cause) =>
-            cause instanceof Schema.SchemaError
+            Schema.isSchemaError(cause)
               ? protocolError("Invalid input event", cause)
               : failure("Could not send input event")(cause),
         }),
@@ -160,11 +172,17 @@ export const make = <A extends Declaration = {}>(
     automation: members,
     release: () => {
       nativeDebugger.off("detach", onDebuggerDetached);
-      if (!ownsDebuggerAttachment) return;
+      if (!ownsDebuggerAttachment) {
+        return;
+      }
       ownsDebuggerAttachment = false;
-      if (contents.isDestroyed()) return;
+      if (contents.isDestroyed()) {
+        return;
+      }
       try {
-        if (nativeDebugger.isAttached()) nativeDebugger.detach();
+        if (nativeDebugger.isAttached()) {
+          nativeDebugger.detach();
+        }
       } catch {
         // The contents are closing; a detach failure leaves nothing to release.
       }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Layer, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Mcp from "@sewed/mcp";
+import { policy, testClient, fromProtocol } from "@sewed/mcp";
 import { absent } from "./absent.mjs";
 
 const PingProtocol = RpcGroup.make(
@@ -11,19 +11,19 @@ const PingProtocol = RpcGroup.make(
   }),
 );
 
-test("MCP server runs without Electron, Vite, or React installed", async () => {
+void test("MCP server runs without Electron, Vite, or React installed", async () => {
   absent({
     packages: ["electron", "vite", "@sewed/vite", "react"],
     entries: ["@sewed/core", "@sewed/mcp", "@sewed/mcp/main"],
   });
-  const access = Mcp.policy({ initial: "read-only" });
+  const access = policy({ initial: "read-only" });
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* Mcp.testClient(
+        const client = yield* testClient(
           Layer.mergeAll(
             access.layer,
-            Mcp.fromProtocol(
+            fromProtocol(
               PingProtocol,
               { ping: () => Effect.succeed({ ok: true }) },
               { access: { ping: "read" } },

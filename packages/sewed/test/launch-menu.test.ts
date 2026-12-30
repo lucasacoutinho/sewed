@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
 import { Menu } from "@sewed/core";
-import * as Declarations from "../src/internal/Declarations.ts";
+import { apply, willFinishLaunching } from "../src/internal/Declarations.ts";
+import type { LaunchNative } from "../src/internal/Declarations.ts";
 
-test("a launch step is registered before readiness, and a menu item update keeps its closed set", () => {
+void test("a launch step is registered before readiness, and a menu item update keeps its closed set", () => {
   let registered: (() => void) | undefined;
-  const native: Declarations.LaunchNative = {
+  const native: LaunchNative = {
     once: (_event, listener) => {
       registered = listener;
     },
   };
   let ran = 0;
   assert.equal(
-    Declarations.apply([Declarations.willFinishLaunching(native, () => ran++)], {
+    apply([willFinishLaunching(native, () => ran++)], {
       isReady: () => false,
     }),
     undefined,

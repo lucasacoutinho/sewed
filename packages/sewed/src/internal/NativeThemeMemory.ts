@@ -1,10 +1,14 @@
-import { Effect, Layer, Stream } from "effect";
-import * as NativeTheme from "../NativeTheme.ts";
+import type { Layer } from "effect";
+import { Effect, Stream } from "effect";
+import { capability } from "../NativeTheme.ts";
+import type { State, Options } from "../NativeTheme.ts";
 import type { SewedError } from "../SewedError.ts";
-import * as CapabilityMemory from "./CapabilityMemory.ts";
-import * as NativeThemePolicy from "./NativeThemePolicy.ts";
+import { memory as capabilityMemoryMemory } from "./CapabilityMemory.ts";
+import type { Recorder } from "./CapabilityMemory.ts";
+import { operations as nativeThemePolicyOperations } from "./NativeThemePolicy.ts";
+import type { Core } from "./NativeThemePolicy.ts";
 
-const system: NativeTheme.State = {
+const system: State = {
   source: "system",
   shouldUseDarkColors: false,
   shouldUseHighContrastColors: false,
@@ -15,7 +19,7 @@ const system: NativeTheme.State = {
 
 // A core that stands in for Electron. The policy above it is the very code the native Layer runs,
 // so a test meets the rules a renderer would, on a machine with no desktop to theme.
-const core: NativeThemePolicy.Core<never> = {
+const core: Core<never> = {
   state: Stream.make(system),
   setSource: () => Effect.void,
 };
@@ -25,11 +29,11 @@ const core: NativeThemePolicy.Core<never> = {
  * a recorder listing the calls. Invalid options still fail as the Layer builds.
  */
 export const memory = (
-  options: NativeTheme.Options = {},
-): Layer.Layer<typeof NativeTheme.capability | CapabilityMemory.Recorder, SewedError> =>
-  CapabilityMemory.memory(NativeTheme.capability, (implement) =>
+  options: Options = {},
+): Layer.Layer<typeof capability | Recorder, SewedError> =>
+  capabilityMemoryMemory(capability, (implement) =>
     implement(
-      Effect.map(NativeThemePolicy.operations(options, core), (operations) => ({
+      Effect.map(nativeThemePolicyOperations(options, core), (operations) => ({
         state: () => operations.state,
         setSource: ({ source }) => operations.setSource(source),
       })),

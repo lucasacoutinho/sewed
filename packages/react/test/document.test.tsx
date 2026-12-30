@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as React from "react";
+import React from "react";
 import { renderToString } from "react-dom/server";
 import { Effect, Exit, Schema, Scope } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding, Renderer, SewedError } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { host as testingHost, main } from "@sewed/core/testing";
 import { store } from "../src/testing.ts";
 import { connect, documentStore, RuntimeProvider, useRuntimeStatus } from "../src/index.ts";
 import type { RuntimeState } from "../src/index.ts";
 
 const waitFor = async (predicate: () => boolean, description: string): Promise<void> => {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + 2000;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
-    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${description}`);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2);
+    });
   }
 };
 
@@ -24,7 +28,7 @@ const installWindow = (value: object) => {
 };
 const listeners = { addEventListener: () => {}, removeEventListener: () => {} };
 const helloResult = { session: "s1", runtimeId: "r1", tracing: false, bindings: [] };
-const bridge = (hello: () => Promise<unknown>) => ({
+const bridge = (hello: () => Promise<typeof helloResult>) => ({
   ...listeners,
   sewed: {
     hello,
@@ -40,7 +44,7 @@ const closedFailure = (error: unknown) => error instanceof SewedError && error.c
 
 // This file's own module load has registered nothing yet: every other test file gets the same
 // clean slate, because `node --test` runs each file in its own process.
-test("documentStore() before any connect in this process is the static unavailable store", () => {
+void test("documentStore() before any connect in this process is the static unavailable store", () => {
   const before = documentStore();
   assert.equal(before.getSnapshot().status, "unavailable");
   assert.equal(
@@ -50,14 +54,14 @@ test("documentStore() before any connect in this process is the static unavailab
   );
 });
 
-test("connect(entry) registers its store as documentStore()'s", () => {
+void test("connect(entry) registers its store as documentStore()'s", () => {
   installWindow({ ...listeners });
   const connected = connect(entry);
   assert.equal(documentStore(), connected);
   connected.close();
 });
 
-test("a second connect in one document replaces and closes the first", async () => {
+void test("a second connect in one document replaces and closes the first", async () => {
   installWindow(bridge(async () => helloResult));
   const first = connect(entry);
   await waitFor(() => first.getSnapshot().status === "ready", "first ready");
@@ -77,10 +81,10 @@ const handlers = Protocol.toLayer({
   echo: ({ value }: { readonly value: string }) => Effect.succeed(value),
 });
 
-test("store(bindings) registers itself as documentStore()'s store while open; close() restores what was there", async () => {
+void test("store(bindings) registers itself as documentStore()'s store while open; close() restores what was there", async () => {
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const before = documentStore();
   const desktop = store([Binding.to(Slot, host)]);
@@ -91,14 +95,14 @@ test("store(bindings) registers itself as documentStore()'s store while open; cl
   await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-test("two nested test stores unwind in order", async () => {
+void test("two nested test stores unwind in order", async () => {
   const outerScope = await Effect.runPromise(Scope.make());
   const outerHost = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(outerScope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(outerScope), Effect.provide(main)),
   );
   const innerScope = await Effect.runPromise(Scope.make());
   const innerHost = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(innerScope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(innerScope), Effect.provide(main)),
   );
   const before = documentStore();
   const outer = store([Binding.to(Slot, outerHost)]);
@@ -117,14 +121,14 @@ test("two nested test stores unwind in order", async () => {
   await Effect.runPromise(Scope.close(innerScope, Exit.void));
 });
 
-test("stand-ins close in any order: the outer closing first still leaves the inner in front, and the inner closing last restores what was there before either opened", async () => {
+void test("stand-ins close in any order: the outer closing first still leaves the inner in front, and the inner closing last restores what was there before either opened", async () => {
   const outerScope = await Effect.runPromise(Scope.make());
   const outerHost = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(outerScope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(outerScope), Effect.provide(main)),
   );
   const innerScope = await Effect.runPromise(Scope.make());
   const innerHost = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(innerScope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(innerScope), Effect.provide(main)),
   );
   const before = documentStore();
   const outer = store([Binding.to(Slot, outerHost)]);
@@ -147,11 +151,11 @@ test("stand-ins close in any order: the outer closing first still leaves the inn
   await Effect.runPromise(Scope.close(innerScope, Exit.void));
 });
 
-test("connect() while a test store stands in leaves the stand-in in front, and reaches the new connection once it closes", async () => {
+void test("connect() while a test store stands in leaves the stand-in in front, and reaches the new connection once it closes", async () => {
   installWindow(bridge(async () => helloResult));
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const testStore = store([Binding.to(Slot, host)]);
   assert.equal(documentStore(), testStore);
@@ -171,10 +175,10 @@ test("connect() while a test store stands in leaves the stand-in in front, and r
   await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-test("closing a test store twice is a no-op the second time", async () => {
+void test("closing a test store twice is a no-op the second time", async () => {
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const before = documentStore();
   const desktop = store([Binding.to(Slot, host)]);
@@ -189,10 +193,10 @@ test("closing a test store twice is a no-op the second time", async () => {
   await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-test("RuntimeProvider without a store prop renders over documentStore()", async () => {
+void test("RuntimeProvider without a store prop renders over documentStore()", async () => {
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const desktop = store([Binding.to(Slot, host)]);
   let captured: RuntimeState | undefined;

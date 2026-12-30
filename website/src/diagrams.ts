@@ -4,7 +4,9 @@ const mermaidFence = /^```mermaid\n([\s\S]*?)^```$/gm;
 
 export function diagram(source: string, id: string) {
   const description = source.match(/^ *accDescr: +(.+)$/m);
-  if (!description) throw new Error(`Missing Mermaid accDescr in ${id}`);
+  if (!description) {
+    throw new Error(`Missing Mermaid accDescr in ${id}`);
+  }
   const label = description[1]
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
@@ -18,7 +20,7 @@ export function diagram(source: string, id: string) {
   })
     // Use the site's local fonts and scoped colors instead of the global SVG stylesheet.
     .replace(/<style>[\s\S]*?<\/style>/, "")
-    .replace(/\n */g, "")
+    .replaceAll(/\n */g, "")
     // Multiple charts on one page otherwise share arrowhead IDs.
     .replaceAll(' id="', ` id="${id}-`)
     .replaceAll("url(#", `url(#${id}-`);
@@ -27,5 +29,7 @@ export function diagram(source: string, id: string) {
 
 export function renderDiagrams(markdown: string, slug: string) {
   let count = 0;
-  return markdown.replace(mermaidFence, (_, source) => diagram(source, `${slug}-${++count}`));
+  return markdown.replaceAll(mermaidFence, (_, source: string) =>
+    diagram(source, `${slug}-${++count}`),
+  );
 }

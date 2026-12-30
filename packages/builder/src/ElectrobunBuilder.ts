@@ -18,11 +18,14 @@ import {
   toBuildArch,
   toBuildPlatform,
   toNodePlatform,
-  type BuildArch,
-  type BuildPlatform,
-  type DesktopBuildConfig,
-  type DesktopBuildResult,
-  type ReleaseChannel,
+} from "./Config.ts";
+import type {
+  BuildArch,
+  BuildPlatform,
+  DesktopBuildConfig,
+  DesktopBuildResult,
+  JsonObject,
+  ReleaseChannel,
 } from "./Config.ts";
 import {
   assertDeclaredAssetsExist,
@@ -57,7 +60,7 @@ export const generateElectrobunConfig = (
     readonly cwd?: string;
     readonly postBuildScript?: string;
   } = {},
-): Record<string, unknown> => {
+): JsonObject => {
   const cwd = resolve(options.cwd ?? process.cwd());
   const version = options.version ?? resolveAppVersion(config, cwd);
   const eb = config.electrobun ?? {};
@@ -78,12 +81,15 @@ export const generateElectrobunConfig = (
   };
   addCopy(config.entry.renderer, "views/mainview");
   for (const asset of collectEntryAssets(config.entry)) {
-    if (eb.aot !== undefined) continue;
+    if (eb.aot !== undefined) {
+      continue;
+    }
     validateNonAotAsset("electrobun", asset);
     addCopy(asset.source, `bun/${asset.output}`);
   }
-  for (const [source, destination] of Object.entries(eb.extraCopy ?? {}))
+  for (const [source, destination] of Object.entries(eb.extraCopy ?? {})) {
     addCopy(source, destination);
+  }
   const copy = Object.fromEntries(sources);
 
   const winIcon = resolveIconPath(config.icon, "win");
@@ -102,7 +108,7 @@ export const generateElectrobunConfig = (
       name: config.productName,
       identifier: config.appId,
       version,
-      ...(config.description === undefined ? {} : { description: config.description }),
+      ...(config.description === undefined ? null : { description: config.description }),
     },
     build: {
       mainProcess: "bun",
@@ -115,29 +121,29 @@ export const generateElectrobunConfig = (
       mac: {
         bundleCEF: renderer === "cef",
         defaultRenderer: renderer,
-        ...(macIcon === undefined ? {} : { icons: macIcon }),
+        ...(macIcon === undefined ? null : { icons: macIcon }),
         ...(eb.mac ?? {}),
       },
       linux: {
         bundleCEF: renderer === "cef",
         defaultRenderer: renderer,
-        ...(linuxIcon === undefined ? {} : { icon: linuxIcon }),
+        ...(linuxIcon === undefined ? null : { icon: linuxIcon }),
         ...(eb.linux ?? {}),
       },
       win: {
         bundleCEF: renderer === "cef",
         defaultRenderer: renderer,
-        ...(winIcon === undefined ? {} : { icon: winIcon }),
+        ...(winIcon === undefined ? null : { icon: winIcon }),
         ...(eb.win ?? {}),
       },
     },
-    ...(baseUrl === undefined ? {} : { release: { baseUrl } }),
+    ...(baseUrl === undefined ? null : { release: { baseUrl } }),
     runtime: {
       exitOnLastWindowClosed: eb.exitOnLastWindowClosed ?? false,
     },
     ...extraConfig,
     ...(options.postBuildScript === undefined
-      ? {}
+      ? null
       : {
           scripts: {
             ...(existingScripts ?? {}),
@@ -182,8 +188,13 @@ const locateBuiltElectrobunDir = (
         entry.name === `${productName}.app` ||
         entry.name === `${productName}-${envChannel}.app`,
     );
-    if (preferred !== undefined) return join(candidateFolder, preferred.name);
-    if (entries.length === 1) return join(candidateFolder, entries[0]!.name);
+    if (preferred !== undefined) {
+      return join(candidateFolder, preferred.name);
+    }
+    const [only] = entries;
+    if (entries.length === 1 && only !== undefined) {
+      return join(candidateFolder, only.name);
+    }
   }
   throw new Error(
     `Could not locate built Electrobun app directory under ${candidateFolder}. Check electrobun build output or pass prebuiltAppDir.`,
@@ -220,9 +231,9 @@ const writeMergedVersionJson = (
   let existingHash: string | undefined;
   if (existsSync(versionPath)) {
     try {
-      const parsed = JSON.parse(readFileSync(versionPath, "utf8")) as { readonly hash?: unknown };
-      if (typeof parsed.hash === "string" && parsed.hash.length > 0) {
-        existingHash = parsed.hash;
+      const parsed: unknown = JSON.parse(readFileSync(versionPath, "utf8"));
+      if (isRecord(parsed) && typeof parsed["hash"] === "string" && parsed["hash"].length > 0) {
+        existingHash = parsed["hash"];
       }
     } catch {
       // Overwrite invalid version.json cleanly.
@@ -231,7 +242,7 @@ const writeMergedVersionJson = (
   const manifest = generateElectrobunVersionJson(config, {
     version,
     channel,
-    ...(existingHash === undefined ? {} : { hash: existingHash }),
+    ...(existingHash === undefined ? null : { hash: existingHash }),
   });
   mkdirSync(resourcesDir, { recursive: true });
   writeFileSync(versionPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
@@ -239,9 +250,13 @@ const writeMergedVersionJson = (
 };
 
 const toWindowsFileVersion = (version: string | undefined): string | undefined => {
-  if (version === undefined) return undefined;
+  if (version === undefined) {
+    return undefined;
+  }
   const match = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?/.exec(version.trim());
-  if (match === null) return undefined;
+  if (match === null) {
+    return undefined;
+  }
   return `${match[1]}.${match[2]}.${match[3]}.${match[4] ?? "0"}`;
 };
 
@@ -254,7 +269,9 @@ const resolveElectrobunAotWindows = (
   platform: BuildPlatform,
 ): AotWindowsOptions | undefined => {
   const explicit = config.electrobun?.aot?.windows;
-  if (platform !== "win" && explicit === undefined) return undefined;
+  if (platform !== "win" && explicit === undefined) {
+    return undefined;
+  }
   const icon = explicit?.icon ?? resolveIconPath(config.icon, "win");
   const title = explicit?.title ?? config.productName;
   const publisher = explicit?.publisher ?? config.author;
@@ -262,12 +279,12 @@ const resolveElectrobunAotWindows = (
   const description = explicit?.description ?? config.description;
   return {
     hideConsole: explicit?.hideConsole ?? true,
-    ...(icon === undefined ? {} : { icon }),
-    ...(title === undefined ? {} : { title }),
-    ...(publisher === undefined ? {} : { publisher }),
-    ...(winVersion === undefined ? {} : { version: winVersion }),
-    ...(description === undefined ? {} : { description }),
-    ...(explicit?.copyright === undefined ? {} : { copyright: explicit.copyright }),
+    ...(icon === undefined ? null : { icon }),
+    ...(title === undefined ? null : { title }),
+    ...(publisher === undefined ? null : { publisher }),
+    ...(winVersion === undefined ? null : { version: winVersion }),
+    ...(description === undefined ? null : { description }),
+    ...(explicit?.copyright === undefined ? null : { copyright: explicit.copyright }),
   };
 };
 
@@ -279,7 +296,9 @@ export const buildElectrobunAotOptions = (
   options: { readonly version?: string; readonly platform?: BuildPlatform } = {},
 ): AotBuildOptions | undefined => {
   const aot = config.electrobun?.aot;
-  if (aot === undefined) return undefined;
+  if (aot === undefined) {
+    return undefined;
+  }
   const version = options.version ?? resolveAppVersion(config, cwd);
   const platform = options.platform ?? toBuildPlatform();
   const windows = resolveElectrobunAotWindows(config, version, platform);
@@ -287,25 +306,25 @@ export const buildElectrobunAotOptions = (
     appDir: appOutDir,
     cwd,
     entrypoint: config.entry.electrobunMain ?? config.entry.main,
-    ...(aot.mode === undefined ? {} : { mode: aot.mode }),
-    ...(aot.binaryName === undefined ? {} : { binaryName: aot.binaryName }),
-    ...(aot.pruneInterpreter === undefined ? {} : { pruneInterpreter: aot.pruneInterpreter }),
-    ...(aot.pruneUpdaterTools === undefined ? {} : { pruneUpdaterTools: aot.pruneUpdaterTools }),
-    ...(aot.jitPolicy === undefined ? {} : { jitPolicy: aot.jitPolicy }),
-    ...(aot.bytecodeOrder === undefined ? {} : { bytecodeOrder: aot.bytecodeOrder }),
-    ...(aot.trim === undefined ? {} : { trim: aot.trim }),
-    ...(aot.aotOrder === undefined ? {} : { aotOrder: aot.aotOrder }),
-    ...(aot.aotRecordOrder === undefined ? {} : { aotRecordOrder: aot.aotRecordOrder }),
-    ...(aot.aotHarden === undefined ? {} : { aotHarden: aot.aotHarden }),
-    ...(aot.explain === undefined ? {} : { explain: aot.explain }),
+    ...(aot.mode === undefined ? null : { mode: aot.mode }),
+    ...(aot.binaryName === undefined ? null : { binaryName: aot.binaryName }),
+    ...(aot.pruneInterpreter === undefined ? null : { pruneInterpreter: aot.pruneInterpreter }),
+    ...(aot.pruneUpdaterTools === undefined ? null : { pruneUpdaterTools: aot.pruneUpdaterTools }),
+    ...(aot.jitPolicy === undefined ? null : { jitPolicy: aot.jitPolicy }),
+    ...(aot.bytecodeOrder === undefined ? null : { bytecodeOrder: aot.bytecodeOrder }),
+    ...(aot.trim === undefined ? null : { trim: aot.trim }),
+    ...(aot.aotOrder === undefined ? null : { aotOrder: aot.aotOrder }),
+    ...(aot.aotRecordOrder === undefined ? null : { aotRecordOrder: aot.aotRecordOrder }),
+    ...(aot.aotHarden === undefined ? null : { aotHarden: aot.aotHarden }),
+    ...(aot.explain === undefined ? null : { explain: aot.explain }),
     ...(aot.disallowCodeGenerationFromStrings === undefined
-      ? {}
+      ? null
       : { disallowCodeGenerationFromStrings: aot.disallowCodeGenerationFromStrings }),
-    ...(windows === undefined ? {} : { windows }),
-    ...(aot.devkitRoot === undefined ? {} : { devkitRoot: aot.devkitRoot }),
-    ...(aot.bunPath === undefined ? {} : { bunPath: aot.bunPath }),
-    ...(config.entry.workers === undefined ? {} : { workers: config.entry.workers }),
-    ...(config.entry.utilities === undefined ? {} : { utilities: config.entry.utilities }),
+    ...(windows === undefined ? null : { windows }),
+    ...(aot.devkitRoot === undefined ? null : { devkitRoot: aot.devkitRoot }),
+    ...(aot.bunPath === undefined ? null : { bunPath: aot.bunPath }),
+    ...(config.entry.workers === undefined ? null : { workers: config.entry.workers }),
+    ...(config.entry.utilities === undefined ? null : { utilities: config.entry.utilities }),
   };
 };
 
@@ -317,7 +336,9 @@ const runAotForBundle = async (
   platform: BuildPlatform,
 ): Promise<string | undefined> => {
   const aotOptions = buildElectrobunAotOptions(appOutDir, cwd, config, { version, platform });
-  if (aotOptions === undefined) return undefined;
+  if (aotOptions === undefined) {
+    return undefined;
+  }
   const { buildAot } = await import("@sewed/electrobun/aot");
   const aotResult = buildAot(aotOptions);
   return aotResult.outputPath;
@@ -325,7 +346,9 @@ const runAotForBundle = async (
 
 const resolveAotModuleUrl = (cwd: string): string | undefined => {
   const localEntry = join(cwd, "node_modules", "@sewed", "electrobun", "lib", "aot.js");
-  if (existsSync(localEntry)) return pathToFileURL(localEntry).href;
+  if (existsSync(localEntry)) {
+    return pathToFileURL(localEntry).href;
+  }
   try {
     return import.meta.resolve("@sewed/electrobun/aot");
   } catch {
@@ -333,14 +356,18 @@ const resolveAotModuleUrl = (cwd: string): string | undefined => {
   }
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const resolveOwnModuleUrl = (fileBase: string): string => {
   const siblingJs = new URL(`./${fileBase}.js`, import.meta.url);
-  if (existsSync(fileURLToPath(siblingJs))) return siblingJs.href;
+  if (existsSync(fileURLToPath(siblingJs))) {
+    return siblingJs.href;
+  }
   const libJs = new URL(`../lib/${fileBase}.js`, import.meta.url);
-  if (existsSync(fileURLToPath(libJs))) return libJs.href;
+  if (existsSync(fileURLToPath(libJs))) {
+    return libJs.href;
+  }
   return new URL(`./${fileBase}.ts`, import.meta.url).href;
 };
 
@@ -379,7 +406,7 @@ const writePostBuildScript = (params: {
     aotModuleUrl,
     aotOptions,
     nonAotAssets,
-    ...(existingPostBuild === undefined ? {} : { existingPostBuild }),
+    ...(existingPostBuild === undefined ? null : { existingPostBuild }),
     config: {
       appId: params.config.appId,
       productName: params.config.productName,
@@ -528,7 +555,9 @@ export const buildElectrobun = async (
   const assets = collectEntryAssets(config.entry);
   const hasAot = config.electrobun?.aot !== undefined;
   if (!hasAot) {
-    for (const asset of assets) validateNonAotAsset("electrobun", asset);
+    for (const asset of assets) {
+      validateNonAotAsset("electrobun", asset);
+    }
     assertDeclaredAssetsExist("electrobun", cwd, assets);
   }
 
@@ -570,7 +599,7 @@ export const buildElectrobun = async (
         generateElectrobunConfigSource(config, {
           version,
           cwd,
-          ...(postBuildScript === undefined ? {} : { postBuildScript }),
+          ...(postBuildScript === undefined ? null : { postBuildScript }),
         }),
         "utf8",
       );
@@ -579,7 +608,7 @@ export const buildElectrobun = async (
         cwd,
         packageName: "electrobun",
         binName: "electrobun",
-        ...(options.electrobunBin === undefined ? {} : { explicitBin: options.electrobunBin }),
+        ...(options.electrobunBin === undefined ? null : { explicitBin: options.electrobunBin }),
         args,
       });
       const result = spawnSync(invocation.command, invocation.args, { cwd, stdio: "inherit" });
@@ -596,12 +625,23 @@ export const buildElectrobun = async (
         throw new Error(`electrobun build ${detail}`);
       }
       if (receiptPath !== undefined && existsSync(receiptPath)) {
-        postBuildReceipt = JSON.parse(readFileSync(receiptPath, "utf8")) as {
-          readonly appDir?: string;
-          readonly resourcesDir?: string;
-          readonly updateConfigPath?: string;
-          readonly aotOutputPath?: string;
-        };
+        const parsedReceipt: unknown = JSON.parse(readFileSync(receiptPath, "utf8"));
+        if (isRecord(parsedReceipt)) {
+          postBuildReceipt = {
+            ...(typeof parsedReceipt["appDir"] === "string"
+              ? { appDir: parsedReceipt["appDir"] }
+              : null),
+            ...(typeof parsedReceipt["resourcesDir"] === "string"
+              ? { resourcesDir: parsedReceipt["resourcesDir"] }
+              : null),
+            ...(typeof parsedReceipt["updateConfigPath"] === "string"
+              ? { updateConfigPath: parsedReceipt["updateConfigPath"] }
+              : null),
+            ...(typeof parsedReceipt["aotOutputPath"] === "string"
+              ? { aotOutputPath: parsedReceipt["aotOutputPath"] }
+              : null),
+          };
+        }
       }
     } finally {
       if (hadPrior && priorContent !== undefined) {
@@ -664,7 +704,7 @@ export const buildElectrobun = async (
     version,
     appOutDir,
     resourcesDir,
-    ...(updateConfigPath === undefined ? {} : { updateConfigPath }),
-    ...(aotOutputPath === undefined ? {} : { aotOutputPath }),
+    ...(updateConfigPath === undefined ? null : { updateConfigPath }),
+    ...(aotOutputPath === undefined ? null : { aotOutputPath }),
   };
 };

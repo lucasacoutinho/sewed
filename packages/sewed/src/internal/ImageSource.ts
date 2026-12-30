@@ -1,7 +1,9 @@
 import { nativeImage } from "electron";
+import { isBytes } from "./Bytes.ts";
 import type { NativeImage } from "electron";
 import { Schema } from "effect";
-import { type Scaled, Source } from "../Image.ts";
+import { Source } from "../Image.ts";
+import type { Scaled } from "../Image.ts";
 import { SewedError } from "../SewedError.ts";
 
 const decodeSource = Schema.decodeUnknownSync(Source);
@@ -17,11 +19,12 @@ const scaled = (value: Scaled, label: string): NativeImage => {
   const image = nativeImage.createEmpty();
   for (const { scaleFactor, bytes } of value.representations) {
     const buffer = Buffer.from(bytes);
-    if (nativeImage.createFromBuffer(buffer).isEmpty())
+    if (nativeImage.createFromBuffer(buffer).isEmpty()) {
       throw new SewedError({
         code: "Protocol",
         message: `${label} is not a readable image at scale factor ${scaleFactor}`,
       });
+    }
     image.addRepresentation({ scaleFactor, buffer });
   }
   return image;
@@ -31,23 +34,24 @@ export const nativeImageOf = (source: Source, label: string): NativeImage => {
   let value: Source;
   try {
     value = decodeSource(source);
-  } catch (cause) {
+  } catch (error) {
     throw new SewedError({
       code: "Protocol",
       message: `${label} is not a valid image source`,
-      cause,
+      cause: error,
     });
   }
   const image =
     typeof value === "string"
       ? nativeImage.createFromPath(value)
-      : value instanceof Uint8Array
+      : isBytes(value)
         ? nativeImage.createFromBuffer(Buffer.from(value))
         : scaled(value, label);
-  if (image.isEmpty())
+  if (image.isEmpty()) {
     throw new SewedError({
       code: "Protocol",
       message: `${label} is not a readable image: ${typeof value === "string" ? value : "bytes"}`,
     });
+  }
   return image;
 };

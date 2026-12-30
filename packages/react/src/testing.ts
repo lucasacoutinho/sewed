@@ -1,9 +1,10 @@
 import { Cause, Context, Effect, Exit, Scope } from "effect";
-import { Binding, ClientContext, SewedError } from "@sewed/core";
-import type { RendererContext } from "@sewed/core";
+import { Binding, ClientContext } from "@sewed/core";
+import type { RendererContext, SewedError } from "@sewed/core";
 import { renderer } from "@sewed/core/testing";
-import * as Connection from "./internal/Connection.ts";
-import * as Store from "./internal/Store.ts";
+import { unavailable, runWith, standIn } from "./internal/Connection.ts";
+import type { RuntimeStore, RuntimeState } from "./internal/Connection.ts";
+import { subscribers } from "./internal/Store.ts";
 
 type Services = ClientContext | RendererContext;
 
@@ -22,10 +23,10 @@ type Services = ClientContext | RendererContext;
  * (whatever scope `Testing.host` itself was built in) are the caller's, and are released the same
  * way any other `Testing.host` use releases them: when that surrounding scope closes.
  */
-export const store = (bindings: readonly Binding.Bound[]): Connection.RuntimeStore => {
+export const store = (bindings: ReadonlyArray<Binding.Bound>): RuntimeStore => {
   const scope = Scope.makeUnsafe();
-  const listeners = Store.subscribers();
-  let state: Connection.RuntimeState;
+  const listeners = subscribers();
+  let state: RuntimeState;
   let context: Context.Context<Services> | undefined;
 
   const program = Effect.gen(function* () {
@@ -47,9 +48,7 @@ export const store = (bindings: readonly Binding.Bound[]): Connection.RuntimeSto
     (): Effect.Effect<Context.Context<Services>, SewedError> =>
       state.status === "ready" && context !== undefined
         ? Effect.succeed(context)
-        : Effect.fail(
-            Connection.unavailable(state.status === "unavailable" ? state.cause : Cause.empty),
-          ),
+        : Effect.fail(unavailable(state.status === "unavailable" ? state.cause : Cause.empty)),
   );
 
   const close = () => {
@@ -59,14 +58,14 @@ export const store = (bindings: readonly Binding.Bound[]): Connection.RuntimeSto
     listeners.notify();
     restore();
   };
-  const result: Connection.RuntimeStore = {
+  const result: RuntimeStore = {
     subscribe: listeners.subscribe,
     getSnapshot: () => state,
     close,
     [Symbol.dispose]: close,
     runtime,
-    run: (effect, runOptions) => Connection.runWith(result, effect, runOptions),
+    run: (effect, runOptions) => runWith(result, effect, runOptions),
   };
-  const restore = Connection.standIn(result);
+  const restore = standIn(result);
   return result;
 };

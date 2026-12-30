@@ -1,9 +1,11 @@
 import { EventEmitter } from "node:events";
-import type { Session } from "electron";
+import { sessionDouble } from "./electron-doubles.ts";
 
-type Listener = (details: never, callback: (response: unknown) => void) => void;
+type RequestDetails = Electron.OnBeforeSendHeadersListenerDetails &
+  Partial<Electron.OnHeadersReceivedListenerDetails>;
+type Listener = (details: Partial<RequestDetails>, callback: (response: unknown) => void) => void;
 
-const requestDetails = (overrides: Record<string, unknown>) => ({
+const requestDetails = (overrides: Partial<RequestDetails>): Partial<RequestDetails> => ({
   id: 1,
   url: "https://example.com/submit",
   method: "POST",
@@ -88,25 +90,26 @@ export const fakeSession = (blobs: Record<string, Uint8Array> = {}) => {
     setCertificateVerifyProc: () => {},
     setDisplayMediaRequestHandler: () => {},
   });
-  // Test-only bridge: the library reads these members structurally; Electron's class is not loadable in Node.
-  const native = emitter as unknown as Session;
+  const native = sessionDouble(emitter);
   const listenerFor = (stage: NativeStage) => {
     const listener = listeners.get(stage);
-    if (!listener) throw new Error(`${stage} has no listener`);
+    if (!listener) {
+      throw new Error(`${stage} has no listener`);
+    }
     return listener;
   };
   /** Fires a deciding stage and resolves with whatever the library answered Electron. */
-  const fire = (stage: NativeStage, overrides: Record<string, unknown> = {}) =>
+  const fire = (stage: NativeStage, overrides: Partial<RequestDetails> = {}) =>
     new Promise<unknown>((resolve, reject) => {
       try {
-        listenerFor(stage)(requestDetails(overrides) as never, resolve);
-      } catch (cause) {
-        reject(cause);
+        listenerFor(stage)(requestDetails(overrides), resolve);
+      } catch (error) {
+        reject(error);
       }
     });
   /** Fires an observation stage, which Electron hands no callback and expects no answer from. */
-  const emit = (stage: NativeStage, overrides: Record<string, unknown> = {}) => {
-    listenerFor(stage)(requestDetails(overrides) as never, () => {});
+  const emit = (stage: NativeStage, overrides: Partial<RequestDetails> = {}) => {
+    listenerFor(stage)(requestDetails(overrides), () => {});
   };
   return {
     native,

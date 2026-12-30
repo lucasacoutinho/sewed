@@ -25,7 +25,13 @@ export interface HealthOptions {
   readonly memoryIntervalMs?: number;
 }
 
-export interface InstrumentOptions extends HealthOptions {}
+export type InstrumentOptions = HealthOptions;
+
+interface FrameScript {
+  readonly duration?: number;
+  readonly sourceURL?: string;
+  readonly invoker?: string;
+}
 
 interface ActiveSpanInfo {
   name?: string | undefined;
@@ -50,8 +56,9 @@ interface PerfHooksModule {
 }
 
 const perfHooksModule = (): PerfHooksModule | undefined => {
-  if (typeof process === "undefined" || typeof process.getBuiltinModule !== "function")
+  if (typeof process === "undefined" || typeof process.getBuiltinModule !== "function") {
     return undefined;
+  }
   try {
     return process.getBuiltinModule("node:perf_hooks") as PerfHooksModule | undefined;
   } catch {
@@ -84,7 +91,9 @@ const placementOf = (placement: Placement): Placement => ({
 
 const sanitizeUrl = (raw: string): string | undefined => {
   const trimmed = raw.trim();
-  if (trimmed === "") return undefined;
+  if (trimmed === "") {
+    return undefined;
+  }
   try {
     const parsed = new URL(trimmed);
     parsed.search = "";
@@ -100,7 +109,9 @@ const attributeLabel = (span: Tracer.Span, key: string): string | undefined =>
   label(span.attributes.get(key));
 
 const outcomeOf = (status: Tracer.SpanStatus): TraceSpan["outcome"] => {
-  if (status._tag === "Started") return "running";
+  if (status._tag === "Started") {
+    return "running";
+  }
   return status.exit._tag === "Success" ? "success" : "failure";
 };
 
@@ -118,13 +129,13 @@ const spanObservation = (
     _tag: "TraceSpan",
     traceId,
     spanId,
-    ...(parent === undefined ? {} : { parentId: identifier(parent.spanId) }),
+    ...(parent === undefined ? null : { parentId: identifier(parent.spanId) }),
     name: clampLabel(span.name),
     startTime: timestamp(status.startTime),
-    ...(status._tag === "Ended" ? { endTime: timestamp(status.endTime) } : {}),
+    ...(status._tag === "Ended" ? { endTime: timestamp(status.endTime) } : null),
     outcome: outcomeOf(status),
-    ...(ownerId === undefined ? {} : { ownerId }),
-    ...(binding === undefined ? {} : { binding }),
+    ...(ownerId === undefined ? null : { ownerId }),
+    ...(binding === undefined ? null : { binding }),
     ...locationInfo,
   };
 };
@@ -177,7 +188,9 @@ const observedTracer = (
     context: current.context,
     span(options) {
       const span = current.span(options);
-      if (!span.sampled) return span;
+      if (!span.sampled) {
+        return span;
+      }
       const traceId = identifier(span.traceId);
       const spanId = identifier(span.spanId);
       recordSpanInfo(span, activeSpan);
@@ -236,8 +249,8 @@ const observedTracer = (
                   durationMs: syncDurationMs,
                   blockingMs: Math.max(0, syncDurationMs - thresholdMs),
                   spanName: clampLabel(span.name),
-                  ...(ownerId === undefined ? {} : { ownerId }),
-                  ...(binding === undefined ? {} : { binding }),
+                  ...(ownerId === undefined ? null : { ownerId }),
+                  ...(binding === undefined ? null : { binding }),
                   ...locationInfo,
                 });
               }
@@ -317,9 +330,9 @@ const observedScheduler = (
                   kind: "effect-turn",
                   durationMs,
                   blockingMs: Math.max(0, durationMs - thresholdMs),
-                  ...(spanName === undefined ? {} : { spanName }),
-                  ...(ownerId === undefined ? {} : { ownerId }),
-                  ...(binding === undefined ? {} : { binding }),
+                  ...(spanName === undefined ? null : { spanName }),
+                  ...(ownerId === undefined ? null : { ownerId }),
+                  ...(binding === undefined ? null : { binding }),
                   ...locationInfo,
                 };
                 observer(event);
@@ -345,14 +358,14 @@ const sampleMemory = (placement: Placement): MemorySample | undefined => {
           heapUsedBytes: mem.heapUsed,
           ...(Number.isFinite(mem.heapTotal) && mem.heapTotal >= 0
             ? { heapTotalBytes: mem.heapTotal }
-            : {}),
-          ...(Number.isFinite(mem.rss) && mem.rss >= 0 ? { rssBytes: mem.rss } : {}),
+            : null),
+          ...(Number.isFinite(mem.rss) && mem.rss >= 0 ? { rssBytes: mem.rss } : null),
           ...(Number.isFinite(mem.external) && mem.external >= 0
             ? { externalBytes: mem.external }
-            : {}),
+            : null),
           ...(Number.isFinite(mem.arrayBuffers) && mem.arrayBuffers >= 0
             ? { arrayBuffersBytes: mem.arrayBuffers }
-            : {}),
+            : null),
           ...placementOf(placement),
         };
       }
@@ -360,16 +373,12 @@ const sampleMemory = (placement: Placement): MemorySample | undefined => {
       return undefined;
     }
   }
-  const perfMemory = (
-    performance as {
-      readonly memory?: {
-        readonly usedJSHeapSize?: number;
-        readonly totalJSHeapSize?: number;
-      };
-    }
-  ).memory;
+  // Chromium alone reports its heap here.
+  const perfMemory = "memory" in performance ? performance.memory : undefined;
   if (
-    perfMemory !== undefined &&
+    typeof perfMemory === "object" &&
+    perfMemory !== null &&
+    "usedJSHeapSize" in perfMemory &&
     typeof perfMemory.usedJSHeapSize === "number" &&
     Number.isFinite(perfMemory.usedJSHeapSize) &&
     perfMemory.usedJSHeapSize >= 0
@@ -377,11 +386,12 @@ const sampleMemory = (placement: Placement): MemorySample | undefined => {
     return {
       _tag: "MemorySample",
       heapUsedBytes: perfMemory.usedJSHeapSize,
-      ...(typeof perfMemory.totalJSHeapSize === "number" &&
+      ...("totalJSHeapSize" in perfMemory &&
+      typeof perfMemory.totalJSHeapSize === "number" &&
       Number.isFinite(perfMemory.totalJSHeapSize) &&
       perfMemory.totalJSHeapSize >= 0
         ? { heapTotalBytes: perfMemory.totalJSHeapSize }
-        : {}),
+        : null),
       ...placementOf(placement),
     };
   }
@@ -390,8 +400,9 @@ const sampleMemory = (placement: Placement): MemorySample | undefined => {
 
 const checkedPositive = (value: number | undefined, fallback: number, name: string): number => {
   const resolved = value ?? fallback;
-  if (!Number.isFinite(resolved) || resolved <= 0)
+  if (!Number.isFinite(resolved) || resolved <= 0) {
     throw new RangeError(`${name} must be greater than zero`);
+  }
   return resolved;
 };
 
@@ -400,7 +411,9 @@ const defaultThresholdFor = (placement: Placement): number =>
 
 const startEventLoopDelayMonitor = (): EventLoopDelayMonitor | undefined => {
   const hooks = perfHooksModule();
-  if (hooks?.monitorEventLoopDelay === undefined) return undefined;
+  if (hooks?.monitorEventLoopDelay === undefined) {
+    return undefined;
+  }
   try {
     const monitor = hooks.monitorEventLoopDelay({ resolution: 10 });
     monitor.enable();
@@ -414,7 +427,9 @@ const startEventLoopDelayMonitor = (): EventLoopDelayMonitor | undefined => {
 export const health = (options: HealthOptions = {}): Effect.Effect<void, never, Scope.Scope> =>
   Effect.gen(function* () {
     const observer = yield* sink;
-    if (observer?.tracing !== true) return;
+    if (observer?.tracing !== true) {
+      return;
+    }
     const placement = yield* location;
     const intervalMs = yield* Effect.sync(() =>
       checkedPositive(options.intervalMs, defaultIntervalMs, "Runtime health interval"),
@@ -457,7 +472,9 @@ export const health = (options: HealthOptions = {}): Effect.Effect<void, never, 
                 monitor.reset();
                 if (Number.isFinite(maxNs) && maxNs > 0) {
                   const maxMs = maxNs / 1_000_000;
-                  if (maxMs > delayMs) delayMs = maxMs;
+                  if (maxMs > delayMs) {
+                    delayMs = maxMs;
+                  }
                 }
               }
               observer.emit({
@@ -478,7 +495,9 @@ export const health = (options: HealthOptions = {}): Effect.Effect<void, never, 
               if (now - lastMemorySampleAt >= memoryIntervalMs) {
                 lastMemorySampleAt = now;
                 const memory = sampleMemory(placement);
-                if (memory !== undefined) observer.emit(memory);
+                if (memory !== undefined) {
+                  observer.emit(memory);
+                }
               }
               expected = now + intervalMs;
             }),
@@ -506,7 +525,7 @@ export const startRendererBlockingMonitor = (
   const PO = (
     globalThis as {
       readonly PerformanceObserver?: typeof PerformanceObserver & {
-        readonly supportedEntryTypes?: readonly string[];
+        readonly supportedEntryTypes?: ReadonlyArray<string>;
       };
     }
   ).PerformanceObserver;
@@ -519,11 +538,7 @@ export const startRendererBlockingMonitor = (
         for (const raw of list.getEntries()) {
           const entry = raw as PerformanceEntry & {
             readonly blockingDuration?: number;
-            readonly scripts?: readonly {
-              readonly duration?: number;
-              readonly sourceURL?: string;
-              readonly invoker?: string;
-            }[];
+            readonly scripts?: ReadonlyArray<FrameScript>;
           };
           const durationMs =
             Number.isFinite(entry.duration) && entry.duration >= 0 ? entry.duration : 0;
@@ -533,11 +548,12 @@ export const startRendererBlockingMonitor = (
             entry.blockingDuration >= 0
               ? entry.blockingDuration
               : Math.max(0, durationMs - frameDropThresholdMs);
-          let topScript:
-            | { readonly duration?: number; readonly sourceURL?: string; readonly invoker?: string }
-            | undefined;
-          if (Array.isArray(entry.scripts)) {
-            for (const candidate of entry.scripts) {
+          let topScript: FrameScript | undefined;
+          const scripts: ReadonlyArray<FrameScript> | undefined = Array.isArray(entry.scripts)
+            ? entry.scripts
+            : undefined;
+          if (scripts !== undefined) {
+            for (const candidate of scripts) {
               if (
                 topScript === undefined ||
                 (candidate.duration ?? 0) > (topScript.duration ?? 0)
@@ -557,8 +573,8 @@ export const startRendererBlockingMonitor = (
             kind: "long-animation-frame",
             durationMs,
             blockingMs,
-            ...(scriptUrl === undefined ? {} : { scriptUrl }),
-            ...(invoker === undefined ? {} : { invoker }),
+            ...(scriptUrl === undefined ? null : { scriptUrl }),
+            ...(invoker === undefined ? null : { invoker }),
             ...locationInfo,
           });
         }
@@ -566,7 +582,7 @@ export const startRendererBlockingMonitor = (
       observer.observe({
         type: "long-animation-frame",
         buffered: false,
-      } as PerformanceObserverInit);
+      });
       supportsLoAF = true;
       cleanups.push(() => observer.disconnect());
     } catch {
@@ -589,7 +605,7 @@ export const startRendererBlockingMonitor = (
           });
         }
       });
-      observer.observe({ type: "longtask", buffered: false } as PerformanceObserverInit);
+      observer.observe({ type: "longtask", buffered: false });
       cleanups.push(() => observer.disconnect());
     } catch {
       // Ignore unsupported observer configuration.
@@ -603,7 +619,9 @@ export const startRendererBlockingMonitor = (
     const doc = (globalThis as { readonly document?: { readonly visibilityState?: string } })
       .document;
     const tick = (now: number) => {
-      if (!active) return;
+      if (!active) {
+        return;
+      }
       const delta = now - lastTimestamp;
       lastTimestamp = now;
       if (
@@ -649,7 +667,9 @@ export const instrument = <A, E, R>(
 ): Effect.Effect<A, E, R | Scope.Scope> =>
   Effect.gen(function* () {
     const observer = yield* sink;
-    if (observer?.tracing !== true) return yield* program;
+    if (observer?.tracing !== true) {
+      return yield* program;
+    }
     yield* health(options);
     const placement = yield* location;
     const thresholdMs = yield* Effect.sync(() =>

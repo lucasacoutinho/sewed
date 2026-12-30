@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { JsonObject } from "../Config.ts";
 
 export interface ResolvedToolCommand {
   readonly command: string;
-  readonly args: readonly string[];
+  readonly args: ReadonlyArray<string>;
 }
 
 export interface ResolveBuilderToolOptions {
@@ -12,15 +13,15 @@ export interface ResolveBuilderToolOptions {
   readonly packageName: string;
   readonly binName: string;
   readonly explicitBin?: string;
-  readonly args: readonly string[];
+  readonly args: ReadonlyArray<string>;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isJsScript = (filePath: string): boolean => /\.[cm]?js$/i.test(filePath);
 
-const toInvocation = (target: string, args: readonly string[]): ResolvedToolCommand =>
+const toInvocation = (target: string, args: ReadonlyArray<string>): ResolvedToolCommand =>
   isJsScript(target)
     ? { command: process.execPath, args: [target, ...args] }
     : { command: target, args: [...args] };
@@ -52,10 +53,14 @@ export const resolveBuilderTool = (options: ResolveBuilderToolOptions): Resolved
   const bin = isRecord(raw) ? raw["bin"] : undefined;
   let entry: string | undefined;
   if (typeof bin === "string") {
-    if (bin.trim() !== "") entry = bin.trim();
+    if (bin.trim() !== "") {
+      entry = bin.trim();
+    }
   } else if (isRecord(bin)) {
     const candidate = bin[options.binName];
-    if (typeof candidate === "string" && candidate.trim() !== "") entry = candidate.trim();
+    if (typeof candidate === "string" && candidate.trim() !== "") {
+      entry = candidate.trim();
+    }
   }
   if (entry === undefined) {
     throw new Error(

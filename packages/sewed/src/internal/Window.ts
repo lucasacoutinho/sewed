@@ -4,42 +4,55 @@ import { Deferred, Effect, Exit, PubSub, Schema, Scope, Stream } from "effect";
 import type { Source as ImageSource } from "../Image.ts";
 import { generateInstanceId } from "../InstanceId.ts";
 import { MainContext } from "../RuntimeContext.ts";
-import * as Menu from "../Menu.ts";
+import { ApplicationOptions } from "../Menu.ts";
 import { SewedError } from "../SewedError.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
+import { register as contentsRegistryRegister } from "./ContentsRegistry.ts";
 import { nativeImageOf } from "./ImageSource.ts";
-import * as ApplicationMenu from "./ApplicationMenu.ts";
-import * as Handles from "./Handles.ts";
-import * as Observation from "./Observation.ts";
+import { makeIn } from "./ApplicationMenu.ts";
+import type { Handle as ApplicationMenuHandle } from "./ApplicationMenu.ts";
+import { contents as handlesContents } from "./Handles.ts";
+import { fromEmitter } from "./Observation.ts";
 import { only } from "./Platform.ts";
-import * as View from "./View.ts";
-import * as TouchBar from "./TouchBar.ts";
-import * as WindowControls from "../WindowControls.ts";
+import { makeParent, makeRoot, decodeColor } from "./View.ts";
+import type { AttachOptions as ViewAttachOptions, ParentState } from "./View.ts";
+import { make as touchBarMake } from "./TouchBar.ts";
+import {
+  BoundsUpdate,
+  Opacity,
+  Progress,
+  ProgressMode,
+  AlwaysOnTopLevel,
+  Size,
+  Bounds,
+  TitleBarOverlay,
+  AspectRatio,
+} from "../WindowControls.ts";
+import type { State, Event, SizeLimits } from "../WindowControls.ts";
 import { webContents } from "./WebContents.ts";
 import { Options as OptionsSchema } from "./WindowOptions.ts";
-import * as WindowClose from "./WindowClose.ts";
-import * as WindowPlatform from "./WindowPlatform.ts";
-import * as WindowTitle from "./WindowTitle.ts";
+import { make as windowCloseMake } from "./WindowClose.ts";
+import { make as windowPlatformMake } from "./WindowPlatform.ts";
+import { holdsTitle } from "./WindowTitle.ts";
 import { protocolError } from "./ProtocolError.ts";
 import { nativeError } from "./NativeOperation.ts";
 
-export type AttachOptions = View.AttachOptions;
-const decodeBounds = Schema.decodeUnknownSync(WindowControls.BoundsUpdate);
+export type AttachOptions = ViewAttachOptions;
+const decodeBounds = Schema.decodeUnknownSync(BoundsUpdate);
 const decodeFullScreen = Schema.decodeUnknownSync(Schema.Boolean);
 const decodeBoolean = Schema.decodeUnknownSync(Schema.Boolean);
 const decodeString = Schema.decodeUnknownSync(Schema.String);
-const decodeOpacity = Schema.decodeUnknownSync(WindowControls.Opacity);
-const decodeProgress = Schema.decodeUnknownSync(WindowControls.Progress);
-const decodeProgressMode = Schema.decodeUnknownSync(WindowControls.ProgressMode);
-const decodeLevel = Schema.decodeUnknownSync(WindowControls.AlwaysOnTopLevel);
+const decodeOpacity = Schema.decodeUnknownSync(Opacity);
+const decodeProgress = Schema.decodeUnknownSync(Progress);
+const decodeProgressMode = Schema.decodeUnknownSync(ProgressMode);
+const decodeLevel = Schema.decodeUnknownSync(AlwaysOnTopLevel);
 /** How long after an event or a command the window's state is read once more; see `settle`. */
 const settleDelay = 250;
-const decodeSize = Schema.decodeUnknownSync(WindowControls.Size);
-const decodeRectangle = Schema.decodeUnknownSync(WindowControls.Bounds);
-const decodeShape = Schema.decodeUnknownSync(Schema.Array(WindowControls.Bounds));
-const decodeOverlay = Schema.decodeUnknownSync(WindowControls.TitleBarOverlay);
+const decodeSize = Schema.decodeUnknownSync(Size);
+const decodeRectangle = Schema.decodeUnknownSync(Bounds);
+const decodeShape = Schema.decodeUnknownSync(Schema.Array(Bounds));
+const decodeOverlay = Schema.decodeUnknownSync(TitleBarOverlay);
 const decodeSourceId = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
-const decodeAspectRatio = Schema.decodeUnknownSync(WindowControls.AspectRatio);
+const decodeAspectRatio = Schema.decodeUnknownSync(AspectRatio);
 const decodeOptions = Schema.decodeUnknownSync(OptionsSchema);
 
 /** Any Sewed window handle; the registry resolves it to its native window. */
@@ -60,8 +73,12 @@ export const isOpen = (handle: object): boolean => natives.get(handle)?.isDestro
 export const idOf = (native: NativeBaseWindow): string | undefined => ids.get(native);
 const parentOf = (handle: Parent): NativeBaseWindow => {
   const native = natives.get(handle);
-  if (native === undefined) throw protocolError("Parent window was not created by Sewed");
-  if (native.isDestroyed()) throw closedError("Parent window is closed");
+  if (native === undefined) {
+    throw protocolError("Parent window was not created by Sewed");
+  }
+  if (native.isDestroyed()) {
+    throw closedError("Parent window is closed");
+  }
   return native;
 };
 /** Validates plain options and resolves the parent handle into Electron's constructor options. */
@@ -69,17 +86,19 @@ export const nativeOptions = (options: Options, parent: Parent | undefined) => {
   let settings: Options;
   try {
     settings = decodeOptions(options);
-  } catch (cause) {
-    throw protocolError("Invalid window options", cause);
+  } catch (error) {
+    throw protocolError("Invalid window options", error);
   }
-  if (settings.modal === true && parent === undefined)
+  if (settings.modal === true && parent === undefined) {
     throw protocolError("A modal window needs a parent");
+  }
   if (
     settings.windowStatePersistence !== undefined &&
     settings.windowStatePersistence !== false &&
     settings.name === undefined
-  )
+  ) {
     throw protocolError("A window that persists its state needs a name");
+  }
   return parent === undefined ? settings : { ...settings, parent: parentOf(parent) };
 };
 
@@ -89,7 +108,7 @@ const operationError = (cause: unknown) =>
 const settingError = (cause: unknown) =>
   cause instanceof SewedError ? cause : protocolError("Invalid window setting", cause);
 
-const decodeMenuOptions = Schema.decodeUnknownSync(Menu.ApplicationOptions);
+const decodeMenuOptions = Schema.decodeUnknownSync(ApplicationOptions);
 
 export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
   Effect.gen(function* () {
@@ -100,7 +119,9 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
     yield* Scope.addFinalizer(
       lifetime,
       Effect.sync(() => {
-        if (!native.isDestroyed()) native.destroy();
+        if (!native.isDestroyed()) {
+          native.destroy();
+        }
       }),
     );
     return yield* Effect.gen(function* () {
@@ -108,55 +129,64 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
       const surrounding = yield* Effect.context<never>();
       const id = yield* generateInstanceId();
       if (primary !== undefined) {
-        const unregister = ContentsRegistry.register(primary.id, id);
+        const unregister = contentsRegistryRegister(primary.id, id);
         yield* Scope.addFinalizer(lifetime, Effect.sync(unregister));
       }
       const { contents, registry } =
         primary === undefined
           ? { contents: undefined, registry: undefined }
           : yield* webContents(primary, { windowDecidesTitle: true }).pipe(Scope.provide(lifetime));
-      if (primary !== undefined && contents !== undefined)
+      if (primary !== undefined && contents !== undefined) {
         yield* Scope.addFinalizer(
           lifetime,
-          Effect.sync(Handles.contents.publish(id, contents, () => primary.isDestroyed())),
+          Effect.sync(handlesContents.publish(id, contents, () => primary.isDestroyed())),
         );
+      }
       let phase: "Open" | "Approved" | "Closed" = "Open";
       const isClosed = () => phase === "Closed" || native.isDestroyed();
-      const parentState = (): View.ParentState =>
+      const parentState = (): ParentState =>
         native.isDestroyed() ? "destroyed" : phase === "Closed" ? "closed" : "open";
-      const children = View.makeParent({
+      const children = makeParent({
         view: () => native.contentView,
         state: parentState,
       });
 
-      const root = View.makeRoot({
+      const root = makeRoot({
         get: () => native.contentView,
         set: (view) => native.setContentView(view),
         state: parentState,
       });
 
       const approveClose = () => {
-        if (phase !== "Open" || native.isDestroyed()) return;
+        if (phase !== "Open" || native.isDestroyed()) {
+          return;
+        }
         phase = "Approved";
         try {
           native.close();
         } finally {
           // A synchronous closed event is terminal. A native veto needs a fresh decision.
-          if (phase === "Approved") phase = "Open";
+          if (phase === "Approved") {
+            phase = "Open";
+          }
         }
       };
       const {
         gate,
         decide,
         registry: windowRegistry,
-      } = WindowClose.make(id, approveClose, isClosed);
+      } = windowCloseMake(id, approveClose, isClosed);
       const onClosed = () => {
-        if (phase === "Closed") return;
+        if (phase === "Closed") {
+          return;
+        }
         phase = "Closed";
         Effect.runForkWith(surrounding)(Scope.close(lifetime, Exit.void));
       };
       const onClose = (event: Electron.Event) => {
-        if (phase !== "Open") return;
+        if (phase !== "Open") {
+          return;
+        }
         event.preventDefault();
         gate.request();
       };
@@ -173,9 +203,13 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
           Effect.gen(function* () {
             native.off("close", onClose);
             yield* gate.close();
-            if (!native.isDestroyed()) native.destroy();
+            if (!native.isDestroyed()) {
+              native.destroy();
+            }
             native.off("closed", onClosed);
-            if (native.isDestroyed()) Deferred.doneUnsafe(closed, Effect.void);
+            if (native.isDestroyed()) {
+              Deferred.doneUnsafe(closed, Effect.void);
+            }
           }),
         ),
       );
@@ -185,7 +219,9 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
           MainContext,
           Effect.try({
             try: () => {
-              if (isClosed()) throw closedError("Window is closed");
+              if (isClosed()) {
+                throw closedError("Window is closed");
+              }
               return run();
             },
             catch: operationError,
@@ -201,7 +237,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
               : Effect.try({ try: run, catch: (cause) => nativeError(message, cause) }),
           ),
         );
-      const readState = (): WindowControls.State => ({
+      const readState = (): State => ({
         bounds: native.getBounds(),
         normalBounds: native.getNormalBounds(),
         contentBounds: native.getContentBounds(),
@@ -223,9 +259,9 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         menuBarVisible: native.isMenuBarVisible(),
         kiosk: native.isKiosk(),
       });
-      const state = yield* PubSub.sliding<WindowControls.State>({ capacity: 2, replay: 1 });
+      const state = yield* PubSub.sliding<State>({ capacity: 2, replay: 1 });
       let published: string | undefined;
-      const publishState = (next: WindowControls.State) => {
+      const publishState = (next: State) => {
         published = JSON.stringify(next);
         Effect.runSyncWith(surrounding)(PubSub.publish(state, next));
       };
@@ -234,13 +270,17 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
       let observers = 0;
       let pendingUpdate: NodeJS.Immediate | undefined;
       const cancelUpdate = () => {
-        if (pendingUpdate === undefined) return;
+        if (pendingUpdate === undefined) {
+          return;
+        }
         clearImmediate(pendingUpdate);
         pendingUpdate = undefined;
       };
       const update = () => {
         cancelUpdate();
-        if (observers !== 0 && !isClosed()) publishState(readState());
+        if (observers !== 0 && !isClosed()) {
+          publishState(readState());
+        }
       };
       // Geometry can settle after the event or the command that announced it, with no further
       // event: Windows lays the content area out again after the menu bar hides, macOS finishes
@@ -249,23 +289,35 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
       // an observer never sees it as a duplicate.
       let trailing: ReturnType<typeof setTimeout> | undefined;
       const cancelSettle = () => {
-        if (trailing === undefined) return;
+        if (trailing === undefined) {
+          return;
+        }
         clearTimeout(trailing);
         trailing = undefined;
       };
       const settle = () => {
         cancelSettle();
-        if (observers === 0) return;
+        if (observers === 0) {
+          return;
+        }
         trailing = setTimeout(() => {
           trailing = undefined;
-          if (observers === 0 || isClosed()) return;
+          if (observers === 0 || isClosed()) {
+            return;
+          }
           const next = readState();
-          if (JSON.stringify(next) !== published) publishState(next);
+          if (JSON.stringify(next) !== published) {
+            publishState(next);
+          }
         }, settleDelay);
       };
       const updateAfterEvent = () => {
-        if (observers === 0 || phase === "Closed") return;
-        if (pendingUpdate === undefined) pendingUpdate = setImmediate(update);
+        if (observers === 0 || phase === "Closed") {
+          return;
+        }
+        if (pendingUpdate === undefined) {
+          pendingUpdate = setImmediate(update);
+        }
         settle();
       };
       const events = [
@@ -295,18 +347,23 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
       // precedes the native title change; the state snapshot's own read of it is deferred to the
       // next turn either way.
       const titleUpdated = (event: Electron.Event, title: string) => {
-        if (registry !== undefined && WindowTitle.holdsTitle(registry, title))
+        if (registry !== undefined && holdsTitle(registry, title)) {
           event.preventDefault();
+        }
         updateAfterEvent();
       };
       const emitter: EventEmitter = native;
-      for (const event of events) emitter.on(event, updateAfterEvent);
+      for (const event of events) {
+        emitter.on(event, updateAfterEvent);
+      }
       emitter.on("page-title-updated", titleUpdated);
       yield* Scope.addFinalizer(
         lifetime,
         Effect.sync(() => {
           cancelUpdate();
-          for (const event of events) emitter.off(event, updateAfterEvent);
+          for (const event of events) {
+            emitter.off(event, updateAfterEvent);
+          }
           cancelSettle();
           emitter.off("page-title-updated", titleUpdated);
         }),
@@ -325,7 +382,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
               settle();
             }),
         );
-      const platform = WindowPlatform.make(native, {
+      const platform = windowPlatformMake(native, {
         id,
         closed,
         registry: windowRegistry,
@@ -340,7 +397,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
           () => decodeString(title),
           (value) => native.setTitle(value),
         );
-      const setAlwaysOnTop = (alwaysOnTop: boolean, level?: WindowControls.AlwaysOnTopLevel) =>
+      const setAlwaysOnTop = (alwaysOnTop: boolean, level?: AlwaysOnTopLevel) =>
         setting(
           () =>
             [
@@ -371,17 +428,17 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
       const setIgnoreMouseEvents = flag((value) => native.setIgnoreMouseEvents(value));
       const setAutoHideMenuBar = flag((value) => native.setAutoHideMenuBar(value));
       const setVisibleOnAllWorkspaces = flag((value) => native.setVisibleOnAllWorkspaces(value));
-      const setMinimumSize = (size: WindowControls.Size) =>
+      const setMinimumSize = (size: Size) =>
         setting(
           () => decodeSize(size),
           ({ width, height }) => native.setMinimumSize(width, height),
         );
-      const setMaximumSize = (size: WindowControls.Size) =>
+      const setMaximumSize = (size: Size) =>
         setting(
           () => decodeSize(size),
           ({ width, height }) => native.setMaximumSize(width, height),
         );
-      const setAspectRatio = (ratio: number, extra?: WindowControls.Size) =>
+      const setAspectRatio = (ratio: number, extra?: Size) =>
         setting(
           () =>
             [
@@ -392,16 +449,16 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         );
       const setBackgroundColor = (color: string) =>
         setting(
-          () => View.decodeColor(color),
+          () => decodeColor(color),
           (value) => native.setBackgroundColor(value),
         );
       const setHasShadow = flag((value) => native.setHasShadow(value));
-      const setContentBounds = (bounds: WindowControls.Bounds) =>
+      const setContentBounds = (bounds: Bounds) =>
         setting(
           () => decodeRectangle(bounds),
           (value) => native.setContentBounds(value),
         );
-      const setContentSize = (size: WindowControls.Size) =>
+      const setContentSize = (size: Size) =>
         setting(
           () => decodeSize(size),
           ({ width, height }) => native.setContentSize(width, height),
@@ -418,7 +475,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
             native.accessibleTitle = value;
           },
         );
-      const setTitleBarOverlay = (overlay: WindowControls.TitleBarOverlay) =>
+      const setTitleBarOverlay = (overlay: TitleBarOverlay) =>
         setting(
           () => decodeOverlay(overlay),
           (value) => {
@@ -426,7 +483,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
             native.setTitleBarOverlay({ ...value });
           },
         );
-      const setShape = (rectangles: ReadonlyArray<WindowControls.Bounds>) =>
+      const setShape = (rectangles: ReadonlyArray<Bounds>) =>
         setting(
           () => decodeShape(rectangles),
           (value) => {
@@ -442,15 +499,16 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
        * is, as the application menu does.
        */
       const setMenu = (
-        options: Menu.ApplicationOptions,
-      ): Effect.Effect<ApplicationMenu.Handle, SewedError, MainContext | Scope.Scope> =>
-        ApplicationMenu.makeIn<Menu.ApplicationOptions>(
+        options: ApplicationOptions,
+      ): Effect.Effect<ApplicationMenuHandle, SewedError, MainContext | Scope.Scope> =>
+        makeIn<ApplicationOptions>(
           {
             name: ["A", "window menu"],
             decode: decodeMenuOptions,
             set: (menu) => {
-              if (native.isDestroyed())
+              if (native.isDestroyed()) {
                 throw new SewedError({ code: "Closed", message: "Window is closed" });
+              }
               only(["win32", "linux"], "A window menu");
               native.setMenu(menu);
             },
@@ -466,35 +524,29 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         only(["win32", "linux"], "Removing the menu bar");
         native.removeMenu();
       });
-      const windowEvents = Observation.fromEmitter<WindowControls.Event>("Window", () => native, [
-        ["ready-to-show", (): WindowControls.Event => ({ kind: "ready-to-show" })],
-        [
-          "persisted-state-restored",
-          (): WindowControls.Event => ({ kind: "persisted-state-restored" }),
-        ],
+      const windowEvents = fromEmitter<Event>("Window", () => native, [
+        ["ready-to-show", (): Event => ({ kind: "ready-to-show" })],
+        ["persisted-state-restored", (): Event => ({ kind: "persisted-state-restored" })],
         [
           "app-command",
-          (_event: unknown, command: string): WindowControls.Event => ({
+          (_event: unknown, command: string): Event => ({
             kind: "app-command",
             command,
           }),
         ],
         [
           "system-context-menu",
-          (
-            _event: unknown,
-            point: { readonly x: number; readonly y: number },
-          ): WindowControls.Event => ({
+          (_event: unknown, point: { readonly x: number; readonly y: number }): Event => ({
             kind: "system-context-menu",
             x: point.x,
             y: point.y,
           }),
         ],
-        ["moved", (): WindowControls.Event => ({ kind: "moved" })],
-        ["resized", (): WindowControls.Event => ({ kind: "resized" })],
+        ["moved", (): Event => ({ kind: "moved" })],
+        ["resized", (): Event => ({ kind: "resized" })],
         [
           "will-move",
-          (_event: unknown, bounds: Electron.Rectangle): WindowControls.Event => ({
+          (_event: unknown, bounds: Electron.Rectangle): Event => ({
             kind: "will-move",
             bounds: { ...bounds },
           }),
@@ -505,7 +557,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
             _event: unknown,
             bounds: Electron.Rectangle,
             details: { readonly edge: string },
-          ): WindowControls.Event => ({
+          ): Event => ({
             kind: "will-resize",
             bounds: { ...bounds },
             edge: details.edge,
@@ -513,24 +565,24 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         ],
         [
           "swipe",
-          (_event: unknown, direction: string): WindowControls.Event => ({
+          (_event: unknown, direction: string): Event => ({
             kind: "swipe",
             direction,
           }),
         ],
         [
           "rotate-gesture",
-          (_event: unknown, rotation: number): WindowControls.Event => ({
+          (_event: unknown, rotation: number): Event => ({
             kind: "rotate-gesture",
             rotation,
           }),
         ],
-        ["sheet-begin", (): WindowControls.Event => ({ kind: "sheet-begin" })],
-        ["sheet-end", (): WindowControls.Event => ({ kind: "sheet-end" })],
-        ["new-window-for-tab", (): WindowControls.Event => ({ kind: "new-window-for-tab" })],
+        ["sheet-begin", (): Event => ({ kind: "sheet-begin" })],
+        ["sheet-end", (): Event => ({ kind: "sheet-end" })],
+        ["new-window-for-tab", (): Event => ({ kind: "new-window-for-tab" })],
         [
           "session-end",
-          (event: { readonly reasons: ReadonlyArray<string> }): WindowControls.Event => ({
+          (event: { readonly reasons: ReadonlyArray<string> }): Event => ({
             kind: "session-end",
             reasons: [...event.reasons],
           }),
@@ -540,12 +592,13 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         setting(
           () => decodeBoolean(visible),
           (value) => {
-            if (process.platform !== "darwin")
+            if (process.platform !== "darwin") {
               throw nativeError("Window button visibility is available only on macOS", undefined);
+            }
             native.setWindowButtonVisibility(value);
           },
         );
-      const setProgress = (progress: number, mode?: WindowControls.ProgressMode) =>
+      const setProgress = (progress: number, mode?: ProgressMode) =>
         setting(
           () =>
             [
@@ -572,10 +625,16 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
       const setParent = (parent: Parent | null) =>
         setting(
           () => {
-            if (native.isModal()) throw protocolError("A modal window keeps its parent");
-            if (parent === null) return null;
+            if (native.isModal()) {
+              throw protocolError("A modal window keeps its parent");
+            }
+            if (parent === null) {
+              return null;
+            }
             const value = parentOf(parent);
-            if (value === native) throw protocolError("A window cannot be its own parent");
+            if (value === native) {
+              throw protocolError("A window cannot be its own parent");
+            }
             return value;
           },
           (value) => native.setParentWindow(value),
@@ -596,7 +655,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
       const blur = operation(() => {
         native.blur();
       });
-      const setBounds = (bounds: WindowControls.BoundsUpdate) =>
+      const setBounds = (bounds: BoundsUpdate) =>
         operation(() => {
           native.setBounds(decodeBounds(bounds));
         });
@@ -743,7 +802,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
         contentBounds: read("Could not read the window content bounds", () =>
           native.getContentBounds(),
         ),
-        sizeLimits: read("Could not read the window size limits", (): WindowControls.SizeLimits => {
+        sizeLimits: read("Could not read the window size limits", (): SizeLimits => {
           const [minWidth = 0, minHeight = 0] = native.getMinimumSize();
           const [maxWidth = 0, maxHeight = 0] = native.getMaximumSize();
           return {
@@ -786,7 +845,7 @@ export const make = (native: NativeBaseWindow, primary?: NativeWebContents) =>
           "Could not read the native window handle",
           () => new Uint8Array(native.getNativeWindowHandle()),
         ),
-        touchBar: TouchBar.make(native, isClosed, closed),
+        touchBar: touchBarMake(native, isClosed, closed),
       };
     }).pipe(Effect.onError(() => Scope.close(lifetime, Exit.void)));
   });

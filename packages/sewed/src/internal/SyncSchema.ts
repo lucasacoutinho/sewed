@@ -1,4 +1,5 @@
-import { Exit, Schema, type SchemaAST, type SchemaGetter } from "effect";
+import { Exit, Schema } from "effect";
+import type { SchemaAST, SchemaGetter } from "effect";
 
 const isSyncGetter = (getter: SchemaGetter.Getter<unknown, unknown, unknown>): boolean => {
   const tag = getter._tag;
@@ -6,16 +7,27 @@ const isSyncGetter = (getter: SchemaGetter.Getter<unknown, unknown, unknown>): b
 };
 
 const isPureSyncAst = (ast: SchemaAST.AST, visited: Set<SchemaAST.AST>): boolean => {
-  if (visited.has(ast)) return true;
+  if (visited.has(ast)) {
+    return true;
+  }
   visited.add(ast);
-  if (ast.context?.constructorDefault !== undefined && !Exit.isExit(ast.context.constructorDefault))
+  if (
+    ast.context?.constructorDefault !== undefined &&
+    !Exit.isExit(ast.context.constructorDefault)
+  ) {
     return false;
+  }
   if (ast.encoding !== undefined) {
     for (const link of ast.encoding) {
-      if (link.transformation._tag !== "Transformation") return false;
-      if (!isSyncGetter(link.transformation.decode) || !isSyncGetter(link.transformation.encode))
+      if (link.transformation._tag !== "Transformation") {
         return false;
-      if (!isPureSyncAst(link.to, visited)) return false;
+      }
+      if (!isSyncGetter(link.transformation.decode) || !isSyncGetter(link.transformation.encode)) {
+        return false;
+      }
+      if (!isPureSyncAst(link.to, visited)) {
+        return false;
+      }
     }
   }
   switch (ast._tag) {
@@ -53,9 +65,13 @@ export const isPureSyncSchema = (
 ): schema is Schema.Codec<unknown, unknown, never, never> => isPureSyncAst(schema.ast, new Set());
 
 const isPlainStructuralAst = (ast: SchemaAST.AST, visited: Set<SchemaAST.AST>): boolean => {
-  if (visited.has(ast)) return true;
+  if (visited.has(ast)) {
+    return true;
+  }
   visited.add(ast);
-  if (ast.context?.constructorDefault !== undefined || ast.encoding !== undefined) return false;
+  if (ast.context?.constructorDefault !== undefined || ast.encoding !== undefined) {
+    return false;
+  }
   switch (ast._tag) {
     case "Arrays":
       return (
@@ -88,16 +104,14 @@ const isPlainStructuralAst = (ast: SchemaAST.AST, visited: Set<SchemaAST.AST>): 
 export const isPlainStructuralSchema = (schema: Schema.Top): boolean =>
   isPlainStructuralAst(schema.ast, new Set());
 
-export const makeSyncEncoder = (
-  schema: Schema.Codec<unknown, unknown, never, never>,
+export const makeSyncEncoder = <T, E>(
+  schema: Schema.Codec<T, E, never, never>,
   parseOptions?: SchemaAST.ParseOptions,
-): ((input: unknown) => unknown) => Schema.encodeUnknownSync(schema, parseOptions);
+): ((input: unknown) => E) => Schema.encodeUnknownSync(schema, parseOptions);
 
-export const makeSyncDecoder = (
-  schema: Schema.Codec<unknown, unknown, never, never>,
+export const makeSyncDecoder = <T, E>(
+  schema: Schema.Codec<T, E, never, never>,
   parseOptions?: SchemaAST.ParseOptions,
-): ((input: unknown) => unknown) => Schema.decodeUnknownSync(schema, parseOptions);
+): ((input: unknown) => T) => Schema.decodeUnknownSync(schema, parseOptions);
 
-export const decodeDefectSync: (input: unknown) => unknown = Schema.decodeUnknownSync(
-  Schema.toCodecJson(Schema.Defect()),
-);
+export const decodeDefectSync = Schema.decodeUnknownSync(Schema.toCodecJson(Schema.Defect()));

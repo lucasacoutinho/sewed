@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-test(
+void test(
   "SIGTERM closes the Vite server and gracefully releases its owned child",
-  { timeout: 10000, skip: process.platform === "win32" },
+  { timeout: 10_000, skip: process.platform === "win32" },
   async () => {
     const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-sigterm-")));
     const finalized = join(directory, "finalized");
@@ -49,7 +49,9 @@ test(
     const host = spawn(process.execPath, [join(directory, "host.mjs")], {
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     });
-    const exit = new Promise<number | null>((resolve) => host.once("exit", resolve));
+    const exit = new Promise<number | null>((resolve) => {
+      host.once("exit", resolve);
+    });
     let childPid: number | undefined;
     try {
       childPid = await new Promise<number>((resolve, reject) => {
@@ -74,8 +76,9 @@ test(
       assert.equal(await readFile(finalized, "utf8"), "finalized");
     } finally {
       host.kill("SIGKILL");
-      if (childPid !== undefined && alive(childPid))
+      if (childPid !== undefined && alive(childPid)) {
         process.kill(process.platform === "win32" ? childPid : -childPid, "SIGKILL");
+      }
       await rm(directory, { recursive: true, force: true });
     }
   },

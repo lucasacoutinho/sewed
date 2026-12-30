@@ -2,59 +2,97 @@ import { isAbsolute } from "node:path";
 import { app, dialog } from "electron";
 import { Cause, Deferred, Effect, Option, Redacted, Schema, Stream } from "effect";
 import type { Scope } from "effect";
-import * as Application from "./Application.ts";
-import * as Decidables from "./Decidables.ts";
-import type * as Decision from "./Decision.ts";
-import * as Declaration from "./Declaration.ts";
-import * as Declarations from "./internal/Declarations.ts";
+import {
+  PathName,
+  GpuInfoKind,
+  LoginItemSettings,
+  Badge,
+  AboutPanel,
+  ProtocolClient,
+  Task,
+  JumpListCategory,
+  DockBounce,
+  ExitCode,
+  ErrorBox,
+  HostResolver,
+  FileIconSize,
+  Relaunch,
+} from "./Application.ts";
+import type {
+  Info,
+  LoginItems,
+  ProcessMetric,
+  WindowFocus,
+  ChildProcessGone,
+  WebContentsCreated,
+  Identity,
+  LoginChallenge,
+} from "./Application.ts";
+import { App } from "./Decidables.ts";
+import type { Decidable, Composition, DeciderFor } from "./Decision.ts";
+import type { Declaration, Entry } from "./Declaration.ts";
+import { identity, willFinishLaunching, apply } from "./internal/Declarations.ts";
 import { ElectronContext, MainContext, electronIdentity, mainIdentity } from "./RuntimeContext.ts";
 import { DesktopHost } from "./DesktopHost.ts";
-import * as ElectronDesktopHost from "./internal/ElectronDesktopHost.ts";
+import { getDriver, makeDriver } from "./internal/ElectronDesktopHost.ts";
 import { SewedError } from "./SewedError.ts";
-import * as MenuSchema from "./Menu.ts";
+import { DockOptions } from "./Menu.ts";
+import type { ApplicationOptions } from "./Menu.ts";
 import type { Source as ImageSource } from "./Image.ts";
-import * as ApplicationMenu from "./internal/ApplicationMenu.ts";
-import * as AppPlatform from "./internal/AppPlatform.ts";
-import * as AppRuntime from "./internal/AppRuntime.ts";
-import * as Registry from "./internal/DecisionRegistry.ts";
-import * as Instance from "./internal/Instance.ts";
+import { makeIn, make as applicationMenuMake } from "./internal/ApplicationMenu.ts";
+import type { Slot, Handle } from "./internal/ApplicationMenu.ts";
+import { jumpListSettings as appPlatformJumpListSettings } from "./internal/AppPlatform.ts";
+import { Owner, make as appRuntimeMake } from "./internal/AppRuntime.ts";
+import { decide as registryDecide } from "./internal/DecisionRegistry.ts";
+import { make as instanceMake } from "./internal/Instance.ts";
+import type {
+  Options as InstanceOptions,
+  Instance as InstanceInstance,
+  SecondaryInstance as InstanceSecondaryInstance,
+} from "./internal/Instance.ts";
 import { nativeImageOf } from "./internal/ImageSource.ts";
-import * as SeenCertificates from "./internal/SeenCertificates.ts";
-import * as NativeAnswer from "./internal/NativeAnswer.ts";
-import * as Observation from "./internal/Observation.ts";
+import { remember } from "./internal/SeenCertificates.ts";
+import { run as nativeAnswerRun } from "./internal/NativeAnswer.ts";
+import { listen, fromEmitter } from "./internal/Observation.ts";
 import { idOf } from "./internal/Window.ts";
-import type * as Launch from "./Launch.ts";
+import type { Request } from "./Launch.ts";
 import { decoded, protocolError } from "./internal/ProtocolError.ts";
 import { asynchronous, nativeError, operation } from "./internal/NativeOperation.ts";
+
+const presented = (certificate: Electron.Certificate) => ({
+  fingerprint: certificate.fingerprint,
+  subjectName: certificate.subjectName,
+  issuerName: certificate.issuerName,
+  validStart: certificate.validStart,
+  validExpiry: certificate.validExpiry,
+});
 
 // The decoded helper's shape, thrown directly: for the plain, non-Effect functions that must
 // answer before any Effect runs and before Electron is ready.
 const decodedSync = <A>(message: string, run: () => A): A => {
   try {
     return run();
-  } catch (cause) {
-    throw cause instanceof SewedError ? cause : protocolError(message, cause);
+  } catch (error) {
+    throw error instanceof SewedError ? error : protocolError(message, error);
   }
 };
-const decodePathName = Schema.decodeUnknownSync(Application.PathName);
-const decodeGpuKind = Schema.decodeUnknownSync(Application.GpuInfoKind);
-const decodeLoginItems = Schema.decodeUnknownSync(Application.LoginItemSettings);
-const decodeBadge = Schema.decodeUnknownSync(Application.Badge);
-const decodeAboutPanel = Schema.decodeUnknownSync(Application.AboutPanel);
-const decodeProtocolClient = Schema.decodeUnknownSync(Application.ProtocolClient);
+const decodePathName = Schema.decodeUnknownSync(PathName);
+const decodeGpuKind = Schema.decodeUnknownSync(GpuInfoKind);
+const decodeLoginItems = Schema.decodeUnknownSync(LoginItemSettings);
+const decodeBadge = Schema.decodeUnknownSync(Badge);
+const decodeAboutPanel = Schema.decodeUnknownSync(AboutPanel);
+const decodeProtocolClient = Schema.decodeUnknownSync(ProtocolClient);
 const decodeBoolean = Schema.decodeUnknownSync(Schema.Boolean);
 const decodeText = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
-const decodeTasks = Schema.decodeUnknownSync(Schema.Array(Application.Task));
-const decodeJumpList = Schema.decodeUnknownSync(
-  Schema.NullOr(Schema.Array(Application.JumpListCategory)),
-);
-const decodeBounce = Schema.decodeUnknownSync(Application.DockBounce);
-const decodeExitCode = Schema.decodeUnknownSync(Application.ExitCode);
-const decodeErrorBox = Schema.decodeUnknownSync(Application.ErrorBox);
-const decodeHostResolver = Schema.decodeUnknownSync(Application.HostResolver);
-const decodeIconSize = Schema.decodeUnknownSync(Application.FileIconSize);
+const decodeTasks = Schema.decodeUnknownSync(Schema.Array(Task));
+const decodeJumpList = Schema.decodeUnknownSync(Schema.NullOr(Schema.Array(JumpListCategory)));
+const decodeBounce = Schema.decodeUnknownSync(DockBounce);
+const decodeExitCode = Schema.decodeUnknownSync(ExitCode);
+const decodeErrorBox = Schema.decodeUnknownSync(ErrorBox);
+const decodeHostResolver = Schema.decodeUnknownSync(HostResolver);
+const decodeIconSize = Schema.decodeUnknownSync(FileIconSize);
 
-export const info: Effect.Effect<Application.Info, SewedError, MainContext> = operation(
+export const info: Effect.Effect<Info, SewedError, MainContext> = operation(
   "Could not read application information",
   () => ({
     name: app.getName(),
@@ -76,7 +114,7 @@ export const info: Effect.Effect<Application.Info, SewedError, MainContext> = op
  * throws there and `getLocale` answers `""`. The values are the OS's own and unmapped — a POSIX
  * `C` locale answers `["c"]` — turning one into a `--lang` value is the application's decision.
  */
-export const preferredSystemLanguages = (): readonly string[] => [
+export const preferredSystemLanguages = (): ReadonlyArray<string> => [
   ...app.getPreferredSystemLanguages(),
 ];
 
@@ -90,14 +128,14 @@ export const appPath = (): string => app.getAppPath();
  * program, {@link path} is the reader. An invalid name throws `Protocol`; a name Electron cannot
  * answer on this platform (`recent` outside Windows) throws `Native`.
  */
-export const defaultPath = (name: Application.PathName): string => {
+export const defaultPath = (name: PathName): string => {
   const value = decodedSync("Invalid path name", () => decodePathName(name));
   try {
     return app.getPath(value);
-  } catch (cause) {
-    throw cause instanceof SewedError
-      ? cause
-      : nativeError(`Could not read the ${value} path`, cause);
+  } catch (error) {
+    throw error instanceof SewedError
+      ? error
+      : nativeError(`Could not read the ${value} path`, error);
   }
 };
 
@@ -111,19 +149,19 @@ export const defaultPath = (name: Application.PathName): string => {
  * instead — this is for the case where nothing can. `title` and `content` must both be non-empty
  * strings; either empty throws `Protocol`.
  */
-export const showErrorBox = (options: Application.ErrorBox): void => {
+export const showErrorBox = (options: ErrorBox): void => {
   const value = decodedSync("Invalid error box", () => decodeErrorBox(options));
   dialog.showErrorBox(value.title, value.content);
 };
 
-export const path = (name: Application.PathName): Effect.Effect<string, SewedError, MainContext> =>
+export const path = (name: PathName): Effect.Effect<string, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid path name", () => decodePathName(name)),
     (value) => operation(`Could not read the ${value} path`, () => app.getPath(value)),
   );
 
 export const setPath = (
-  name: Application.PathName,
+  name: PathName,
   directory: string,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
@@ -135,7 +173,7 @@ export const setPath = (
   );
 
 export const gpu = (
-  kind: Application.GpuInfoKind = "basic",
+  kind: GpuInfoKind = "basic",
 ): Effect.Effect<Schema.Json, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid GPU information kind", () => decodeGpuKind(kind)),
@@ -151,7 +189,7 @@ export const gpuFeatures: Effect.Effect<
   MainContext
 > = operation("Could not read GPU feature status", () => ({ ...app.getGPUFeatureStatus() }));
 
-export const loginItems: Effect.Effect<Application.LoginItems, SewedError, MainContext> = operation(
+export const loginItems: Effect.Effect<LoginItems, SewedError, MainContext> = operation(
   "Could not read login item settings",
   () => {
     const settings = app.getLoginItemSettings();
@@ -164,7 +202,7 @@ export const loginItems: Effect.Effect<Application.LoginItems, SewedError, MainC
 );
 
 export const setLoginItems = (
-  settings: Application.LoginItemSettings,
+  settings: LoginItemSettings,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid login item settings", () => decodeLoginItems(settings)),
@@ -173,7 +211,7 @@ export const setLoginItems = (
         const { args, ...settings } = value;
         app.setLoginItemSettings({
           ...settings,
-          ...(args === undefined ? {} : { args: [...args] }),
+          ...(args === undefined ? null : { args: [...args] }),
         });
       }),
   );
@@ -185,7 +223,7 @@ export const badge: Effect.Effect<number, SewedError, MainContext> = operation(
 
 /** Changes how the process resolves host names, for every session. */
 export const configureHostResolver = (
-  options: Application.HostResolver,
+  options: HostResolver,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid host resolver options", () => decodeHostResolver(options)),
@@ -193,7 +231,7 @@ export const configureHostResolver = (
       operation("Could not configure the host resolver", () => {
         app.configureHostResolver({
           ...rest,
-          ...(secureDnsServers === undefined ? {} : { secureDnsServers: [...secureDnsServers] }),
+          ...(secureDnsServers === undefined ? null : { secureDnsServers: [...secureDnsServers] }),
         });
       }),
   );
@@ -201,11 +239,13 @@ export const configureHostResolver = (
 /** The icon the operating system shows for a file, as PNG bytes; the path must be absolute. */
 export const fileIcon = (
   path: string,
-  size: Application.FileIconSize = "normal",
+  size: FileIconSize = "normal",
 ): Effect.Effect<Uint8Array, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid file icon request", () => {
-      if (!isAbsolute(decodeText(path))) throw protocolError("File icon path must be absolute");
+      if (!isAbsolute(decodeText(path))) {
+        throw protocolError("File icon path must be absolute");
+      }
       return [path, decodeIconSize(size)] as const;
     }),
     ([target, value]) =>
@@ -248,37 +288,37 @@ export const setUserAgentFallback = (
   );
 
 /** Emits each time the GPU information changes; read it with {@link gpu}. */
-export const gpuInfoUpdates: Stream.Stream<void, SewedError, MainContext> =
-  Observation.listen<void>("GPU information", (offer) =>
+export const gpuInfoUpdates: Stream.Stream<void, SewedError, MainContext> = listen<void>(
+  "GPU information",
+  (offer) =>
     Effect.sync(() => {
-      const listener = () => offer();
-      app.on("gpu-info-update", listener);
+      app.on("gpu-info-update", offer);
       return () => {
-        app.off("gpu-info-update", listener);
+        app.off("gpu-info-update", offer);
       };
     }),
-  );
+);
 
 /**
  * Memory and processor use of every process the application runs. Processor percentages measure
  * the time since the previous read, so the first read of a process answers zero.
  */
 export const metrics: Effect.Effect<
-  ReadonlyArray<Application.ProcessMetric>,
+  ReadonlyArray<ProcessMetric>,
   SewedError,
   MainContext
 > = operation("Could not read application metrics", () =>
   app.getAppMetrics().map((metric) => ({
     pid: metric.pid,
     type: metric.type,
-    ...(metric.name === undefined ? {} : { name: metric.name }),
-    ...(metric.serviceName === undefined ? {} : { serviceName: metric.serviceName }),
+    ...(metric.name === undefined ? null : { name: metric.name }),
+    ...(metric.serviceName === undefined ? null : { serviceName: metric.serviceName }),
     creationTime: metric.creationTime,
-    ...(metric.sandboxed === undefined ? {} : { sandboxed: metric.sandboxed }),
+    ...(metric.sandboxed === undefined ? null : { sandboxed: metric.sandboxed }),
     cpu: {
       percentCPUUsage: metric.cpu.percentCPUUsage,
       ...(metric.cpu.cumulativeCPUUsage === undefined
-        ? {}
+        ? null
         : { cumulativeCPUUsage: metric.cpu.cumulativeCPUUsage }),
       idleWakeupsPerSecond: metric.cpu.idleWakeupsPerSecond,
     },
@@ -286,7 +326,7 @@ export const metrics: Effect.Effect<
       workingSetSize: metric.memory.workingSetSize,
       peakWorkingSetSize: metric.memory.peakWorkingSetSize,
       ...(metric.memory.privateBytes === undefined
-        ? {}
+        ? null
         : { privateBytes: metric.memory.privateBytes }),
     },
   })),
@@ -298,22 +338,20 @@ export const hasSingleInstanceLock: Effect.Effect<boolean, SewedError, MainConte
   () => app.hasSingleInstanceLock(),
 );
 
-const decodeRelaunch = Schema.decodeUnknownSync(Application.Relaunch);
+const decodeRelaunch = Schema.decodeUnknownSync(Relaunch);
 /**
  * Arranges for a new instance to start when this one exits. It does not end this instance:
  * follow it with {@link quit} or {@link exit}. Called more than once, every call starts an
  * instance.
  */
-export const relaunch = (
-  options: Application.Relaunch = {},
-): Effect.Effect<void, SewedError, MainContext> =>
+export const relaunch = (options: Relaunch = {}): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid relaunch options", () => decodeRelaunch(options)),
     (value) =>
       operation("Could not arrange a relaunch", () => {
         app.relaunch({
-          ...(value.args === undefined ? {} : { args: [...value.args] }),
-          ...(value.execPath === undefined ? {} : { execPath: value.execPath }),
+          ...(value.args === undefined ? null : { args: [...value.args] }),
+          ...(value.execPath === undefined ? null : { execPath: value.execPath }),
         });
       }),
   );
@@ -324,14 +362,13 @@ export const setBadge = (count: number): Effect.Effect<void, SewedError, MainCon
     decoded("Invalid badge count", () => decodeBadge(count)),
     (value) =>
       operation("Could not set the badge count", () => {
-        if (!app.setBadgeCount(value))
+        if (!app.setBadgeCount(value)) {
           throw nativeError("Badge counts are unsupported on this platform", undefined);
+        }
       }),
   );
 
-export const setAboutPanel = (
-  options: Application.AboutPanel,
-): Effect.Effect<void, SewedError, MainContext> =>
+export const setAboutPanel = (options: AboutPanel): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid about panel options", () => decodeAboutPanel(options)),
     (value) =>
@@ -339,7 +376,7 @@ export const setAboutPanel = (
         const { authors, ...panel } = value;
         app.setAboutPanelOptions({
           ...panel,
-          ...(authors === undefined ? {} : { authors: [...authors] }),
+          ...(authors === undefined ? null : { authors: [...authors] }),
         });
       }),
   );
@@ -353,8 +390,8 @@ export const showAboutPanel: Effect.Effect<void, SewedError, MainContext> = oper
 
 const protocolClient = (
   message: string,
-  client: Application.ProtocolClient,
-  run: (scheme: string, path?: string, args?: string[]) => boolean,
+  client: ProtocolClient,
+  run: (scheme: string, path?: string, args?: Array<string>) => boolean,
 ) =>
   Effect.andThen(
     decoded("Invalid protocol client", () => decodeProtocolClient(client)),
@@ -364,19 +401,19 @@ const protocolClient = (
       ),
   );
 export const isDefaultProtocolClient = (
-  client: Application.ProtocolClient,
+  client: ProtocolClient,
 ): Effect.Effect<boolean, SewedError, MainContext> =>
   protocolClient("Could not query the default protocol client", client, (scheme, path, args) =>
     app.isDefaultProtocolClient(scheme, path, args),
   );
 export const setDefaultProtocolClient = (
-  client: Application.ProtocolClient,
+  client: ProtocolClient,
 ): Effect.Effect<boolean, SewedError, MainContext> =>
   protocolClient("Could not register the default protocol client", client, (scheme, path, args) =>
     app.setAsDefaultProtocolClient(scheme, path, args),
   );
 export const removeDefaultProtocolClient = (
-  client: Application.ProtocolClient,
+  client: ProtocolClient,
 ): Effect.Effect<boolean, SewedError, MainContext> =>
   protocolClient("Could not remove the default protocol client", client, (scheme, path, args) =>
     app.removeAsDefaultProtocolClient(scheme, path, args),
@@ -384,8 +421,9 @@ export const removeDefaultProtocolClient = (
 
 /** macOS only: Electron leaves the functions undefined elsewhere, so both operations fail with Native. */
 const secureKeyboard = () => {
-  if (typeof app.isSecureKeyboardEntryEnabled !== "function")
+  if (typeof app.isSecureKeyboardEntryEnabled !== "function") {
     throw nativeError("Secure keyboard entry is unavailable on this platform", undefined);
+  }
   return app;
 };
 export const secureKeyboardEntry: Effect.Effect<boolean, SewedError, MainContext> = operation(
@@ -404,8 +442,8 @@ export const setSecureKeyboardEntry = (
   );
 
 /** Focus entering or leaving windows; Sewed windows are named by their id, others are null. */
-export const windowFocus: Stream.Stream<Application.WindowFocus, SewedError, MainContext> =
-  Observation.fromEmitter<Application.WindowFocus>("Window focus", () => app, [
+export const windowFocus: Stream.Stream<WindowFocus, SewedError, MainContext> =
+  fromEmitter<WindowFocus>("Window focus", () => app, [
     [
       "browser-window-focus",
       (_event: unknown, window: Electron.BrowserWindow) => ({
@@ -422,42 +460,41 @@ export const windowFocus: Stream.Stream<Application.WindowFocus, SewedError, Mai
     ],
   ]);
 
-export const childProcesses: Stream.Stream<Application.ChildProcessGone, SewedError, MainContext> =
-  Observation.fromEmitter<Application.ChildProcessGone>("Child process", () => app, [
+export const childProcesses: Stream.Stream<ChildProcessGone, SewedError, MainContext> =
+  fromEmitter<ChildProcessGone>("Child process", () => app, [
     [
       "child-process-gone",
       (_event: unknown, details: Electron.Details) => ({
         type: details.type,
         reason: details.reason,
         exitCode: details.exitCode,
-        ...(details.serviceName === undefined ? {} : { serviceName: details.serviceName }),
-        ...(details.name === undefined ? {} : { name: details.name }),
+        ...(details.serviceName === undefined ? null : { serviceName: details.serviceName }),
+        ...(details.name === undefined ? null : { name: details.name }),
       }),
     ],
   ]);
 
-export const webContentsCreated: Stream.Stream<
-  Application.WebContentsCreated,
-  SewedError,
-  MainContext
-> = Observation.fromEmitter<Application.WebContentsCreated>("Web contents creation", () => app, [
-  [
-    "web-contents-created",
-    (_event: unknown, contents: Electron.WebContents) => ({
-      id: contents.id,
-      type: contents.getType(),
-    }),
-  ],
-]);
+export const webContentsCreated: Stream.Stream<WebContentsCreated, SewedError, MainContext> =
+  fromEmitter<WebContentsCreated>("Web contents creation", () => app, [
+    [
+      "web-contents-created",
+      (_event: unknown, contents: Electron.WebContents) => ({
+        id: contents.id,
+        type: contents.getType(),
+      }),
+    ],
+  ]);
 
 const dockOf = () => {
   const dock = app.dock;
-  if (dock === undefined) throw nativeError("The dock is unavailable on this platform", undefined);
+  if (dock === undefined) {
+    throw nativeError("The dock is unavailable on this platform", undefined);
+  }
   return dock;
 };
 let dockMenuHeld = false;
-const decodeDockMenu = Schema.decodeUnknownSync(MenuSchema.DockOptions);
-const dockMenu: ApplicationMenu.Slot<MenuSchema.DockOptions> = {
+const decodeDockMenu = Schema.decodeUnknownSync(DockOptions);
+const dockMenu: Slot<DockOptions> = {
   name: ["A", "dock menu"],
   decode: decodeDockMenu,
   set: (menu) => dockOf().setMenu(menu),
@@ -474,7 +511,9 @@ export const dock = {
   downloadFinished: (path: string): Effect.Effect<void, SewedError, MainContext> =>
     Effect.andThen(
       decoded("Invalid download path", () => {
-        if (!isAbsolute(decodeText(path))) throw protocolError("Download path must be absolute");
+        if (!isAbsolute(decodeText(path))) {
+          throw protocolError("Download path must be absolute");
+        }
         return path;
       }),
       (value) =>
@@ -496,9 +535,7 @@ export const dock = {
     operation("Could not set the dock icon", () => {
       dockOf().setIcon(nativeImageOf(image, "Dock icon"));
     }),
-  bounce: (
-    kind: Application.DockBounce = "informational",
-  ): Effect.Effect<number, SewedError, MainContext> =>
+  bounce: (kind: DockBounce = "informational"): Effect.Effect<number, SewedError, MainContext> =>
     Effect.andThen(
       decoded("Invalid dock bounce kind", () => decodeBounce(kind)),
       (value) => operation("Could not bounce the dock icon", () => dockOf().bounce(value)),
@@ -517,31 +554,27 @@ export const dock = {
    * selections, item reads and updates. One at a time; `Native` where there is no dock.
    */
   menu: (
-    options: MenuSchema.DockOptions,
-  ): Effect.Effect<
-    ApplicationMenu.Handle<MenuSchema.DockOptions>,
-    SewedError,
-    MainContext | Scope.Scope
-  > => ApplicationMenu.makeIn(dockMenu, options),
+    options: DockOptions,
+  ): Effect.Effect<Handle<DockOptions>, SewedError, MainContext | Scope.Scope> =>
+    makeIn(dockMenu, options),
 };
 
 /** Windows taskbar operations; every operation fails with Native elsewhere. */
 export const taskbar = {
   /** What the user removed from the jump list, and its minimum size. */
-  jumpListSettings: AppPlatform.jumpListSettings,
-  setUserTasks: (
-    tasks: readonly Application.Task[],
-  ): Effect.Effect<void, SewedError, MainContext> =>
+  jumpListSettings: appPlatformJumpListSettings,
+  setUserTasks: (tasks: ReadonlyArray<Task>): Effect.Effect<void, SewedError, MainContext> =>
     Effect.andThen(
       decoded("Invalid user tasks", () => decodeTasks(tasks)),
       (value) =>
         operation("Could not set user tasks", () => {
-          if (!app.setUserTasks(value.map((task) => ({ ...task }))))
+          if (!app.setUserTasks(value.map((task) => ({ ...task })))) {
             throw nativeError("User tasks are unsupported on this platform", undefined);
+          }
         }),
     ),
   setJumpList: (
-    categories: readonly Application.JumpListCategory[] | null,
+    categories: ReadonlyArray<JumpListCategory> | null,
   ): Effect.Effect<void, SewedError, MainContext> =>
     Effect.andThen(
       decoded("Invalid jump list", () => decodeJumpList(categories)),
@@ -552,16 +585,17 @@ export const taskbar = {
               ? null
               : value.map(({ items, ...category }) => ({
                   ...category,
-                  ...(items === undefined ? {} : { items: items.map((item) => ({ ...item })) }),
+                  ...(items === undefined ? null : { items: items.map((item) => ({ ...item })) }),
                 })),
           );
-          if (result !== "ok")
+          if (result !== "ok") {
             throw nativeError(`The jump list was rejected: ${result}`, undefined);
+          }
         }),
     ),
 };
 
-export type Menu = ApplicationMenu.Handle;
+export type Menu = Handle;
 
 /**
  * Installs the application menu for the caller's scope and returns its handle: `replace` swaps
@@ -573,18 +607,19 @@ export type Menu = ApplicationMenu.Handle;
  * its own items afterwards with `update`.
  */
 export const menu = (
-  options: MenuSchema.ApplicationOptions,
-): Effect.Effect<Menu, SewedError, MainContext | Scope.Scope> => ApplicationMenu.make(options);
+  options: ApplicationOptions,
+): Effect.Effect<Menu, SewedError, MainContext | Scope.Scope> => applicationMenuMake(options);
 
-export const launches: Stream.Stream<Launch.Request, SewedError, MainContext> = Stream.unwrap(
+export const launches: Stream.Stream<Request, SewedError, MainContext> = Stream.unwrap(
   Effect.gen(function* () {
     yield* MainContext;
-    const owner = yield* Effect.serviceOption(AppRuntime.Owner);
-    if (owner._tag === "None")
+    const owner = yield* Effect.serviceOption(Owner);
+    if (owner._tag === "None") {
       return yield* new SewedError({
         code: "Closed",
         message: "No application launch owner is running",
       });
+    }
     return owner.value.launches;
   }),
 );
@@ -629,7 +664,7 @@ export type { Options as ClaimOptions } from "./internal/Instance.ts";
 
 // Inert: captures `app`, calls nothing. The compiler proves `app` satisfies `Instance.Native`; the
 // playground's lifecycle fixture proves the lock and the forwarded launch against real Electron.
-const instances = Instance.make(app);
+const instances = instanceMake(app);
 
 /**
  * Claims the single instance for the caller's scope, when the program chooses — after any
@@ -639,10 +674,10 @@ const instances = Instance.make(app);
  * lock is released when the scope closes. One claim may be held at a time; a second fails `Limit`.
  */
 export const claimInstance = (
-  options?: Instance.Options,
+  options?: InstanceOptions,
 ): Effect.Effect<
-  Instance.Instance,
-  SewedError | Instance.SecondaryInstance,
+  InstanceInstance,
+  SewedError | InstanceSecondaryInstance,
   MainContext | Scope.Scope
 > => Effect.andThen(MainContext, instances.claim(options));
 
@@ -654,18 +689,19 @@ export const claimInstance = (
  * nothing will ever consult.
  */
 export const decide = <Event, Answer, Timing extends "sync" | "async", R = never>(
-  decidable: Decision.Decidable<Event, Answer, Timing, Decision.Composition, "app">,
-  decider: Decision.DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
+  decidable: Decidable<Event, Answer, Timing, Composition, "app">,
+  decider: DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
 ): Effect.Effect<void, SewedError, MainContext | Scope.Scope | R> =>
   Effect.gen(function* () {
     yield* MainContext;
-    const owner = yield* Effect.serviceOption(AppRuntime.Owner);
-    if (owner._tag === "None")
+    const owner = yield* Effect.serviceOption(Owner);
+    if (owner._tag === "None") {
       return yield* new SewedError({
         code: "Closed",
         message: "No application decision owner is running",
       });
-    yield* Registry.decide(owner.value.registry, { isClosed: owner.value.isClosed })(
+    }
+    yield* registryDecide(owner.value.registry, { isClosed: owner.value.isClosed })(
       decidable,
       decider,
     );
@@ -676,7 +712,7 @@ export interface Activation {
 }
 
 export const activations: Stream.Stream<Activation, SewedError, MainContext> =
-  Observation.fromEmitter<Activation>("Application activation", () => app, [
+  fromEmitter<Activation>("Application activation", () => app, [
     ["activate", (_event: unknown, hasVisibleWindows: boolean) => ({ hasVisibleWindows })],
   ]);
 
@@ -704,17 +740,19 @@ export const exit = (code: number): Effect.Effect<never, SewedError, MainContext
     (validated) =>
       Effect.gen(function* () {
         yield* MainContext;
-        const owner = yield* Effect.serviceOption(AppRuntime.Owner);
-        if (owner._tag === "None")
+        const owner = yield* Effect.serviceOption(Owner);
+        if (owner._tag === "None") {
           return yield* new SewedError({
             code: "Closed",
             message: "No application exit owner is running",
           });
-        if (!owner.value.exit(validated))
+        }
+        if (!owner.value.exit(validated)) {
           return yield* new SewedError({
             code: "Closed",
             message: "The application is already exiting, so this exit code cannot apply",
           });
+        }
         return yield* Effect.never;
       }),
   );
@@ -738,15 +776,14 @@ export const terminate = (code: number): never => {
 };
 
 /** Declares facts about the application that must precede readiness, such as the Windows user model id. */
-export const declare = (options: Application.Identity): Declaration.Declaration =>
-  Declarations.identity(app, options);
+export const declare = (options: Identity): Declaration => identity(app, options);
 
 /**
  * Declares a step to run when the application has finished its basic startup, before readiness.
  * Readiness is where a program normally starts; this is for the little that must happen sooner.
  */
-export const declareWillFinishLaunching = (run: () => void): Declaration.Declaration =>
-  Declarations.willFinishLaunching(app, run);
+export const declareWillFinishLaunching = (run: () => void): Declaration =>
+  willFinishLaunching(app, run);
 
 export interface RunOptions {
   /** Explicit renderer URLs keyed by surface name. */
@@ -766,25 +803,31 @@ export interface RunOptions {
  * after a top-level await in an ES-module entry.
  */
 export const run = <E>(
-  declarations: readonly Declaration.Entry[],
+  declarations: ReadonlyArray<Entry>,
   program: Effect.Effect<unknown, E, MainContext | DesktopHost | ElectronContext | Scope.Scope>,
   options?: RunOptions,
 ) => {
   const quitRequested = Deferred.makeUnsafe<number | undefined>();
   const requestShutdown = (code?: number) =>
     Deferred.doneUnsafe(quitRequested, Effect.succeed(code));
-  const owner = AppRuntime.make(requestShutdown);
+  const owner = appRuntimeMake(requestShutdown);
   const parentMessage = (message: unknown) => {
-    if (message === "sewed:shutdown") requestShutdown();
+    if (message === "sewed:shutdown") {
+      requestShutdown();
+    }
   };
   let finished = false;
   const beforeQuit = (event: Electron.Event) => {
-    if (finished) return;
+    if (finished) {
+      return;
+    }
     event.preventDefault();
     owner.gate.request();
   };
   const lastWindowClosed = () => {
-    if (owner.registry.resolveSync(Decidables.App.LastWindowClosed, {}) === "quit") app.quit();
+    if (owner.registry.resolveSync(App.LastWindowClosed, {}) === "quit") {
+      app.quit();
+    }
   };
   const openFile = (event: Electron.Event, path: string) => {
     event.preventDefault();
@@ -803,10 +846,10 @@ export const run = <E>(
     callback: (isTrusted: boolean) => void,
   ) => {
     event.preventDefault();
-    SeenCertificates.remember(certificate);
-    NativeAnswer.run({
-      label: Decidables.App.CertificateError.key,
-      resolution: owner.registry.resolveAsync(Decidables.App.CertificateError, {
+    remember(certificate);
+    nativeAnswerRun({
+      label: App.CertificateError.key,
+      resolution: owner.registry.resolveAsync(App.CertificateError, {
         url,
         // Empty for a url Chromium's own URL parser rejects; Certificate.Policy's own doc is why
         // that is safe: it refuses a wildcard with no suffix at decode, and passes on an empty
@@ -832,7 +875,7 @@ export const run = <E>(
     callback: (username?: string, password?: string) => void,
   ) => {
     event.preventDefault();
-    const challenge: Application.LoginChallenge = {
+    const challenge: LoginChallenge = {
       url: details.url,
       isProxy: authInfo.isProxy,
       scheme: authInfo.scheme,
@@ -841,24 +884,20 @@ export const run = <E>(
       realm: authInfo.realm,
       isRequestForNavigation: details.isRequestForNavigation,
     };
-    NativeAnswer.run({
-      label: Decidables.App.Login.key,
-      resolution: owner.registry.resolveAsync(Decidables.App.Login, challenge),
+    nativeAnswerRun({
+      label: App.Login.key,
+      resolution: owner.registry.resolveAsync(App.Login, challenge),
       reply: (response) => {
-        if (response.kind === "credentials")
+        if (response.kind === "credentials") {
           callback(response.username, Redacted.value(response.password));
-        else callback();
+        } else {
+          callback();
+        }
       },
       failed: () => callback(),
     });
   };
-  const presented = (certificate: Electron.Certificate) => ({
-    fingerprint: certificate.fingerprint,
-    subjectName: certificate.subjectName,
-    issuerName: certificate.issuerName,
-    validStart: certificate.validStart,
-    validExpiry: certificate.validExpiry,
-  });
+
   // Installed for the application's whole life, like `login`: with no decider the decidable's
   // fallback is `default`, which answers with the store's first certificate, exactly what Electron
   // does when nothing prevents this event.
@@ -870,30 +909,36 @@ export const run = <E>(
     callback: (certificate?: Electron.Certificate) => void,
   ) => {
     event.preventDefault();
-    for (const certificate of certificates) SeenCertificates.remember(certificate);
-    NativeAnswer.run({
-      label: Decidables.App.ClientCertificate.key,
-      resolution: owner.registry.resolveAsync(Decidables.App.ClientCertificate, {
+    for (const certificate of certificates) {
+      remember(certificate);
+    }
+    nativeAnswerRun({
+      label: App.ClientCertificate.key,
+      resolution: owner.registry.resolveAsync(App.ClientCertificate, {
         url,
         certificates: certificates.map(presented),
       }),
       reply: (choice) => {
-        if (choice.kind === "default") callback(certificates[0]);
-        else if (choice.kind === "none") callback();
-        else callback(certificates.find((entry) => entry.fingerprint === choice.fingerprint));
+        if (choice.kind === "default") {
+          callback(certificates[0]);
+        } else if (choice.kind === "none") {
+          callback();
+        } else {
+          callback(certificates.find((entry) => entry.fingerprint === choice.fingerprint));
+        }
       },
       failed: () => callback(),
     });
   };
   // Electron keeps one password handler for the process and has none to remove; with no decider
   // the fallback is `cancel`, which answers the empty password a missing handler means.
-  if (process.platform === "linux")
+  if (process.platform === "linux") {
     app.setClientCertRequestPasswordHandler(
       (params) =>
         new Promise<string>((resolve) => {
-          NativeAnswer.run({
-            label: Decidables.App.ClientCertificatePassword.key,
-            resolution: owner.registry.resolveAsync(Decidables.App.ClientCertificatePassword, {
+          nativeAnswerRun({
+            label: App.ClientCertificatePassword.key,
+            resolution: owner.registry.resolveAsync(App.ClientCertificatePassword, {
               hostname: params.hostname,
               tokenName: params.tokenName,
               isRetry: params.isRetry,
@@ -904,6 +949,7 @@ export const run = <E>(
           });
         }),
     );
+  }
   app.on("before-quit", beforeQuit);
   app.on("select-client-certificate", clientCertificate);
   app.on("window-all-closed", lastWindowClosed);
@@ -912,26 +958,24 @@ export const run = <E>(
   app.on("certificate-error", certificateError);
   app.on("login", authenticate);
   process.on("message", parentMessage);
-  const admission = Declarations.apply(declarations, { isReady: () => app.isReady() });
-  if (admission === undefined)
+  const admission = apply(declarations, { isReady: () => app.isReady() });
+  if (admission === undefined) {
     owner.offer({ kind: "initial", arguments: [...process.argv], workingDirectory: process.cwd() });
+  }
   return Effect.runFork(
     Effect.scoped(
       Effect.gen(function* () {
-        if (admission !== undefined) return yield* admission;
+        if (admission !== undefined) {
+          return yield* admission;
+        }
         yield* Effect.promise(() => app.whenReady());
         return yield* Effect.andThen(program, Effect.never);
       }).pipe(Effect.raceFirst(Deferred.await(quitRequested))),
     ).pipe(
-      Effect.provideService(AppRuntime.Owner, owner),
+      Effect.provideService(Owner, owner),
       Effect.provideService(MainContext, mainIdentity),
       Effect.provideService(ElectronContext, electronIdentity),
-      Effect.provideService(
-        DesktopHost,
-        options === undefined
-          ? ElectronDesktopHost.getDriver()
-          : ElectronDesktopHost.makeDriver(options),
-      ),
+      Effect.provideService(DesktopHost, options === undefined ? getDriver() : makeDriver(options)),
       Effect.onExit((exit) =>
         Effect.gen(function* () {
           finished = true;
@@ -946,12 +990,16 @@ export const run = <E>(
           yield* owner.close();
           if (exit._tag === "Failure") {
             const failure = Cause.findErrorOption(exit.cause);
-            if (Option.isSome(failure) && failure.value instanceof SewedError)
+            if (Option.isSome(failure) && failure.value instanceof SewedError) {
               console.error(`${failure.value.code}: ${failure.value.message}`);
+            }
             console.error(Cause.pretty(exit.cause));
             app.exit(1);
-          } else if (exit.value === undefined) app.quit();
-          else app.exit(exit.value);
+          } else if (exit.value === undefined) {
+            app.quit();
+          } else {
+            app.exit(exit.value);
+          }
         }),
       ),
     ),

@@ -1,5 +1,7 @@
-import { Effect, Scope } from "effect";
-import { MainContext, Renderer, SewedError, WebContents, WindowControls } from "@sewed/core";
+import type { Scope } from "effect";
+import { Effect } from "effect";
+import type { MainContext, SewedError, WebContents, WindowControls } from "@sewed/core";
+import { Renderer } from "@sewed/core";
 import { BaseWindow, BrowserWindow, ImageView, View, WebContentsView } from "@sewed/core/main";
 
 const baseOptions: BaseWindow.Options = { width: 1000, height: 700, show: false };
@@ -66,11 +68,11 @@ declare const baseHandle: BaseWindow.Handle;
 declare const browserHandle: BrowserWindow.Handle;
 declare const viewHandle: WebContentsView.Handle;
 // @ts-expect-error Native BaseWindow objects never cross the public boundary.
-baseHandle.native;
+void baseHandle.native;
 // @ts-expect-error Native BrowserWindow objects never cross the public boundary.
-browserHandle.native;
+void browserHandle.native;
 // @ts-expect-error Native WebContentsView objects never cross the public boundary.
-viewHandle.native;
+void viewHandle.native;
 
 const rendererEntry = Renderer.entry(new URL("file:///renderer.html"), { bindings: [] });
 const loadsInMain: Effect.Effect<void, SewedError, MainContext | Scope.Scope> = Effect.gen(
@@ -118,9 +120,9 @@ Effect.gen(function* () {
 declare const panelHandle: View.Handle;
 declare const imageHandle: ImageView.Handle;
 // @ts-expect-error Native View objects never cross the public boundary.
-panelHandle.native;
+void panelHandle.native;
 // @ts-expect-error Native ImageView objects never cross the public boundary.
-imageHandle.native;
+void imageHandle.native;
 
 // Images come from a file path or from encoded image bytes, such as a bundled PNG.
 const pictureFromBytes = ImageView.make({ image: new Uint8Array([137, 80, 78, 71]) });

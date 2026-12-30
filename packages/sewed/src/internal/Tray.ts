@@ -3,8 +3,13 @@ import { Menu as NativeMenu, Tray as NativeTray } from "electron";
 import { Cause, Effect, Queue, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import type { Source as ImageSource } from "../Image.ts";
-import * as Menu from "../Menu.ts";
-import * as Tray from "../Tray.ts";
+import type { Selection } from "../Menu.ts";
+import {
+  Options as TrayOptions,
+  MenuOptions as TrayMenuOptions,
+  Balloon as TrayBalloon,
+} from "../Tray.ts";
+import type { Event as TrayEvent } from "../Tray.ts";
 import { generateInstanceId } from "../InstanceId.ts";
 import { nativeImageOf } from "./ImageSource.ts";
 import { MainContext } from "../RuntimeContext.ts";
@@ -15,21 +20,21 @@ import { only } from "./Platform.ts";
 export { Balloon, Event, MenuOptions, Options } from "../Tray.ts";
 import { nativeError } from "./NativeOperation.ts";
 
-const decodeOptions = Schema.decodeUnknownSync(Tray.Options);
-const decodeMenu = Schema.decodeUnknownSync(Tray.MenuOptions);
+const decodeOptions = Schema.decodeUnknownSync(TrayOptions);
+const decodeMenu = Schema.decodeUnknownSync(TrayMenuOptions);
 const decodeTooltip = Schema.decodeUnknownSync(Schema.String);
-const decodeBalloon = Schema.decodeUnknownSync(Tray.Balloon);
+const decodeBalloon = Schema.decodeUnknownSync(TrayBalloon);
 const decodeFlag = Schema.decodeUnknownSync(Schema.Boolean);
 const decodePoint = Schema.decodeUnknownSync(Point);
 /** Runs a decoder so that what it refuses fails `Protocol`, inside an operation that maps to `Native`. */
 const checked = <A>(message: string, run: () => A): A => {
   try {
     return run();
-  } catch (cause) {
-    throw new SewedError({ code: "Protocol", message, cause });
+  } catch (error) {
+    throw new SewedError({ code: "Protocol", message, cause: error });
   }
 };
-type Observer = Queue.Queue<Tray.Event, SewedError | Cause.Done>;
+type Observer = Queue.Queue<TrayEvent, SewedError | Cause.Done>;
 
 const closedError = () => new SewedError({ code: "Closed", message: "Tray owner is closed" });
 const limitError = () =>
@@ -38,22 +43,24 @@ const limitError = () =>
 /** Resolves an `Image.Source` to a native image, applying `template` if asked. */
 const icon = (source: ImageSource, template?: boolean) => {
   const value = nativeImageOf(source, "Tray icon");
-  if (template === true) value.setTemplateImage(true);
+  if (template === true) {
+    value.setTemplateImage(true);
+  }
   return value;
 };
 
 export interface Handle {
   readonly id: string;
-  readonly events: Stream.Stream<Tray.Event, SewedError, MainContext>;
+  readonly events: Stream.Stream<TrayEvent, SewedError, MainContext>;
   readonly setToolTip: (tooltip: string) => Effect.Effect<void, SewedError, MainContext>;
   /** A path, encoded bytes, or multi-resolution `Image.Source`; `template` mirrors `Options`. */
   readonly setImage: (
     icon: ImageSource,
     options?: { readonly template?: boolean },
   ) => Effect.Effect<void, SewedError, MainContext>;
-  readonly setMenu: (menu: Tray.MenuOptions) => Effect.Effect<void, SewedError, MainContext>;
+  readonly setMenu: (menu: TrayMenuOptions) => Effect.Effect<void, SewedError, MainContext>;
   /** Shows a Windows balloon on the icon; `Native` elsewhere. */
-  readonly displayBalloon: (balloon: Tray.Balloon) => Effect.Effect<void, SewedError, MainContext>;
+  readonly displayBalloon: (balloon: TrayBalloon) => Effect.Effect<void, SewedError, MainContext>;
   readonly removeBalloon: Effect.Effect<void, SewedError, MainContext>;
   /** Pops the tray's menu up now, on macOS and Windows; `position` applies on Windows. */
   readonly popUpMenu: (position?: {
@@ -73,7 +80,7 @@ export interface Handle {
 }
 
 export const make = (
-  options: Tray.Options,
+  options: TrayOptions,
 ): Effect.Effect<Handle, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -81,15 +88,17 @@ export const make = (
     const observers = new Set<Observer>();
     let closed = false;
 
-    const publish = (event: Tray.Event) => {
-      if (closed) return;
+    const publish = (event: TrayEvent) => {
+      if (closed) {
+        return;
+      }
       for (const queue of observers) {
         if (!Queue.offerUnsafe(queue, event)) {
           Queue.failCauseUnsafe(queue, Cause.fail(limitError()));
         }
       }
     };
-    const select = (selection: Menu.Selection) => {
+    const select = (selection: Selection) => {
       publish({ kind: "menu-selection", selection });
     };
     const onClick = () => publish({ kind: "click" });
@@ -114,7 +123,7 @@ export const make = (
       () =>
         publish({ kind });
     // Platform events: registered everywhere, emitted only where Electron implements them.
-    const platformListeners: ReadonlyArray<readonly [string, (...args: never[]) => void]> = [
+    const platformListeners: ReadonlyArray<readonly [string, Parameters<EventEmitter["on"]>[1]]> = [
       ["middle-click", plain("middle-click")],
       ["mouse-enter", at("mouse-enter")],
       ["mouse-leave", at("mouse-leave")],
@@ -138,14 +147,20 @@ export const make = (
     const release = (owner: NativeTray) =>
       Effect.sync(() => {
         closed = true;
-        for (const queue of observers) Queue.endUnsafe(queue);
+        for (const queue of observers) {
+          Queue.endUnsafe(queue);
+        }
         observers.clear();
         owner.off("click", onClick);
         owner.off("right-click", onRightClick);
         owner.off("double-click", onDoubleClick);
         const emitter: EventEmitter = owner;
-        for (const [name, listener] of platformListeners) emitter.off(name, listener as () => void);
-        if (!owner.isDestroyed()) owner.destroy();
+        for (const [name, listener] of platformListeners) {
+          emitter.off(name, listener);
+        }
+        if (!owner.isDestroyed()) {
+          owner.destroy();
+        }
       });
 
     const settings = yield* Effect.try({
@@ -171,8 +186,12 @@ export const make = (
         native.on("right-click", onRightClick);
         native.on("double-click", onDoubleClick);
         const emitter: EventEmitter = native;
-        for (const [name, listener] of platformListeners) emitter.on(name, listener as () => void);
-        if (settings.tooltip !== undefined) native.setToolTip(settings.tooltip);
+        for (const [name, listener] of platformListeners) {
+          emitter.on(name, listener);
+        }
+        if (settings.tooltip !== undefined) {
+          native.setToolTip(settings.tooltip);
+        }
         if (settings.menu !== undefined) {
           const menu = NativeMenu.buildFromTemplate(template(settings.menu.items, select));
           native.setContextMenu(menu);
@@ -186,7 +205,9 @@ export const make = (
         MainContext,
         Effect.try({
           try: () => {
-            if (closed || native.isDestroyed()) throw closedError();
+            if (closed || native.isDestroyed()) {
+              throw closedError();
+            }
             return run();
           },
           catch: (cause) =>
@@ -207,7 +228,7 @@ export const make = (
             observers.delete(queue);
           }),
       );
-    const events: Stream.Stream<Tray.Event, SewedError, MainContext> = Stream.callback(
+    const events: Stream.Stream<TrayEvent, SewedError, MainContext> = Stream.callback(
       (queue) =>
         Effect.gen(function* () {
           yield* MainContext;
@@ -236,7 +257,7 @@ export const make = (
           native.displayBalloon({
             ...rest,
             ...(balloonIcon === undefined
-              ? {}
+              ? null
               : { icon: nativeImageOf(balloonIcon, "Balloon icon") }),
           });
         }),
@@ -277,7 +298,7 @@ export const make = (
           only(["darwin"], "The pressed tray image");
           native.setPressedImage(image);
         }),
-      setMenu: (menu: Tray.MenuOptions) =>
+      setMenu: (menu: TrayMenuOptions) =>
         operation(() => {
           const settings = decodeMenu(menu);
           const next = NativeMenu.buildFromTemplate(template(settings.items, select));

@@ -1,24 +1,23 @@
 import { app } from "electron";
 import { Effect, Schema } from "effect";
-import * as Application from "./Application.ts";
-import type * as Declaration from "./Declaration.ts";
-import * as Declarations from "./internal/Declarations.ts";
+import { CommandLineSwitch } from "./Application.ts";
+import type { Declaration } from "./Declaration.ts";
+import { commandLine, commandLineArgument, commandLineRemoval } from "./internal/Declarations.ts";
 import { MainContext } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
 
 /** Declares one Chromium command-line switch, appended before readiness. One switch per declaration. */
-export const declare = (flag: Application.CommandLineSwitch): Declaration.Declaration =>
-  Declarations.commandLine(app.commandLine, flag);
+export const declare = (flag: CommandLineSwitch): Declaration => commandLine(app.commandLine, flag);
 
 /** Declares one bare argument, appended after Chromium's switches before readiness. */
-export const declareArgument = (value: string): Declaration.Declaration =>
-  Declarations.commandLineArgument(app.commandLine, value);
+export const declareArgument = (value: string): Declaration =>
+  commandLineArgument(app.commandLine, value);
 
 /** Declares the removal of a switch before readiness, whoever added it. */
-export const declareRemoval = (name: string): Declaration.Declaration =>
-  Declarations.commandLineRemoval(app.commandLine, name);
+export const declareRemoval = (name: string): Declaration =>
+  commandLineRemoval(app.commandLine, name);
 
-const decodeName = Schema.decodeUnknownSync(Application.CommandLineSwitch.fields.name);
+const decodeName = Schema.decodeUnknownSync(CommandLineSwitch.fields.name);
 const read = <A>(
   name: string,
   run: (name: string) => A,

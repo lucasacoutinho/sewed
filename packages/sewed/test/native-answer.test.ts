@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect } from "effect";
-import * as NativeAnswer from "../src/internal/NativeAnswer.ts";
+import { run as nativeAnswerRun } from "../src/internal/NativeAnswer.ts";
 
 /**
  * Every resolution below is a synchronous Effect (`Effect.succeed`, `Effect.die`,
@@ -16,10 +16,10 @@ import * as NativeAnswer from "../src/internal/NativeAnswer.ts";
  * `decision-registry.test.ts`'s hook-detach test captures `console.log` rather than installing an
  * `Effect.provide(Logger.layer(...))` around the call. The default logger writes there.
  */
-const capturedLog = (run: () => void): readonly string[] => {
+const capturedLog = (run: () => void): ReadonlyArray<string> => {
   const original = console.log;
-  const lines: string[] = [];
-  console.log = (...args: unknown[]) => {
+  const lines: Array<string> = [];
+  console.log = (...args: Array<unknown>) => {
     lines.push(args.map(String).join(" "));
   };
   try {
@@ -30,9 +30,9 @@ const capturedLog = (run: () => void): readonly string[] => {
   return lines;
 };
 
-test("replies with the answer when the resolution succeeds", () => {
-  const replies: string[] = [];
-  NativeAnswer.run({
+void test("replies with the answer when the resolution succeeds", () => {
+  const replies: Array<string> = [];
+  nativeAnswerRun({
     label: "test/answer",
     resolution: Effect.succeed("allow"),
     reply: (answer: string) => replies.push(answer),
@@ -41,10 +41,10 @@ test("replies with the answer when the resolution succeeds", () => {
   assert.deepEqual(replies, ["allow"]);
 });
 
-test("replies with the closed form when the resolution dies", () => {
-  const replies: string[] = [];
+void test("replies with the closed form when the resolution dies", () => {
+  const replies: Array<string> = [];
   capturedLog(() => {
-    NativeAnswer.run({
+    nativeAnswerRun({
       label: "test/answer",
       resolution: Effect.die(new Error("decider boom")),
       reply: (answer: string) => replies.push(answer),
@@ -54,10 +54,10 @@ test("replies with the closed form when the resolution dies", () => {
   assert.deepEqual(replies, ["closed"]);
 });
 
-test("replies with the closed form when reply itself throws", () => {
-  const attempts: string[] = [];
+void test("replies with the closed form when reply itself throws", () => {
+  const attempts: Array<string> = [];
   capturedLog(() => {
-    NativeAnswer.run({
+    nativeAnswerRun({
       label: "test/answer",
       resolution: Effect.succeed("allow"),
       reply: () => {
@@ -70,10 +70,10 @@ test("replies with the closed form when reply itself throws", () => {
   assert.deepEqual(attempts, ["reply", "closed"]);
 });
 
-test("replies with the closed form when the resolution is interrupted", () => {
-  const replies: string[] = [];
+void test("replies with the closed form when the resolution is interrupted", () => {
+  const replies: Array<string> = [];
   capturedLog(() => {
-    NativeAnswer.run({
+    nativeAnswerRun({
       label: "test/answer",
       resolution: Effect.interrupt,
       reply: (answer: string) => replies.push(answer),
@@ -83,10 +83,10 @@ test("replies with the closed form when the resolution is interrupted", () => {
   assert.deepEqual(replies, ["closed"]);
 });
 
-test("never replies twice: a settled resolution runs exactly one of reply or failed, never both", () => {
-  const succeeded: string[] = [];
+void test("never replies twice: a settled resolution runs exactly one of reply or failed, never both", () => {
+  const succeeded: Array<string> = [];
   capturedLog(() => {
-    NativeAnswer.run({
+    nativeAnswerRun({
       label: "test/answer-success",
       resolution: Effect.succeed("allow"),
       reply: (answer: string) => succeeded.push(`reply:${answer}`),
@@ -95,9 +95,9 @@ test("never replies twice: a settled resolution runs exactly one of reply or fai
   });
   assert.deepEqual(succeeded, ["reply:allow"]);
 
-  const died: string[] = [];
+  const died: Array<string> = [];
   capturedLog(() => {
-    NativeAnswer.run({
+    nativeAnswerRun({
       label: "test/answer-died",
       resolution: Effect.die(new Error("decider boom")),
       reply: (answer: string) => died.push(`reply:${answer}`),
@@ -107,9 +107,9 @@ test("never replies twice: a settled resolution runs exactly one of reply or fai
   assert.deepEqual(died, ["failed"]);
 });
 
-test("logs the cause naming the label when the resolution does not settle successfully", () => {
+void test("logs the cause naming the label when the resolution does not settle successfully", () => {
   const lines = capturedLog(() => {
-    NativeAnswer.run({
+    nativeAnswerRun({
       label: "test/logged-answer",
       resolution: Effect.die(new Error("decider boom")),
       reply: () => {},
@@ -122,11 +122,11 @@ test("logs the cause naming the label when the resolution does not settle succes
   );
 });
 
-test("survives a throwing failed: the defect is logged and swallowed rather than escaping", () => {
+void test("survives a throwing failed: the defect is logged and swallowed rather than escaping", () => {
   let threw = false;
   const lines = capturedLog(() => {
     try {
-      NativeAnswer.run({
+      nativeAnswerRun({
         label: "test/answer",
         resolution: Effect.die(new Error("decider boom")),
         reply: () => {},
@@ -163,9 +163,9 @@ const hostileCause = (): Error => {
   return cause;
 };
 
-test("the native callback is answered even when the cause cannot be rendered", () => {
-  const replies: string[] = [];
-  NativeAnswer.run({
+void test("the native callback is answered even when the cause cannot be rendered", () => {
+  const replies: Array<string> = [];
+  nativeAnswerRun({
     label: "test/answer",
     resolution: Effect.die(hostileCause()),
     reply: (answer: string) => replies.push(`reply:${answer}`),
@@ -174,14 +174,14 @@ test("the native callback is answered even when the cause cannot be rendered", (
   assert.deepEqual(replies, ["closed"]);
 });
 
-test("the native callback is answered even when the logger itself throws", () => {
-  const replies: string[] = [];
+void test("the native callback is answered even when the logger itself throws", () => {
+  const replies: Array<string> = [];
   const original = console.log;
   console.log = () => {
     throw new Error("logger sink is closed");
   };
   try {
-    NativeAnswer.run({
+    nativeAnswerRun({
       label: "test/answer",
       resolution: Effect.die(new Error("decider boom")),
       reply: (answer: string) => replies.push(`reply:${answer}`),

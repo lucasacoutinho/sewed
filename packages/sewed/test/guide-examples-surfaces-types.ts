@@ -1,15 +1,8 @@
 import { Effect, Layer, Match, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import {
-  Binding,
-  Dialog,
-  MainContext,
-  Remote,
-  Screen as ScreenData,
-  SewedError,
-} from "@sewed/core";
-import type { Renderer } from "@sewed/core";
+import { Binding, Dialog, Remote, Screen as ScreenData, SewedError } from "@sewed/core";
+import type { Renderer, MainContext } from "@sewed/core";
 import {
   BaseWindow,
   BrowserWindow,
@@ -218,8 +211,9 @@ export const windowGeometry = Effect.gen(function* () {
   yield* controls.setBounds({ width: 800 });
   yield* controls.setFullScreen({ fullScreen: false });
 
-  if ((yield* window.state.pipe(Stream.runHead)).pipe(Option.exists((s) => s.simpleFullScreen)))
+  if ((yield* window.state.pipe(Stream.runHead)).pipe(Option.exists((s) => s.simpleFullScreen))) {
     yield* window.setSimpleFullScreen(false);
+  }
 });
 
 export const windowControls = Effect.gen(function* () {

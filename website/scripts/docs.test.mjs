@@ -14,7 +14,9 @@ const blocks = managers.map((manager) =>
   ].join("\n"),
 );
 
-test("manager groups preserve line breaks, flags and shell quoting", () => {
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+void test("manager groups preserve line breaks, flags and shell quoting", () => {
   const result = commandGroups(blocks.join("\n\n"), commandPanel);
   for (const manager of managers) {
     assert.ok(
@@ -25,13 +27,12 @@ test("manager groups preserve line breaks, flags and shell quoting", () => {
   }
 });
 
-test("incomplete groups cannot consume the next example or intervening prose", () => {
+void test("incomplete groups cannot consume the next example or intervening prose", () => {
   const source = [blocks[0], "Next example", ...blocks].join("\n\n");
   assert.throws(() => commandGroups(source, commandPanel), /npm, pnpm, Bun/);
 });
 
-test("installation examples use the npm registry for both hosts", () => {
-  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+void test("installation examples use the npm registry for both hosts", () => {
   const guide = read("../../docs/installation.md");
   const { version } = JSON.parse(read("../../packages/create/package.json"));
   const initializer = {
@@ -47,7 +48,9 @@ test("installation examples use the npm registry for both hosts", () => {
   assert.equal(groups.length, 4);
   for (const file of ["../../README.md", "../../packages/create/README.md"]) {
     const readme = read(file);
-    for (const manager of managers) assert.ok(readme.includes(groups[0][manager]));
+    for (const manager of managers) {
+      assert.ok(readme.includes(groups[0][manager]));
+    }
   }
   for (const [index, host] of ["electron", "electrobun"].entries()) {
     const start = groups[index];
@@ -69,7 +72,7 @@ test("installation examples use the npm registry for both hosts", () => {
   }
 });
 
-test("Mermaid charts keep accessible names, local styles and separate arrowheads", () => {
+void test("Mermaid charts keep accessible names, local styles and separate arrowheads", () => {
   const chart = [
     "```mermaid",
     "sequenceDiagram",
@@ -87,17 +90,19 @@ test("Mermaid charts keep accessible names, local styles and separate arrowheads
   assert.equal(new Set(ids).size, ids.length);
   const arrows = Array.from(html.matchAll(/url\(#([^)]+)\)/g), ([, id]) => id);
   assert.equal(arrows.length, 4);
-  for (const id of arrows) assert.ok(ids.includes(id));
+  for (const id of arrows) {
+    assert.ok(ids.includes(id));
+  }
 });
 
-test("an unlabeled Mermaid diagram identifies the guide at build time", () => {
+void test("an unlabeled Mermaid diagram identifies the guide at build time", () => {
   assert.throws(
     () => renderDiagrams("```mermaid\nflowchart TD\nA --> B\n```", "overview"),
     /accDescr in overview-1/,
   );
 });
 
-test("reference search indexes object members without leaking nested fields", () => {
+void test("reference search indexes object members without leaking nested fields", () => {
   const source = `\nconst App: {
     info: Effect.Effect<{
         readonly version: string;

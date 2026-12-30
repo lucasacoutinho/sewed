@@ -1,9 +1,17 @@
 import type { WebRequestFilter } from "electron";
 import { Effect, Schema } from "effect";
-import * as Decidables from "../Decidables.ts";
-import * as Decision from "../Decision.ts";
+import { Session } from "../Decidables.ts";
+import { Pass, async as decisionAsync } from "../Decision.ts";
+import type { Decidable, Composition, Decider, Async } from "../Decision.ts";
 import { SewedError } from "../SewedError.ts";
-import * as WebRequest from "../WebRequest.ts";
+import { Filter, compilePattern } from "../WebRequest.ts";
+import type {
+  Request as WebRequestRequest,
+  RequestHeaders as WebRequestRequestHeaders,
+  Response,
+  ResourceType,
+  BodyFilter,
+} from "../WebRequest.ts";
 
 /**
  * Everything the two intercept doors share, with no Electron in it: which decidables are request
@@ -41,7 +49,7 @@ export interface StageOps {
   readonly carriesBody: boolean;
 }
 
-const targetOf = (event: WebRequest.Request | WebRequest.RequestHeaders | WebRequest.Response) => ({
+const targetOf = (event: WebRequestRequest | WebRequestRequestHeaders | Response) => ({
   url: event.url,
   type: event.resourceType,
 });
@@ -59,13 +67,13 @@ const targetOf = (event: WebRequest.Request | WebRequest.RequestHeaders | WebReq
  * `C` widened to `Decision.Composition` because the stages differ on composition (one ranks, two
  * chain) and agree on timing.
  */
-type SessionCatalog = typeof Decidables.Session;
+type SessionCatalog = typeof Session;
 export type RequestStageKey = {
-  [K in keyof SessionCatalog]: SessionCatalog[K] extends Decision.Decidable<
+  [K in keyof SessionCatalog]: SessionCatalog[K] extends Decidable<
     infer _Event,
     infer _Answer,
     "async",
-    Decision.Composition,
+    Composition,
     "requests"
   >
     ? K
@@ -77,13 +85,13 @@ export type RequestStageKey = {
  * beside its ops so {@link stages} can be built from `Object.values` without naming the three again.
  */
 const stageTable: { readonly [K in RequestStageKey]: readonly [SessionCatalog[K], StageOps] } = {
-  Request: [Decidables.Session.Request, { stage: "request", target: targetOf, carriesBody: true }],
+  Request: [Session.Request, { stage: "request", target: targetOf, carriesBody: true }],
   RequestHeaders: [
-    Decidables.Session.RequestHeaders,
+    Session.RequestHeaders,
     { stage: "requestHeaders", target: targetOf, carriesBody: false },
   ],
   ResponseHeaders: [
-    Decidables.Session.ResponseHeaders,
+    Session.ResponseHeaders,
     { stage: "responseHeaders", target: targetOf, carriesBody: false },
   ],
 };
@@ -107,11 +115,11 @@ export type StageTable = typeof stageTable;
  */
 const stages = new WeakMap<object, StageOps>(Object.values(stageTable));
 
-const decodeFilter = Schema.decodeUnknownSync(WebRequest.Filter);
+const decodeFilter = Schema.decodeUnknownSync(Filter);
 
 /** The refusal shape both doors report invalid input with, before anything is installed. */
 export const protocolError = (message: string, cause?: unknown): SewedError =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
+  new SewedError({ code: "Protocol", message, ...(cause === undefined ? null : { cause }) });
 
 /**
  * One native listener per stage — and, on the observation side, one per tap — covers the union of
@@ -135,20 +143,20 @@ export const protocolError = (message: string, cause?: unknown): SewedError =>
  * so an empty array would only be a less obvious spelling of the same thing.
  */
 export const unionFilter = (
-  entries: readonly {
-    readonly urls: readonly string[];
-    readonly types: readonly string[] | undefined;
-  }[],
+  entries: ReadonlyArray<{
+    readonly urls: ReadonlyArray<string>;
+    readonly types: ReadonlyArray<string> | undefined;
+  }>,
 ): WebRequestFilter | undefined => {
-  if (entries.length === 0) return undefined;
+  if (entries.length === 0) {
+    return undefined;
+  }
   const urls = [...new Set(entries.flatMap((entry) => entry.urls))];
   const wanted = new Set(entries.flatMap((entry) => entry.types ?? []));
   const everything = entries.some((entry) => entry.types === undefined) || wanted.has("other");
   const types = everything
     ? undefined
-    : [...wanted].filter(
-        (type): type is Exclude<WebRequest.ResourceType, "other"> => type !== "other",
-      );
+    : [...wanted].filter((type): type is Exclude<ResourceType, "other"> => type !== "other");
   return types === undefined ? { urls } : { urls, types };
 };
 
@@ -160,9 +168,9 @@ export const unionFilter = (
 export interface Door {
   readonly ops: StageOps;
   readonly selects: (url: string, type: string) => boolean;
-  readonly urls: readonly string[];
-  readonly types: readonly string[] | undefined;
-  readonly body: WebRequest.BodyFilter | undefined;
+  readonly urls: ReadonlyArray<string>;
+  readonly types: ReadonlyArray<string> | undefined;
+  readonly body: BodyFilter | undefined;
 }
 
 /**
@@ -173,29 +181,33 @@ export interface Door {
  * then never be asked what it was installed to answer.
  */
 export const door = (
-  decidable: Pick<Decision.Decidable<never, unknown, "async">, "key">,
-  filter: WebRequest.Filter,
+  decidable: Pick<Decidable<never, unknown, "async">, "key">,
+  filter: Filter,
 ): Effect.Effect<Door, SewedError> =>
   Effect.gen(function* () {
     const ops = stages.get(decidable);
-    if (ops === undefined)
+    if (ops === undefined) {
       return yield* protocolError(
         `Decidable "${decidable.key}" is not one of the session's request stages, so no native listener would ever resolve it`,
       );
+    }
     const settings = yield* Effect.try({
       try: () => decodeFilter(filter),
       catch: (cause) => protocolError("Invalid request filter", cause),
     });
-    if (settings.body !== undefined && !ops.carriesBody)
+    if (settings.body !== undefined && !ops.carriesBody) {
       return yield* protocolError(
         `Decidable "${decidable.key}" carries no upload data, so its filter cannot ask for a body`,
       );
-    const patterns = settings.urls.map(WebRequest.compilePattern);
+    }
+    const patterns = settings.urls.map(compilePattern);
     const types = settings.types === undefined ? undefined : new Set<string>(settings.types);
     return {
       ops,
       selects: (url: string, type: string) => {
-        if (types !== undefined && !types.has(type)) return false;
+        if (types !== undefined && !types.has(type)) {
+          return false;
+        }
         const parsed = URL.parse(url);
         return parsed !== null && patterns.some((allows) => allows(parsed));
       },
@@ -207,8 +219,8 @@ export const door = (
 
 /** What a decider answers for one event, whichever timing it was written with. */
 export const answerOf =
-  <Event, Answer, R>(decider: Decision.Decider<Event, Answer, R>) =>
-  (event: Event): Effect.Effect<Answer | Decision.Pass, never, R> =>
+  <Event, Answer, R>(decider: Decider<Event, Answer, R>) =>
+  (event: Event): Effect.Effect<Answer | Pass, never, R> =>
     decider._tag === "sync" ? Effect.sync(() => decider.decide(event)) : decider.decide(event);
 
 /**
@@ -224,11 +236,11 @@ export const answerOf =
 export const filtered = <Event, Answer, R>(
   ops: StageOps,
   selects: (url: string, type: string) => boolean,
-  answer: (event: Event) => Effect.Effect<Answer | Decision.Pass, never, R>,
-): Decision.Async<Event, Answer, R> =>
-  Decision.async((event) =>
+  answer: (event: Event) => Effect.Effect<Answer | Pass, never, R>,
+): Async<Event, Answer, R> =>
+  decisionAsync((event) =>
     Effect.suspend(() => {
       const { url, type } = ops.target(event);
-      return selects(url, type) ? answer(event) : Effect.succeed(Decision.Pass);
+      return selects(url, type) ? answer(event) : Effect.succeed(Pass);
     }),
   );

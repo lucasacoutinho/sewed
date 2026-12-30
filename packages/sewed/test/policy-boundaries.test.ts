@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Effect, Exit, Stream } from "effect";
-import type * as Cookie from "../src/Cookie.ts";
-import type * as Clipboard from "../src/Clipboard.ts";
+import type { Policy, Change } from "../src/Cookie.ts";
+import type { Content } from "../src/Clipboard.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as CookiePolicy from "../src/internal/CookiePolicy.ts";
-import * as ClipboardPolicy from "../src/internal/ClipboardPolicy.ts";
+import { operations } from "../src/internal/CookiePolicy.ts";
+import type { Core } from "../src/internal/CookiePolicy.ts";
+import { operations as clipboardPolicyOperations } from "../src/internal/ClipboardPolicy.ts";
+import type { Core as ClipboardPolicyCore } from "../src/internal/ClipboardPolicy.ts";
 
 const expectProtocol = (exit: Exit.Exit<unknown, SewedError>) => {
   assert.ok(Exit.isFailure(exit));
@@ -13,8 +15,8 @@ const expectProtocol = (exit: Exit.Exit<unknown, SewedError>) => {
   assert.ok(error instanceof SewedError && error.code === "Protocol");
 };
 const cookieStore = () => {
-  const reached: string[] = [];
-  const core: CookiePolicy.Core<never> = {
+  const reached: Array<string> = [];
+  const core: Core<never> = {
     get: (filter) =>
       Effect.sync(() => {
         reached.push(filter.url ?? "missing");
@@ -30,12 +32,12 @@ const cookieStore = () => {
   };
   return { reached, core };
 };
-const cookiePolicy: Cookie.Policy = [{ kind: "origin", origin: "https://allowed.example" }];
+const cookiePolicy: Policy = [{ kind: "origin", origin: "https://allowed.example" }];
 
 for (const operation of ["get", "set"] as const) {
-  test(`cookie ${operation} checks mutable input when the Effect executes`, async () => {
+  void test(`cookie ${operation} checks mutable input when the Effect executes`, async () => {
     const { reached, core } = cookieStore();
-    const service = await Effect.runPromise(CookiePolicy.operations(cookiePolicy, core));
+    const service = await Effect.runPromise(operations(cookiePolicy, core));
     const input = { url: "https://allowed.example/", name: "session", value: "test" };
     const request = service[operation](input);
     input.url = "https://denied.example/";
@@ -46,9 +48,9 @@ for (const operation of ["get", "set"] as const) {
     assert.deepEqual(reached, ["https://allowed.example/"]);
   });
 
-  test(`cookie ${operation} snapshots getters before authorizing the native input`, async () => {
+  void test(`cookie ${operation} snapshots getters before authorizing the native input`, async () => {
     const { reached, core } = cookieStore();
-    const service = await Effect.runPromise(CookiePolicy.operations(cookiePolicy, core));
+    const service = await Effect.runPromise(operations(cookiePolicy, core));
     let reads = 0;
     const input = {
       get url() {
@@ -64,8 +66,8 @@ for (const operation of ["get", "set"] as const) {
 }
 
 const clipboard = () => {
-  const writes: Clipboard.Content[] = [];
-  const core: ClipboardPolicy.Core<never> = {
+  const writes: Array<Content> = [];
+  const core: ClipboardPolicyCore<never> = {
     read: () => Effect.succeed(null),
     write: (content) =>
       Effect.sync(() => {
@@ -77,12 +79,12 @@ const clipboard = () => {
   return { writes, core };
 };
 
-test("clipboard writes authorize the content variant at execution, including repeated execution", async () => {
+void test("clipboard writes authorize the content variant at execution, including repeated execution", async () => {
   const { writes, core } = clipboard();
   const service = await Effect.runPromise(
-    ClipboardPolicy.operations({ read: [], write: ["html"] }, core),
+    clipboardPolicyOperations({ read: [], write: ["html"] }, core),
   );
-  const input: Clipboard.Content = { kind: "html", html: "<b>allowed</b>", text: "plain" };
+  const input: Content = { kind: "html", html: "<b>allowed</b>", text: "plain" };
   const request = service.write(input);
   Object.assign(input, { kind: "text" });
   expectProtocol(await Effect.runPromiseExit(request));
@@ -95,13 +97,13 @@ test("clipboard writes authorize the content variant at execution, including rep
   assert.equal(writes.length, 1);
 });
 
-test("a clipboard variant getter cannot change the format after authorization", async () => {
+void test("a clipboard variant getter cannot change the format after authorization", async () => {
   const { writes, core } = clipboard();
   const service = await Effect.runPromise(
-    ClipboardPolicy.operations({ read: [], write: ["html"] }, core),
+    clipboardPolicyOperations({ read: [], write: ["html"] }, core),
   );
   let reads = 0;
-  const input: Clipboard.Content = { kind: "html", html: "<b>allowed</b>", text: "plain" };
+  const input: Content = { kind: "html", html: "<b>allowed</b>", text: "plain" };
   Object.defineProperty(input, "kind", {
     enumerable: true,
     get: () => (++reads === 1 ? "html" : "text"),
@@ -110,11 +112,9 @@ test("a clipboard variant getter cannot change the format after authorization", 
   assert.deepEqual(writes, []);
 });
 
-test("invalid policy payloads fail Protocol before reaching the store", async () => {
+void test("invalid policy payloads fail Protocol before reaching the store", async () => {
   const cookies = cookieStore();
-  const cookieService = await Effect.runPromise(
-    CookiePolicy.operations(cookiePolicy, cookies.core),
-  );
+  const cookieService = await Effect.runPromise(operations(cookiePolicy, cookies.core));
   expectProtocol(
     await Effect.runPromiseExit(
       cookieService.set({ url: "https://allowed.example/", name: "", value: "test" }),
@@ -123,7 +123,7 @@ test("invalid policy payloads fail Protocol before reaching the store", async ()
   assert.deepEqual(cookies.reached, []);
   const board = clipboard();
   const clipboardService = await Effect.runPromise(
-    ClipboardPolicy.operations({ read: [], write: ["image"] }, board.core),
+    clipboardPolicyOperations({ read: [], write: ["image"] }, board.core),
   );
   expectProtocol(
     await Effect.runPromiseExit(clipboardService.write({ kind: "image", png: new Uint8Array(4) })),
@@ -131,8 +131,8 @@ test("invalid policy payloads fail Protocol before reaching the store", async ()
   assert.deepEqual(board.writes, []);
 });
 
-test("cookie observation excludes parent host-only cookies but retains shared domain cookies", async () => {
-  const changes: readonly Cookie.Change[] = [
+void test("cookie observation excludes parent host-only cookies but retains shared domain cookies", async () => {
+  const changes: ReadonlyArray<Change> = [
     {
       cookie: {
         name: "parent-only",
@@ -180,7 +180,7 @@ test("cookie observation excludes parent host-only cookies but retains shared do
   ];
   const store = cookieStore();
   const service = await Effect.runPromise(
-    CookiePolicy.operations([{ kind: "origin", origin: "https://app.example.com" }], {
+    operations([{ kind: "origin", origin: "https://app.example.com" }], {
       ...store.core,
       changes: Stream.fromIterable(changes),
     }),

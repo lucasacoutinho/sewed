@@ -1,42 +1,45 @@
 import { isAbsolute } from "node:path";
 import type { WebContents } from "electron";
 import { Deferred, Effect, Schema, Stream, SubscriptionRef } from "effect";
-import * as Decidables from "../Decidables.ts";
+import { WebContents as DecidablesWebContents } from "../Decidables.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import type { Source as ImageSource } from "../Image.ts";
-import * as ContentsFrames from "./ContentsFrames.ts";
-import * as ContentsInspection from "./ContentsInspection.ts";
-import * as ContentsPage from "./ContentsPage.ts";
-import * as Registry from "./DecisionRegistry.ts";
-import * as Handles from "./Handles.ts";
+import { make as contentsFramesMake } from "./ContentsFrames.ts";
+import { make as contentsInspectionMake } from "./ContentsInspection.ts";
+import { make as contentsPageMake } from "./ContentsPage.ts";
+import { decide as registryDecide } from "./DecisionRegistry.ts";
+import type { Registry } from "./DecisionRegistry.ts";
+import { contentsOfView } from "./Handles.ts";
 import type { Handle as WebContentsViewHandle } from "./WebContentsView.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
 import {
-  type Audio,
   CaptureOptions,
-  type ConsoleMessage,
   DevToolsHostOptions,
   DevToolsOptions,
   FindOptions,
-  type FindResult,
   FindStop,
   FindText,
-  type History,
   PdfOptions,
   PrintOptions,
-  type Responsiveness,
   SaveType,
-  type Search,
-  type Settled,
-  type Snapshot,
-  type State,
   StyleOptions,
-  type Zoom,
   ZoomFactor,
 } from "../WebContents.ts";
-import * as Observation from "./Observation.ts";
-import * as Observers from "./Observers.ts";
+import type {
+  Audio,
+  ConsoleMessage,
+  FindResult,
+  History,
+  Responsiveness,
+  Search,
+  Settled,
+  Snapshot,
+  State,
+  Zoom,
+} from "../WebContents.ts";
+import { listen } from "./Observation.ts";
+import { make as observersMake } from "./Observers.ts";
 
 /**
  * What `core` consults instead of a single hard-coded guard: the owner's own decision registry, the
@@ -60,7 +63,7 @@ import * as Observers from "./Observers.ts";
 const decodeDevToolsHostOptions = Schema.decodeUnknownSync(DevToolsHostOptions);
 
 export interface Owner {
-  readonly registry: Registry.Registry<"contents">;
+  readonly registry: Registry<"contents">;
   readonly blocked: (kind: "navigation" | "redirect" | "popup" | "webview", url: string) => void;
   readonly allows?: (url: URL) => boolean;
   readonly displayScaleFactor: () => number;
@@ -112,7 +115,9 @@ export const nativeError = (message: string, cause: unknown) =>
  * resume the waiting fiber on that callback's stack, and `loadURL` from there deadlocks Electron.
  */
 export const onFreshTask = <A>(run: () => Promise<A>): Promise<A> =>
-  new Promise<void>((resolve) => setImmediate(resolve)).then(run);
+  new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  }).then(run);
 
 /**
  * The ratio between a capture's pixel width and the DIP width of the area it captured.
@@ -131,6 +136,8 @@ const captureScaleFactor = (
 ): number =>
   rect !== undefined && rect.width > 0 ? pixelWidth / rect.width : owner.displayScaleFactor();
 
+const closedError = () => new SewedError({ code: "Closed", message: "Web contents is closed" });
+
 /** The operations every web contents shares; the owner's decision registry decides where the page may go. */
 export const core = (native: WebContents, owner: Owner) =>
   Effect.gen(function* () {
@@ -140,23 +147,29 @@ export const core = (native: WebContents, owner: Owner) =>
     const closed = yield* Deferred.make<void>();
     const snapshot = yield* SubscriptionRef.make<State>({ status: "idle" });
     const health = yield* SubscriptionRef.make<Responsiveness>({ status: "unknown" });
-    const favicons = yield* SubscriptionRef.make<readonly string[]>([]);
+    const favicons = yield* SubscriptionRef.make<ReadonlyArray<string>>([]);
     const title = yield* SubscriptionRef.make<string>("");
     // Checked before any decider runs: the owner's own pre-decider allowance (a plain web contents'
     // bound entry document) short-circuits without consulting the registry at all. A URL the
     // allowance does not cover falls through to `Decidables.WebContents.Navigation`.
     const allowedByPolicy = (url: string, kind: "navigation" | "redirect"): boolean => {
       const parsed = URL.parse(url);
-      if (parsed !== null && owner.allows?.(parsed) === true) return true;
+      if (parsed !== null && owner.allows?.(parsed) === true) {
+        return true;
+      }
       return (
-        owner.registry.resolveSync(Decidables.WebContents.Navigation, { url, kind }) === "allow"
+        owner.registry.resolveSync(DecidablesWebContents.Navigation, { url, kind }) === "allow"
       );
     };
     const checkNavigation =
       (kind: "navigation" | "redirect") =>
       (event: Electron.Event<Electron.WebContentsWillNavigateEventParams>) => {
-        if (!event.isMainFrame) return;
-        if (allowedByPolicy(event.url, kind)) return;
+        if (!event.isMainFrame) {
+          return;
+        }
+        if (allowedByPolicy(event.url, kind)) {
+          return;
+        }
         event.preventDefault();
         owner.blocked(kind, event.url);
       };
@@ -171,7 +184,7 @@ export const core = (native: WebContents, owner: Owner) =>
       params: Record<string, string>,
     ) => {
       const src = params.src ?? "";
-      const answer = owner.registry.resolveSync(Decidables.WebContents.WebviewAttach, {
+      const answer = owner.registry.resolveSync(DecidablesWebContents.WebviewAttach, {
         src,
         partition: params.partition ?? null,
       });
@@ -188,13 +201,14 @@ export const core = (native: WebContents, owner: Owner) =>
       preferences.webSecurity = true;
     };
     native.setWindowOpenHandler((details) => {
-      const answer = owner.registry.resolveSync(Decidables.WebContents.Popup, { url: details.url });
+      const answer = owner.registry.resolveSync(DecidablesWebContents.Popup, { url: details.url });
       // An allowed popup's window is built by the owner, so it is owned from its first moment and
       // carries a guest's posture and none of this page's privileges; see `ContentsPopups`. An
       // owner that builds none cannot honor an allowance, and the popup is denied and reported.
       const create = owner.popup;
-      if (answer === "allow" && create !== undefined)
+      if (answer === "allow" && create !== undefined) {
         return { action: "allow", createWindow: (options) => create(options, details.url) };
+      }
       owner.blocked("popup", details.url);
       return { action: "deny" };
     });
@@ -204,15 +218,18 @@ export const core = (native: WebContents, owner: Owner) =>
       // event leaves the native title to change (see `docs/window-controls.md`). The stream always
       // mirrors the page's own title, whatever the decision — a decider exists to gate the native
       // title, not to gate this library's own observation of it.
-      if (owner.windowDecidesTitle !== true)
-        owner.registry.resolveSync(Decidables.WebContents.TitleUpdate, { title: pageTitle });
+      if (owner.windowDecidesTitle !== true) {
+        owner.registry.resolveSync(DecidablesWebContents.TitleUpdate, { title: pageTitle });
+      }
       Effect.runSyncWith(surrounding)(SubscriptionRef.set(title, pageTitle));
     };
     const willPreventUnload = (event: Electron.Event) => {
-      const answer = owner.registry.resolveSync(Decidables.WebContents.Unload, {
+      const answer = owner.registry.resolveSync(DecidablesWebContents.Unload, {
         url: native.getURL(),
       });
-      if (answer === "override") event.preventDefault();
+      if (answer === "override") {
+        event.preventDefault();
+      }
     };
     native.on("will-navigate", willNavigate);
     native.on("will-redirect", willRedirect);
@@ -234,18 +251,24 @@ export const core = (native: WebContents, owner: Owner) =>
     let pendingTravel: Deferred.Deferred<Settled, SewedError> | undefined;
     const settleTravel = (state: Settled) => {
       const pending = pendingTravel;
-      if (pending === undefined) return;
+      if (pending === undefined) {
+        return;
+      }
       pendingTravel = undefined;
       Deferred.doneUnsafe(pending, Effect.succeed(state));
     };
     const failTravel = (error: SewedError) => {
       const pending = pendingTravel;
-      if (pending === undefined) return;
+      if (pending === undefined) {
+        return;
+      }
       pendingTravel = undefined;
       Deferred.doneUnsafe(pending, Effect.fail(error));
     };
     const responsiveness = (status: "responsive" | "unresponsive") => {
-      if (native.isDestroyed()) return;
+      if (native.isDestroyed()) {
+        return;
+      }
       const processId = native.getOSProcessId();
       const observation: Responsiveness =
         processId > 0 ? { status, processId } : { status: "unknown" };
@@ -276,26 +299,36 @@ export const core = (native: WebContents, owner: Owner) =>
       httpStatus = httpResponseCode;
     };
     const inPage = (_event: Electron.Event, url: string, mainFrame: boolean) => {
-      if (!mainFrame) return;
+      if (!mainFrame) {
+        return;
+      }
       let settledState: Settled | undefined;
       Effect.runSyncWith(surrounding)(
         SubscriptionRef.update(snapshot, (state): State => {
-          if (state.status !== "ready") return state;
+          if (state.status !== "ready") {
+            return state;
+          }
           const next: Settled = { ...state, url };
           settledState = next;
           return next;
         }),
       );
-      if (settledState !== undefined) settleTravel(settledState);
+      if (settledState !== undefined) {
+        settleTravel(settledState);
+      }
     };
     const finished = () => {
-      if (native.isDestroyed() || committed !== generation) return;
+      if (native.isDestroyed() || committed !== generation) {
+        return;
+      }
       aborted = undefined;
       responsive();
       let settledState: Settled | undefined;
       Effect.runSyncWith(surrounding)(
         SubscriptionRef.update(snapshot, (state): State => {
-          if (state.status !== "loading") return state;
+          if (state.status !== "loading") {
+            return state;
+          }
           const next: Settled = {
             status: "ready",
             url: native.getURL(),
@@ -306,7 +339,9 @@ export const core = (native: WebContents, owner: Owner) =>
           return next;
         }),
       );
-      if (settledState !== undefined) settleTravel(settledState);
+      if (settledState !== undefined) {
+        settleTravel(settledState);
+      }
     };
     const failed = (
       _event: Electron.Event,
@@ -315,7 +350,9 @@ export const core = (native: WebContents, owner: Owner) =>
       url: string,
       mainFrame: boolean,
     ) => {
-      if (!mainFrame) return;
+      if (!mainFrame) {
+        return;
+      }
       if (code === -3) {
         // A replacement may still finish successfully; settle ERR_ABORTED when loading stops.
         aborted = { status: "failed", url, code, description };
@@ -324,20 +361,28 @@ export const core = (native: WebContents, owner: Owner) =>
       let settledState: Settled | undefined;
       Effect.runSyncWith(surrounding)(
         SubscriptionRef.update(snapshot, (state): State => {
-          if (state.status !== "loading" || state.url !== url) return state;
+          if (state.status !== "loading" || state.url !== url) {
+            return state;
+          }
           const next: Settled = { status: "failed", url, code, description };
           settledState = next;
           return next;
         }),
       );
-      if (settledState !== undefined) settleTravel(settledState);
+      if (settledState !== undefined) {
+        settleTravel(settledState);
+      }
     };
     const stopped = () => {
-      if (native.isDestroyed() || native.isLoadingMainFrame()) return;
+      if (native.isDestroyed() || native.isLoadingMainFrame()) {
+        return;
+      }
       let settledState: Settled | undefined;
       Effect.runSyncWith(surrounding)(
         SubscriptionRef.update(snapshot, (state): State => {
-          if (state.status !== "loading") return state;
+          if (state.status !== "loading") {
+            return state;
+          }
           const next: Settled =
             aborted?.url === state.url
               ? aborted
@@ -347,7 +392,9 @@ export const core = (native: WebContents, owner: Owner) =>
         }),
       );
       aborted = undefined;
-      if (settledState !== undefined) settleTravel(settledState);
+      if (settledState !== undefined) {
+        settleTravel(settledState);
+      }
     };
     const gone = (
       _event: Electron.Event,
@@ -357,15 +404,12 @@ export const core = (native: WebContents, owner: Owner) =>
       update({ status: "gone", reason, exitCode });
       failTravel(nativeError("Web contents crashed before the navigation settled", { reason }));
     };
-    const faviconsUpdated = (_event: Electron.Event, urls: string[]) => {
+    const faviconsUpdated = (_event: Electron.Event, urls: Array<string>) => {
       Effect.runSyncWith(surrounding)(SubscriptionRef.set(favicons, [...urls]));
     };
     const destroyed = () => {
       Deferred.doneUnsafe(closed, Effect.void);
-      // `closedError` is defined later in this same setup, below the operations it guards; this
-      // handler is only ever invoked after setup finishes, but it constructs its own error rather
-      // than close over a binding not yet initialized this early in the function's own source order.
-      failTravel(new SewedError({ code: "Closed", message: "Web contents is closed" }));
+      failTravel(closedError());
     };
     native.on("did-start-navigation", navigation);
     native.on("page-favicon-updated", faviconsUpdated);
@@ -383,7 +427,9 @@ export const core = (native: WebContents, owner: Owner) =>
 
     const zoom = yield* SubscriptionRef.make<Zoom>({ factor: native.getZoomFactor() });
     const readZoom = () => {
-      if (native.isDestroyed()) return;
+      if (native.isDestroyed()) {
+        return;
+      }
       Effect.runSyncWith(surrounding)(
         SubscriptionRef.set(zoom, { factor: native.getZoomFactor() }),
       );
@@ -397,7 +443,9 @@ export const core = (native: WebContents, owner: Owner) =>
       audible: native.isCurrentlyAudible(),
     });
     const readAudio = () => {
-      if (native.isDestroyed()) return;
+      if (native.isDestroyed()) {
+        return;
+      }
       Effect.runSyncWith(surrounding)(
         SubscriptionRef.set(audio, {
           muted: native.isAudioMuted(),
@@ -418,23 +466,31 @@ export const core = (native: WebContents, owner: Owner) =>
     };
     const history = yield* SubscriptionRef.make<History>(readHistoryUnsafe());
     const readHistory = () => {
-      if (native.isDestroyed()) return;
+      if (native.isDestroyed()) {
+        return;
+      }
       Effect.runSyncWith(surrounding)(SubscriptionRef.set(history, readHistoryUnsafe()));
     };
     interface ActiveSearch {
       readonly ids: Set<number>;
-      readonly observers: ReturnType<typeof Observers.make<FindResult>>;
+      readonly observers: ReturnType<typeof observersMake<FindResult>>;
       handle: Search | undefined;
     }
     let activeSearch: ActiveSearch | undefined;
     const finishSearch = (search: ActiveSearch) => {
-      if (search.observers.finished) return;
+      if (search.observers.finished) {
+        return;
+      }
       search.observers.finish();
-      if (activeSearch === search) activeSearch = undefined;
+      if (activeSearch === search) {
+        activeSearch = undefined;
+      }
     };
     const found = (_event: Electron.Event, result: Electron.Result) => {
       const search = activeSearch;
-      if (search === undefined || !search.ids.has(result.requestId)) return;
+      if (search === undefined || !search.ids.has(result.requestId)) {
+        return;
+      }
       const value: FindResult = {
         activeMatchOrdinal: result.activeMatchOrdinal,
         matches: result.matches,
@@ -455,7 +511,9 @@ export const core = (native: WebContents, owner: Owner) =>
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         destroyed();
-        if (activeSearch !== undefined) finishSearch(activeSearch);
+        if (activeSearch !== undefined) {
+          finishSearch(activeSearch);
+        }
         native.off("zoom-changed", zoomChanged);
         native.off("audio-state-changed", readAudio);
         native.off("media-started-playing", readAudio);
@@ -486,13 +544,19 @@ export const core = (native: WebContents, owner: Owner) =>
       }),
     );
     const isClosed = () => Deferred.isDoneUnsafe(closed) || native.isDestroyed();
-    const closedError = () => new SewedError({ code: "Closed", message: "Web contents is closed" });
+    const stopNative = (action: FindStop) => {
+      if (!native.isDestroyed()) {
+        native.stopFindInPage(action);
+      }
+    };
     const operation = <A>(run: () => A) =>
       Effect.andThen(
         MainContext,
         Effect.try({
           try: () => {
-            if (isClosed()) throw closedError();
+            if (isClosed()) {
+              throw closedError();
+            }
             return run();
           },
           catch: (cause) =>
@@ -528,14 +592,16 @@ export const core = (native: WebContents, owner: Owner) =>
           const current = readHistoryUnsafe();
           const index = typeof offset === "number" ? current.index + offset : offset.index;
           const entry = current.entries[index];
-          if (entry === undefined)
+          if (entry === undefined) {
             throw protocolError("History entry does not exist", undefined, "history/no-entry");
-          if (!allowedByPolicy(entry.url, "navigation"))
+          }
+          if (!allowedByPolicy(entry.url, "navigation")) {
             throw protocolError(
               "History entry is outside the navigation policy",
               undefined,
               "policy/denied",
             );
+          }
           // Electron's own `goToIndex` emits nothing at all for the entry already active (probed
           // on 44.3.0: zero events in 1.5s) — it is not a slow navigation to wait out, it is one
           // Electron never starts, so a `go` naming the current index would otherwise register a
@@ -556,8 +622,9 @@ export const core = (native: WebContents, owner: Owner) =>
           }
           // A still-pending travel is superseded rather than left to hang: this history move
           // replaces whichever one Electron was already mid-flight on.
-          if (pendingTravel !== undefined)
+          if (pendingTravel !== undefined) {
             failTravel(protocolError("History move was superseded by another"));
+          }
           const deferred = Deferred.makeUnsafe<Settled, SewedError>();
           pendingTravel = deferred;
           native.navigationHistory.goToIndex(index);
@@ -572,28 +639,29 @@ export const core = (native: WebContents, owner: Owner) =>
         const settings = yield* decoded("Invalid find options", () => decodeFindOptions(options));
         const search: ActiveSearch = {
           ids: new Set(),
-          observers: Observers.make<FindResult>("Search", { replayLatest: true }),
+          observers: observersMake<FindResult>("Search", { replayLatest: true }),
           handle: undefined,
         };
         // Electron's findNext flag starts a new session when true and advances one when false.
         const request = (newSession: boolean, forward: boolean | undefined) =>
           operation(() => {
-            if (search.observers.finished) throw closedError();
+            if (search.observers.finished) {
+              throw closedError();
+            }
             search.ids.add(
               native.findInPage(query, {
                 findNext: newSession,
-                ...(forward === undefined ? {} : { forward }),
-                ...(settings.matchCase === undefined ? {} : { matchCase: settings.matchCase }),
+                ...(forward === undefined ? null : { forward }),
+                ...(settings.matchCase === undefined ? null : { matchCase: settings.matchCase }),
               }),
             );
           });
-        const stopNative = (action: FindStop) => {
-          if (!native.isDestroyed()) native.stopFindInPage(action);
-        };
         yield* Effect.acquireRelease(
           Effect.gen(function* () {
             const previous = activeSearch;
-            if (previous !== undefined) finishSearch(previous);
+            if (previous !== undefined) {
+              finishSearch(previous);
+            }
             activeSearch = search;
             yield* request(true, settings.forward).pipe(
               Effect.onError(() => Effect.sync(() => finishSearch(search))),
@@ -601,9 +669,13 @@ export const core = (native: WebContents, owner: Owner) =>
           }),
           () =>
             Effect.sync(() => {
-              if (search.observers.finished) return;
+              if (search.observers.finished) {
+                return;
+              }
               try {
-                if (activeSearch === search) stopNative("clearSelection");
+                if (activeSearch === search) {
+                  stopNative("clearSelection");
+                }
               } finally {
                 finishSearch(search);
               }
@@ -618,7 +690,9 @@ export const core = (native: WebContents, owner: Owner) =>
               decoded("Invalid find stop action", () => decodeFindStop(action)),
               (value) =>
                 operation(() => {
-                  if (search.observers.finished) throw closedError();
+                  if (search.observers.finished) {
+                    throw closedError();
+                  }
                   try {
                     stopNative(value);
                   } finally {
@@ -662,14 +736,14 @@ export const core = (native: WebContents, owner: Owner) =>
           native.once("destroyed", ownerClosed);
           try {
             native.forcefullyCrashRenderer();
-          } catch (cause) {
+          } catch (error) {
             cleanup();
             resume(
               Effect.fail(
                 new SewedError({
                   code: "Native",
                   message: "Could not terminate renderer",
-                  cause,
+                  cause: error,
                 }),
               ),
             );
@@ -680,9 +754,9 @@ export const core = (native: WebContents, owner: Owner) =>
     });
     const control: Control = { closed, isClosed, closedError, operation, asynchronous };
     const contents = {
-      ...ContentsPage.make(native, control, owner.imageOf),
-      ...ContentsFrames.make(native, control),
-      ...ContentsInspection.make(native, control),
+      ...contentsPageMake(native, control, owner.imageOf),
+      ...contentsFramesMake(native, control),
+      ...contentsInspectionMake(native, control),
       print: (options: PrintOptions = {}) =>
         Effect.andThen(
           decoded("Invalid print options", () => decodePrint(options)),
@@ -697,9 +771,9 @@ export const core = (native: WebContents, owner: Owner) =>
                       {
                         ...rest,
                         ...(pageRanges === undefined
-                          ? {}
+                          ? null
                           : { pageRanges: pageRanges.map((range) => ({ ...range })) }),
-                        ...(margins === undefined ? {} : { margins: { ...margins } }),
+                        ...(margins === undefined ? null : { margins: { ...margins } }),
                       },
                       (success, failureReason) => {
                         resume(
@@ -709,8 +783,8 @@ export const core = (native: WebContents, owner: Owner) =>
                         );
                       },
                     );
-                  } catch (cause) {
-                    resume(Effect.fail(nativeError("Could not print", cause)));
+                  } catch (error) {
+                    resume(Effect.fail(nativeError("Could not print", error)));
                   }
                 }),
             ),
@@ -722,7 +796,7 @@ export const core = (native: WebContents, owner: Owner) =>
             asynchronous("Could not render PDF", async () => {
               const bytes = await native.printToPDF({
                 ...settings,
-                ...(settings.margins === undefined ? {} : { margins: { ...settings.margins } }),
+                ...(settings.margins === undefined ? null : { margins: { ...settings.margins } }),
               });
               return new Uint8Array(bytes);
             }),
@@ -788,7 +862,9 @@ export const core = (native: WebContents, owner: Owner) =>
       savePage: (path: string, type: SaveType = "HTMLOnly") =>
         Effect.andThen(
           decoded("Invalid page save request", () => {
-            if (!isAbsolute(path)) throw protocolError("Page save path must be absolute");
+            if (!isAbsolute(path)) {
+              throw protocolError("Page save path must be absolute");
+            }
             return [path, decodeSaveType(type)] as const;
           }),
           ([target, kind]) =>
@@ -857,12 +933,13 @@ export const core = (native: WebContents, owner: Owner) =>
           decoded("Invalid history index", () => decodeIndex(index)),
           (value) =>
             operation(() => {
-              if (!native.navigationHistory.removeEntryAtIndex(value))
+              if (!native.navigationHistory.removeEntryAtIndex(value)) {
                 throw protocolError(
                   "History entry does not exist or is the active one",
                   undefined,
                   "history/no-entry",
                 );
+              }
               readHistory();
             }),
         ),
@@ -889,15 +966,19 @@ export const core = (native: WebContents, owner: Owner) =>
           decoded("Invalid DevTools options", () => decodeDevToolsHostOptions(options)),
           (settings) =>
             operation(() => {
-              const target = Handles.contentsOfView(host);
-              if (target === undefined)
+              const target = contentsOfView(host);
+              if (target === undefined) {
                 throw protocolError("DevTools host is not a Sewed WebContentsView");
-              if (target.isDestroyed())
+              }
+              if (target.isDestroyed()) {
                 throw new SewedError({ code: "Closed", message: "DevTools host is closed" });
-              if (target === native)
+              }
+              if (target === native) {
                 throw protocolError("Web contents cannot host its own DevTools");
-              if (target.getURL() !== "")
+              }
+              if (target.getURL() !== "") {
                 throw protocolError("DevTools host has already loaded a page");
+              }
               native.setDevToolsWebContents(target);
               native.openDevTools({ mode: "detach", ...settings });
             }),
@@ -908,21 +989,21 @@ export const core = (native: WebContents, owner: Owner) =>
       focus: operation(() => {
         native.focus();
       }),
-      console: Observation.listen<ConsoleMessage>("Console", (offer) =>
-        Effect.sync(() => {
-          const listener = (event: Electron.Event<Electron.WebContentsConsoleMessageEventParams>) =>
-            offer({
-              level: event.level,
-              message: event.message,
-              lineNumber: event.lineNumber,
-              sourceId: event.sourceId,
-            });
+      console: listen<ConsoleMessage>("Console", (offer) => {
+        const listener = (event: Electron.Event<Electron.WebContentsConsoleMessageEventParams>) =>
+          offer({
+            level: event.level,
+            message: event.message,
+            lineNumber: event.lineNumber,
+            sourceId: event.sourceId,
+          });
+        return Effect.sync(() => {
           native.on("console-message", listener);
           return () => {
             native.off("console-message", listener);
           };
-        }),
-      ).pipe(Stream.interruptWhen(Deferred.await(closed))),
+        });
+      }).pipe(Stream.interruptWhen(Deferred.await(closed))),
       state: Stream.unwrap(Effect.as(MainContext, SubscriptionRef.changes(snapshot))).pipe(
         Stream.interruptWhen(Deferred.await(closed)),
       ),
@@ -957,12 +1038,10 @@ export const core = (native: WebContents, owner: Owner) =>
        * own registry, for the caller's scope. Any number of deciders may be installed, and the
        * decidable's own composition decides among them.
        */
-      decide: Registry.decide(owner.registry, { isClosed }),
+      decide: registryDecide(owner.registry, { isClosed }),
     };
     return { contents, control };
   });
 
-type CoreShape = Effect.Success<ReturnType<typeof core>>["contents"];
-
 /** Shared operations on every Sewed-owned web contents. */
-export interface Core extends CoreShape {}
+export type Core = Effect.Success<ReturnType<typeof core>>["contents"];

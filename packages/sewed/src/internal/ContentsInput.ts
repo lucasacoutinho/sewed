@@ -1,13 +1,14 @@
-import * as Decidables from "../Decidables.ts";
-import * as Registry from "./DecisionRegistry.ts";
+import { WebContents } from "../Decidables.ts";
+import { hook as registryHook } from "./DecisionRegistry.ts";
+import type { Resolver, Hook } from "./DecisionRegistry.ts";
 
 type InputEvent = { preventDefault(): void };
 type InputListener = (event: InputEvent) => void;
 
 /** The structural subset of a web contents the input gate listens to. */
 export interface Contents {
-  on(event: "before-input-event" | "before-mouse-event", listener: InputListener): unknown;
-  off(event: "before-input-event" | "before-mouse-event", listener: InputListener): unknown;
+  on(event: "before-input-event" | "before-mouse-event", listener: InputListener): void;
+  off(event: "before-input-event" | "before-mouse-event", listener: InputListener): void;
 }
 
 /**
@@ -28,12 +29,13 @@ export interface Contents {
  * every event through until one arrived. A plain web contents overrides nothing for this decidable,
  * so it takes {@link hook} instead.
  */
-export const install = (contents: Contents, registry: Registry.Resolver<"contents">) => {
+export const install = (contents: Contents, registry: Resolver<"contents">) => {
   const gate =
     (kind: "key" | "mouse"): InputListener =>
     (event) => {
-      if (registry.resolveSync(Decidables.WebContents.Input, { kind }) === "block")
+      if (registry.resolveSync(WebContents.Input, { kind }) === "block") {
         event.preventDefault();
+      }
     };
   const onKeyEvent = gate("key");
   const onMouseEvent = gate("mouse");
@@ -65,12 +67,9 @@ export const install = (contents: Contents, registry: Registry.Resolver<"content
  * result it resolves through. The registry does not exist when the hook is built, and it always
  * does by the time `attach` runs, since nothing can install a decider before `make` returns.
  */
-export const hook = (
-  contents: Contents,
-  registry: () => Registry.Resolver<"contents">,
-): Registry.Hook => {
+export const hook = (contents: Contents, registry: () => Resolver<"contents">): Hook => {
   let gate: { readonly uninstall: () => void } | undefined;
-  return Registry.hook(Decidables.WebContents.Input, {
+  return registryHook(WebContents.Input, {
     attach: () => {
       gate = install(contents, registry());
     },

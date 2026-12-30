@@ -1,12 +1,15 @@
 import { Context, Deferred, Effect, Layer, Scope, Stream } from "effect";
 import type { Tracer } from "effect";
 import { Rpc, RpcSchema } from "effect/rpc";
-import * as Headers from "effect/http/Headers";
+import { empty } from "effect/http/Headers";
+import type { Headers } from "effect/http/Headers";
 import { RequestId } from "effect/rpc/RpcMessage";
-import * as Binding from "../Binding.ts";
+import { methods } from "../Binding.ts";
+import type { Slot } from "../Binding.ts";
 import type { Operations } from "../Capability.ts";
 import { SewedError } from "../SewedError.ts";
-import { handlerLayer, type HandlerLayer } from "./HandlerLayer.ts";
+import { handlerLayer } from "./HandlerLayer.ts";
+import type { HandlerLayer } from "./HandlerLayer.ts";
 
 // The handler entry shape, pinned by test/capability-dispatch.test.ts: a built handler layer
 // holds one entry per RPC in its context under that RPC's own key (`effect/rpc/Rpc/<tag>`),
@@ -24,7 +27,7 @@ interface Metadata {
   readonly client: Rpc.ServerClient;
   readonly requestId: RequestId;
   readonly remoteParentSpan: Tracer.ExternalSpan | undefined;
-  readonly headers: Headers.Headers;
+  readonly headers: Headers;
   readonly rpc: Rpc.Any;
   readonly payload: unknown;
 }
@@ -44,7 +47,7 @@ const entryKey = (key: string): Context.Key<unknown, HandlerEntry> =>
 class LocalMetadata implements Metadata {
   readonly client: Rpc.ServerClient;
   readonly remoteParentSpan = undefined;
-  readonly headers = Headers.empty;
+  readonly headers = empty;
   readonly rpc: Rpc.Any;
   readonly payload: unknown;
   private readonly sequence: number;
@@ -58,7 +61,9 @@ class LocalMetadata implements Metadata {
   }
 
   get requestId(): RequestId {
-    if (this.cachedRequestId === undefined) this.cachedRequestId = RequestId(String(this.sequence));
+    if (this.cachedRequestId === undefined) {
+      this.cachedRequestId = RequestId(String(this.sequence));
+    }
     return this.cachedRequestId;
   }
 }
@@ -72,7 +77,7 @@ const unwrapDeferred = (success: unknown): UnknownEffect =>
   Deferred.isDeferred(success) ? Deferred.await(success) : Effect.succeed(success);
 
 export const dispatch = <Rpcs extends Rpc.Any, E, R>(
-  slot: Binding.Slot<Rpcs>,
+  slot: Slot<Rpcs>,
   handlers: HandlerLayer<Rpcs, E, R>,
 ): Effect.Effect<Operations<Rpcs>, E, R | Scope.Scope> =>
   Effect.gen(function* () {
@@ -80,15 +85,16 @@ export const dispatch = <Rpcs extends Rpc.Any, E, R>(
     const services = yield* Layer.build(handlerLayer(protocol, handlers));
     const client = new Rpc.ServerClient(0);
     let requests = 0;
-    return Binding.methods<Rpcs, Operations<Rpcs>>(protocol, (tag, rpc) => {
+    return methods<Rpcs, Operations<Rpcs>>(protocol, (tag, rpc) => {
       const streaming = RpcSchema.isStreamSchema(rpc.successSchema);
       const entry = Context.getOrUndefined(services, entryKey(rpc.key));
       const fail = (message: string) => {
         const failure = new SewedError({ code: "Protocol", message });
         return streaming ? Stream.fail(failure) : Effect.fail(failure);
       };
-      if (entry === undefined)
+      if (entry === undefined) {
         return () => fail(`Capability ${slot.key} has no handler for ${tag}`);
+      }
       const handlerContext = withoutScope(entry.context);
       const hasHandlerServices = handlerContext.mapUnsafe.size > 0;
       // As in RpcServer, callers sharing an immutable context can reuse its merged services.
@@ -96,7 +102,9 @@ export const dispatch = <Rpcs extends Rpc.Any, E, R>(
       let lastCaller: Context.Context<unknown> | undefined;
       let lastMerged: Context.Context<unknown> | undefined;
       const callContext = (caller: Context.Context<unknown>) => {
-        if (caller === lastCaller && lastMerged !== undefined) return lastMerged;
+        if (caller === lastCaller && lastMerged !== undefined) {
+          return lastMerged;
+        }
         const cached = contexts.get(caller);
         if (cached !== undefined) {
           lastCaller = caller;
@@ -118,7 +126,9 @@ export const dispatch = <Rpcs extends Rpc.Any, E, R>(
           if (!Stream.isStream(result)) {
             return fail(`Capability ${slot.key} handler for ${tag} returned no stream`);
           }
-          if (!hasHandlerServices) return result;
+          if (!hasHandlerServices) {
+            return result;
+          }
           return Stream.unwrap(
             Effect.map(Effect.context<unknown>(), (caller) =>
               Stream.provideContext(result, callContext(caller)),

@@ -1,29 +1,32 @@
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, screen, type WebContents } from "electron";
+import { BrowserWindow, screen } from "electron";
+import type { WebContents } from "electron";
 import { Deferred, Effect, Stream } from "effect";
 import type { Bound, Complete } from "../Binding.ts";
-import * as Decidables from "../Decidables.ts";
-import type * as Download from "../Download.ts";
+import { WebContents as DecidablesWebContents } from "../Decidables.ts";
+import type { Handle as DownloadHandle } from "../Download.ts";
 import type { Entry } from "../Renderer.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import type { Blocked } from "../WebContents.ts";
-import * as UrlRule from "../UrlRule.ts";
+import { documentKey } from "../UrlRule.ts";
 import { mainBridge } from "./MainBridge.ts";
-import * as BindingContract from "./BindingContract.ts";
-import * as ContentsDownloads from "./ContentsDownloads.ts";
-import * as ContentsBluetooth from "./ContentsBluetooth.ts";
-import * as ContentsInput from "./ContentsInput.ts";
-import * as ContentsPosture from "./ContentsPosture.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as ContentsPopups from "./ContentsPopups.ts";
-import * as ContentsWebviews from "./ContentsWebviews.ts";
-import * as Registry from "./DecisionRegistry.ts";
+import { validate } from "./BindingContract.ts";
+import { hook, install, observe } from "./ContentsDownloads.ts";
+import type { Governor } from "./ContentsDownloads.ts";
+import { hook as contentsBluetoothHook } from "./ContentsBluetooth.ts";
+import { hook as contentsInputHook } from "./ContentsInput.ts";
+import { rendererFallbacks } from "./ContentsPosture.ts";
+import { handleIdOf } from "./ContentsRegistry.ts";
+import { install as contentsPopupsInstall } from "./ContentsPopups.ts";
+import { install as contentsWebviewsInstall } from "./ContentsWebviews.ts";
+import { make as registryMake } from "./DecisionRegistry.ts";
+import type { Registry } from "./DecisionRegistry.ts";
 import { nativeImageOf } from "./ImageSource.ts";
 import { sink } from "./Diagnostics.ts";
-import * as Observation from "./Observation.ts";
-import * as Observers from "./Observers.ts";
+import { listen } from "./Observation.ts";
+import { make as observersMake } from "./Observers.ts";
 import { core, onFreshTask } from "./WebContentsCore.ts";
 
 /**
@@ -40,42 +43,43 @@ export const webContents = (
     const lifetime = yield* Effect.scope;
     const bridge = mainBridge(native, lifetime, yield* sink);
     let boundDocument: string | undefined;
-    const blocked = Observers.make<Blocked>("Blocked");
-    const downloadEntry = (sourceId: string): ContentsDownloads.Governor => ({
+    const blocked = observersMake<Blocked>("Blocked");
+    const downloadEntry = (sourceId: string): Governor => ({
       sourceId,
       onBlocked: (url) => blocked.publish({ kind: "download", url }),
-      decide: (download) => registry.resolveSync(Decidables.WebContents.Download, download),
+      decide: (download) => registry.resolveSync(DecidablesWebContents.Download, download),
     });
     // This document's own posture — see `ContentsPosture.rendererFallbacks`'s own doc for why this
     // lives in its own importable module rather than inline here — plus input and download gates
     // that attach only while their decidables have a decider (`ContentsInput.hook` and
     // `ContentsDownloads.hook`). Their thunks read `registry` after `make` has returned, which is
     // why the annotation is here: the reference is inside its own initializer.
-    const registry: Registry.Registry<"contents"> = Registry.make({
+    const registry: Registry<"contents"> = registryMake({
       owner: "contents",
-      fallbacks: ContentsPosture.rendererFallbacks(),
+      fallbacks: rendererFallbacks(),
       hooks: [
-        ContentsInput.hook(native, () => registry),
-        ContentsBluetooth.hook(
+        contentsInputHook(native, () => registry),
+        contentsBluetoothHook(
           () => native,
           () => registry,
         ),
-        ContentsDownloads.hook(native.session, native.id, () => {
-          const sourceId = ContentsRegistry.handleIdOf(native.id);
-          if (sourceId === undefined)
+        hook(native.session, native.id, () => {
+          const sourceId = handleIdOf(native.id);
+          if (sourceId === undefined) {
             throw new SewedError({ code: "Closed", message: "Web contents has no Sewed owner" });
+          }
           return downloadEntry(sourceId);
         }),
       ],
     });
     const services = yield* Effect.context<MainContext>();
-    const popups = ContentsPopups.install(native, services);
+    const popups = contentsPopupsInstall(native, services);
     yield* Effect.addFinalizer(() => Effect.sync(popups.release));
     const { contents, control } = yield* core(native, {
       registry,
       ...options,
       popup: popups.create,
-      allows: (url) => UrlRule.documentKey(url) === boundDocument,
+      allows: (url) => documentKey(url) === boundDocument,
       blocked: (kind, url) => blocked.publish({ kind, url }),
       imageOf: nativeImageOf,
       displayScaleFactor: () => {
@@ -87,9 +91,13 @@ export const webContents = (
     });
     // The bound document moved with the History API; a reload of that URL stays allowed.
     const inPage = (_event: Electron.Event, url: string, mainFrame: boolean) => {
-      if (!mainFrame) return;
+      if (!mainFrame) {
+        return;
+      }
       const document = URL.parse(url);
-      if (document) boundDocument = UrlRule.documentKey(document);
+      if (document) {
+        boundDocument = documentKey(document);
+      }
     };
     native.on("did-navigate-in-page", inPage);
     yield* Effect.addFinalizer(() =>
@@ -111,23 +119,22 @@ export const webContents = (
      * `ContentsRegistry` at different points relative to calling `webContents`, and only by the
      * time a caller can reach this stream or install a decider has either finished doing so.
      */
-    const downloads: Stream.Stream<Download.Handle, SewedError, MainContext> = Stream.unwrap(
+    const downloads: Stream.Stream<DownloadHandle, SewedError, MainContext> = Stream.unwrap(
       Effect.gen(function* () {
         yield* MainContext;
-        if (control.isClosed()) return Stream.fail(control.closedError());
-        const sourceId = ContentsRegistry.handleIdOf(native.id);
-        if (sourceId === undefined)
+        if (control.isClosed()) {
+          return Stream.fail(control.closedError());
+        }
+        const sourceId = handleIdOf(native.id);
+        if (sourceId === undefined) {
           return Stream.fail(
             new SewedError({ code: "Closed", message: "Web contents has no Sewed owner" }),
           );
-        return Observation.listen<Download.Handle>("Downloads", (offer) =>
+        }
+        return listen<DownloadHandle>("Downloads", (offer) =>
           Effect.sync(() => {
-            const ungovern = ContentsDownloads.install(
-              native.session,
-              native.id,
-              downloadEntry(sourceId),
-            );
-            const unobserve = ContentsDownloads.observe(native.session, native.id, offer);
+            const ungovern = install(native.session, native.id, downloadEntry(sourceId));
+            const unobserve = observe(native.session, native.id, offer);
             return () => {
               unobserve();
               ungovern();
@@ -137,10 +144,10 @@ export const webContents = (
       }),
     );
     // Webviews this page attaches become owned handles; see `ContentsWebviews.install`.
-    const webviews = ContentsWebviews.install(native, yield* Effect.context<MainContext>(), {
+    const webviews = contentsWebviewsInstall(native, yield* Effect.context<MainContext>(), {
       imageOf: nativeImageOf,
       displayScaleFactor: () => screen.getPrimaryDisplay().scaleFactor,
-      popupsOf: (guest) => ContentsPopups.install(guest, services),
+      popupsOf: (guest) => contentsPopupsInstall(guest, services),
     });
     yield* Effect.addFinalizer(() => Effect.sync(webviews.release));
     return {
@@ -172,7 +179,7 @@ export const webContents = (
          * that allows it.
          */
         popups: popups.popups.pipe(Stream.interruptWhen(Deferred.await(control.closed))),
-        load: <Keys extends string, const B extends readonly Bound<Keys>[]>(
+        load: <Keys extends string, const B extends ReadonlyArray<Bound<Keys>>>(
           entry: Entry<Keys> & Complete<Keys, B>,
           options: { readonly bindings: B },
         ) =>
@@ -203,24 +210,26 @@ export const webContents = (
               } catch {
                 stats = undefined;
               }
-              if (stats === undefined)
+              if (stats === undefined) {
                 return yield* new SewedError({
                   code: "Protocol",
                   message: `Local document not found: ${path}`,
                 });
-              if (!stats.isFile())
+              }
+              if (!stats.isFile()) {
                 return yield* new SewedError({
                   code: "Protocol",
                   message: `Local document is not a file: ${path}`,
                 });
+              }
             }
-            yield* BindingContract.validate(
+            yield* validate(
               entry.bindings.map((binding) => binding.key),
               options.bindings.map((binding) => binding.slot.key),
               "Window bindings do not match the renderer entry",
             );
             yield* control.operation(() => {
-              boundDocument = UrlRule.documentKey(entry.url);
+              boundDocument = documentKey(entry.url);
               bridge.configure(entry.url, options.bindings);
             });
             yield* Effect.tryPromise({
@@ -245,7 +254,5 @@ export const webContents = (
     };
   });
 
-type HandleShape = Effect.Success<ReturnType<typeof webContents>>["contents"];
-
 /** Web contents handle for a BrowserWindow or WebContentsView. */
-export interface Handle extends HandleShape {}
+export type Handle = Effect.Success<ReturnType<typeof webContents>>["contents"];

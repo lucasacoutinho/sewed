@@ -3,13 +3,14 @@ import { test } from "node:test";
 import { Schema } from "effect";
 import { WindowControls } from "@sewed/core";
 
-test("window controls expose the appearance commands", () => {
-  const tags = [...WindowControls.protocol.requests.keys()];
-  for (const tag of ["setTitle", "setAlwaysOnTop", "setOpacity", "setProgress", "flash"])
-    assert.ok(tags.includes(tag), tag);
+void test("window controls expose the appearance commands", () => {
+  const tags = new Set(WindowControls.protocol.requests.keys());
+  for (const tag of ["setTitle", "setAlwaysOnTop", "setOpacity", "setProgress", "flash"]) {
+    assert.ok(tags.has(tag), tag);
+  }
 });
 
-test("appearance schemas keep Electron's ranges", () => {
+void test("appearance schemas keep Electron's ranges", () => {
   const opacity = Schema.decodeUnknownExit(WindowControls.Opacity);
   assert.equal(opacity(0)._tag, "Success");
   assert.equal(opacity(1)._tag, "Success");

@@ -2,14 +2,17 @@
 import "../styles/commands.css";
 ---
 <script>
-  import { managers, type Manager } from "../commands.ts";
+  import { managers } from "../commands.ts";
+  import type { Manager } from "../commands.ts";
 
   const key = "sewed:package-manager";
   let manager: Manager = "npm";
   try {
     const saved = localStorage.getItem(key);
     manager = managers.find((name) => name === saved) ?? manager;
-  } catch {}
+  } catch {
+    // Keep the default when storage is unavailable.
+  }
 
   function select(name: Manager) {
     manager = name;
@@ -24,18 +27,31 @@ import "../styles/commands.css";
   }
 
   for (const element of document.querySelectorAll(".cmd-panel")) {
-    const controls = element.querySelector<HTMLElement>(".cmd-controls")!;
+    const controls = element.querySelector<HTMLElement>(".cmd-controls");
+    if (!controls) {
+      continue;
+    }
     controls.hidden = false;
     for (const name of managers) {
       controls.querySelector(`[data-manager="${name}"]`)?.addEventListener("click", () => {
         select(name);
-        try { localStorage.setItem(key, name); } catch {}
+        try {
+          localStorage.setItem(key, name);
+        } catch {
+          // The current selection still works for this page.
+        }
       });
     }
-    const copy = element.querySelector<HTMLButtonElement>(".copy-command")!;
+    const copy = element.querySelector<HTMLButtonElement>(".copy-command");
+    if (!copy) {
+      continue;
+    }
     let timer: number;
     copy.addEventListener("click", async () => {
-      const code = element.querySelector<HTMLElement>("pre:not([hidden]) code")!;
+      const code = element.querySelector<HTMLElement>("pre:not([hidden]) code");
+      if (!code) {
+        return;
+      }
       try {
         await navigator.clipboard.writeText(code.textContent ?? "");
         copy.textContent = "Copied";

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 import { validate } from "../lib/internal/BindingContract.js";
 
-test("binding contracts accept any order without mutating the declarations", async () => {
+void test("binding contracts accept any order without mutating the declarations", async () => {
   const expected = Object.freeze(["second", "first"]);
   const supplied = Object.freeze(["first", "second"]);
   await Effect.runPromise(validate(expected, supplied, "Mismatch"));
@@ -12,7 +12,7 @@ test("binding contracts accept any order without mutating the declarations", asy
   assert.deepEqual(supplied, ["first", "second"]);
 });
 
-test("binding diagnostics report all missing, unexpected and duplicate keys", async () => {
+void test("binding diagnostics report all missing, unexpected and duplicate keys", async () => {
   const error = await Effect.runPromise(
     validate(["missing", "same", "same"], ["extra", "same", "extra"], "Mismatch").pipe(Effect.flip),
   );

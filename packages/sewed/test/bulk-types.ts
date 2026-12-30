@@ -1,7 +1,8 @@
-import { Effect, Layer, Schema } from "effect";
+import type { Layer } from "effect";
+import { Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binary, Capability, SewedError } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { client as testingClient } from "@sewed/core/testing";
 
 const Ingest = Rpc.make("ingest", {
   payload: { command: Schema.String, content: Binary.Bytes },
@@ -36,7 +37,7 @@ void layer;
 const call: Effect.Effect<{ readonly id: string }, SewedError> = Effect.gen(function* () {
   const attachments = yield* Attachments;
   return yield* attachments.ingest({ command: "add", content: new Uint8Array(3) });
-}).pipe(Effect.provide(Testing.client(Attachments, handlers)));
+}).pipe(Effect.provide(testingClient(Attachments, handlers)));
 void call;
 
 // A payload with two byte fields may declare either one; the declaration names which, so there is

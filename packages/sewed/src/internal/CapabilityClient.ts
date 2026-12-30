@@ -1,6 +1,7 @@
 import { Effect, Stream } from "effect";
 import type { Rpc } from "effect/rpc";
-import * as Binding from "../Binding.ts";
+import { deferred as bindingDeferred, table as bindingTable, methods } from "../Binding.ts";
+import type { Slot, Connection } from "../Binding.ts";
 import type { Operations } from "../Capability.ts";
 import { ClientContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
@@ -10,14 +11,14 @@ import { SewedError } from "../SewedError.ts";
 // when the stream does — so a per-call connection is released on time and the operation itself
 // asks its caller for nothing.
 export const operations = <Rpcs extends Rpc.Any>(
-  slot: Binding.Slot<Rpcs>,
-  options: { readonly connection?: Binding.Connection },
+  slot: Slot<Rpcs>,
+  options: { readonly connection?: Connection },
 ): Effect.Effect<Operations<Rpcs>, never, ClientContext> =>
   Effect.gen(function* () {
     const runtime = yield* ClientContext;
-    const deferred = yield* Binding.deferred(slot, options);
-    const table = Binding.table(deferred);
-    return Binding.methods<Rpcs, Operations<Rpcs>>(slot.protocol, (tag) => (input) => {
+    const deferred = yield* bindingDeferred(slot, options);
+    const table = bindingTable(deferred);
+    return methods<Rpcs, Operations<Rpcs>>(slot.protocol, (tag) => (input) => {
       const method = table[tag];
       if (method === undefined) {
         return Effect.fail(

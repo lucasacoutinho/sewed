@@ -1,14 +1,14 @@
 import type { Deferred, Fiber } from "effect";
 import type { FromClientEncoded } from "effect/rpc/RpcMessage";
-import type * as PendingBytes from "./PendingBytes.ts";
+import type { Reservation } from "./PendingBytes.ts";
 import type { Connection, Wire } from "./Transport.ts";
 
 /** The parts of one bulk request received so far, and what they weigh against its bound. */
 export interface Assembly {
   readonly id: RequestId;
   readonly tag: string;
-  readonly parts: Uint8Array[];
-  readonly reservation: PendingBytes.Reservation;
+  readonly parts: Array<Uint8Array>;
+  readonly reservation: Reservation;
   bytes: number;
 }
 
@@ -18,7 +18,7 @@ export type RequestMessage = Extract<FromClientEncoded, { _tag: "Request" }>;
 
 export interface OpenRequest {
   readonly tag: string;
-  readonly reservation: PendingBytes.Reservation;
+  readonly reservation: Reservation;
   /**
    * Waiting in the inbox, being decoded by RpcServer's writer (the fiber), with its handler, or
    * answered. A request leaves the first two stages by an interruption this owner answers itself.

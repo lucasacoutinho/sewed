@@ -1,8 +1,9 @@
 import { Cause, Effect, Exit, Stream } from "effect";
 import type { SewedError } from "@sewed/core";
 import type { ActionServices, Services } from "./Action.ts";
-import * as Connection from "./Connection.ts";
-import * as Store from "./Store.ts";
+import { unavailableCause, forkWith } from "./Connection.ts";
+import type { Source } from "./Connection.ts";
+import { make as storeMake } from "./Store.ts";
 
 export type State<A, E> =
   | { readonly status: "loading" }
@@ -10,17 +11,19 @@ export type State<A, E> =
   | { readonly status: "failure"; readonly cause: Cause.Cause<E | SewedError> };
 
 export const make = <A, E>(
-  source: Connection.Source<Services>,
+  source: Source<Services>,
   factory: () => Stream.Stream<A, E, ActionServices>,
 ) =>
-  Store.make<State<A, E>>({ status: "loading" }, (publish) => {
+  storeMake<State<A, E>>({ status: "loading" }, (publish) => {
     let subscribed = true;
     let lost: Cause.Cause<unknown> | undefined;
     let completed: Exit.Exit<void, E | SewedError> | undefined;
     const publishExit = (exit: Exit.Exit<void, E | SewedError>): void => {
-      if (!subscribed) return;
+      if (!subscribed) {
+        return;
+      }
       if (lost !== undefined) {
-        const closed = Connection.unavailableCause(lost);
+        const closed = unavailableCause(lost);
         publish({
           status: "failure",
           cause:
@@ -32,7 +35,7 @@ export const make = <A, E>(
         publish({ status: "failure", cause: exit.cause });
       }
     };
-    const running = Connection.forkWith(
+    const running = forkWith(
       source,
       // The yield keeps a value from publishing while the store is still activating.
       (context) =>
@@ -42,7 +45,9 @@ export const make = <A, E>(
             Effect.scoped(
               Stream.runForEach(Stream.suspend(factory), (value) =>
                 Effect.sync(() => {
-                  if (subscribed && lost === undefined) publish({ status: "value", value });
+                  if (subscribed && lost === undefined) {
+                    publish({ status: "value", value });
+                  }
                 }),
               ),
             ),
@@ -52,7 +57,9 @@ export const make = <A, E>(
       // A stream that had already ended still reports the runtime it ran on as gone.
       (cause) => {
         lost = cause;
-        if (completed !== undefined) publishExit(completed);
+        if (completed !== undefined) {
+          publishExit(completed);
+        }
       },
     );
     running.fiber.addObserver((exit) => {

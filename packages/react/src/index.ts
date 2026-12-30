@@ -8,14 +8,24 @@ import {
 } from "react";
 import type { DependencyList, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { Cause, Context, Effect, Scope, Stream } from "effect";
+import type { Scope, Stream } from "effect";
+import { Cause, Context, Effect } from "effect";
 import { Binding, Capability, ClientContext, SewedError } from "@sewed/core";
 import type { RendererContext } from "@sewed/core";
 import type { Rpc } from "effect/rpc";
-import * as Action from "./internal/Action.ts";
-import * as Connection from "./internal/Connection.ts";
-import * as Resource from "./internal/Resource.ts";
-import * as StreamOwner from "./internal/Stream.ts";
+import { make as actionMake, invocation } from "./internal/Action.ts";
+import type { ActionServices, Services, State as ActionState } from "./internal/Action.ts";
+import { staticStore, documentStore as connectionDocumentStore } from "./internal/Connection.ts";
+import type {
+  RuntimeStore as ConnectionRuntimeStore,
+  RuntimeState as ConnectionRuntimeState,
+} from "./internal/Connection.ts";
+import { make as resourceMake } from "./internal/Resource.ts";
+import type { State as ResourceState } from "./internal/Resource.ts";
+import { storeSelector } from "./internal/Store.ts";
+import type { Subscribable } from "./internal/Store.ts";
+import { make as streamOwnerMake } from "./internal/Stream.ts";
+import type { State as StreamOwnerState } from "./internal/Stream.ts";
 
 export type { ActionServices, State as ActionState } from "./internal/Action.ts";
 export type { State as StreamState } from "./internal/Stream.ts";
@@ -24,30 +34,31 @@ export type ResourceServices = ClientContext | RendererContext;
 export type { RuntimeState, RuntimeStore } from "./internal/Connection.ts";
 export { connect, documentStore } from "./internal/Connection.ts";
 
-const detachedStore = Connection.staticStore({
+const detachedStore = staticStore({
   status: "unavailable",
   cause: Cause.fail(new Error("No Sewed runtime is provided to this React tree")),
 });
-const StatusStore = createContext<Connection.RuntimeStore>(detachedStore);
+const StatusStore = createContext<ConnectionRuntimeStore>(detachedStore);
 
 /** Mounts a root for the caller's scope. Selectors resolve when the Effect executes. */
 export const mount = (
   container: Element | string,
   children: ReactNode,
-): Effect.Effect<void, SewedError, Action.ActionServices> =>
+): Effect.Effect<void, SewedError, ActionServices> =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<Action.Services>();
-    const store = Connection.staticStore({ status: "ready" }, context);
+    const context = yield* Effect.context<Services>();
+    const store = staticStore({ status: "ready" }, context);
     const root = yield* Effect.acquireRelease(
       Effect.try({
         try: () => {
           const element =
             typeof container === "string" ? document.querySelector(container) : container;
-          if (element === null)
+          if (element === null) {
             throw new SewedError({
               code: "Startup",
               message: `React mount container was not found: ${container}`,
             });
+          }
           return createRoot(element);
         },
         catch: (cause) =>
@@ -73,12 +84,12 @@ export const RuntimeProvider = ({
   store,
   children,
 }: {
-  readonly store?: Connection.RuntimeStore;
+  readonly store?: ConnectionRuntimeStore;
   readonly children?: ReactNode;
-}) => createElement(StatusStore.Provider, { value: store ?? Connection.documentStore() }, children);
+}) => createElement(StatusStore.Provider, { value: store ?? connectionDocumentStore() }, children);
 
 /** The state of the runtime this tree was given: always ready under `mount`. */
-export const useRuntimeStatus = (): Connection.RuntimeState => {
+export const useRuntimeStatus = (): ConnectionRuntimeState => {
   const store = useContext(StatusStore);
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 };
@@ -119,8 +130,8 @@ export const useCapability = <Rpcs extends Rpc.Any, Key extends string>(
   );
 };
 
-export const useAction = <Args extends readonly unknown[], A, E>(
-  factory: (...args: Args) => Effect.Effect<A, E, Action.ActionServices>,
+export const useAction = <Args extends ReadonlyArray<unknown>, A, E>(
+  factory: (...args: Args) => Effect.Effect<A, E, ActionServices>,
   options: {
     readonly mode?: "latest" | "exhaust";
     /**
@@ -129,30 +140,38 @@ export const useAction = <Args extends readonly unknown[], A, E>(
      */
     readonly retainScope?: boolean;
   } = {},
-): Action.State<A, E> & {
+): ActionState<A, E> & {
   readonly run: (...args: Args) => void;
   readonly cancel: () => void;
 } => {
   const runtimeStore = useContext(StatusStore);
-  const store = useMemo(() => Action.make<A, E>(runtimeStore), [runtimeStore]);
+  const store = useMemo(() => actionMake<A, E>(runtimeStore), [runtimeStore]);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const mode = options.mode ?? "latest";
   const retainScope = options.retainScope ?? false;
   const run = useCallback(
-    (...args: Args) => store.run(() => Action.invocation(factory(...args), retainScope), mode),
+    (...args: Args) => store.run(() => invocation(factory(...args), retainScope), mode),
     [store, factory, mode, retainScope],
   );
   return { ...state, run, cancel: store.cancel };
 };
 
-export const useStream = <A, E>(
-  factory: () => Stream.Stream<A, E, Action.ActionServices>,
+const useStore = <T extends Subscribable>(
+  key: object,
   dependencies: DependencyList,
-): StreamOwner.State<A, E> => {
+  create: () => T,
+): T => {
+  const select = useMemo(() => storeSelector<T>(), []);
+  return select(key, dependencies, create);
+};
+
+export const useStream = <A, E>(
+  factory: () => Stream.Stream<A, E, ActionServices>,
+  dependencies: DependencyList,
+): StreamOwnerState<A, E> => {
   const runtimeStore = useContext(StatusStore);
-  const store = useMemo(
-    () => StreamOwner.make<A, E>(runtimeStore, factory),
-    [runtimeStore, ...dependencies],
+  const store = useStore(runtimeStore, dependencies, () =>
+    streamOwnerMake<A, E>(runtimeStore, factory),
   );
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 };
@@ -160,10 +179,10 @@ export const useStream = <A, E>(
 export const useResource = <A, E>(
   factory: () => Effect.Effect<A, E, ResourceServices | Scope.Scope>,
   dependencies: DependencyList,
-): Resource.State<A, E> & { readonly release: () => void; readonly reload: () => void } => {
+): ResourceState<A, E> & { readonly release: () => void; readonly reload: () => void } => {
   const runtimeStore = useContext(StatusStore);
-  const owner = useMemo(() => Resource.make<A, E, Action.Services>(runtimeStore), [runtimeStore]);
-  const store = useMemo(() => owner.createStore(factory), [owner, ...dependencies]);
+  const owner = useMemo(() => resourceMake<A, E, Services>(runtimeStore), [runtimeStore]);
+  const store = useStore(owner, dependencies, () => owner.createStore(factory));
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   return { ...state, release: store.release, reload: store.reload };
 };

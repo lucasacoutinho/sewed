@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Schema } from "effect";
 import { DesktopCapturer, Menu, SystemPreferences, TouchBar } from "@sewed/core";
 
-test("touch bars require unique item ids across nested items", () => {
+void test("touch bars require unique item ids across nested items", () => {
   const decode = Schema.decodeUnknownExit(TouchBar.Options);
   assert.equal(
     decode({
@@ -27,7 +27,7 @@ test("touch bars require unique item ids across nested items", () => {
   assert.equal(decode({ items: [{ kind: "segmented", id: "s", segments: [] }] })._tag, "Failure");
 });
 
-test("capture and sharing schemas keep their closed sets", () => {
+void test("capture and sharing schemas keep their closed sets", () => {
   const decision = Schema.decodeUnknownExit(DesktopCapturer.Decision);
   assert.equal(decision({ kind: "source", id: "screen:0:0", audio: "loopback" })._tag, "Success");
   assert.equal(decision({ kind: "source", id: "" })._tag, "Failure");

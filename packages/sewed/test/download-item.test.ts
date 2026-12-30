@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Cause, Deferred, Effect, Stream } from "effect";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
+import { main } from "../src/Testing.ts";
 import { adopt } from "../src/internal/DownloadItem.ts";
 
 class FakeItem extends EventEmitter {
@@ -37,9 +37,9 @@ class FakeItem extends EventEmitter {
 }
 
 const run = <A, E>(effect: Effect.Effect<A, E, MainContext>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(Testing.main)));
+  Effect.runPromise(effect.pipe(Effect.provide(main)));
 
-test("an adopted item reports progress and its terminal outcome", async () => {
+void test("an adopted item reports progress and its terminal outcome", async () => {
   const item = new FakeItem();
   const handle = adopt(item);
   const first = await run(handle.snapshot);
@@ -87,12 +87,12 @@ test("an adopted item reports progress and its terminal outcome", async () => {
   assert.equal(item.listenerCount("updated"), 0);
 });
 
-test("cancel ends an adopted item and later operations fail Closed", async () => {
+void test("cancel ends an adopted item and later operations fail Closed", async () => {
   const item = new FakeItem();
   const handle = adopt(item);
   await run(handle.cancel);
   assert.deepEqual(await run(handle.awaitDone), { kind: "cancelled" });
-  const exit = await Effect.runPromiseExit(handle.pause.pipe(Effect.provide(Testing.main)));
+  const exit = await Effect.runPromiseExit(handle.pause.pipe(Effect.provide(main)));
   assert.equal(exit._tag, "Failure");
   if (exit._tag === "Failure") {
     const error = Cause.squash(exit.cause);
@@ -106,7 +106,7 @@ test("cancel ends an adopted item and later operations fail Closed", async () =>
   );
 });
 
-test("pause and resume drive the item and publish its paused flag", async () => {
+void test("pause and resume drive the item and publish its paused flag", async () => {
   const item = new FakeItem();
   const handle = adopt(item);
   await run(handle.pause);

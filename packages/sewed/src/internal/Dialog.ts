@@ -1,19 +1,20 @@
 import { dialog } from "electron";
 import type { BrowserWindow, OpenDialogOptions, SaveDialogOptions } from "electron";
 import { Deferred, Effect, Schema } from "effect";
-import * as Dialog from "../Dialog.ts";
+import { MessageOptions, OpenOptions, SaveOptions, OpenResult, SaveResult } from "../Dialog.ts";
+import type { FileFilter, MessageResult } from "../Dialog.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 
-const decodeMessageOptions = Schema.decodeUnknownSync(Dialog.MessageOptions);
-const decodeOpenOptions = Schema.decodeUnknownSync(Dialog.OpenOptions);
-const decodeSaveOptions = Schema.decodeUnknownSync(Dialog.SaveOptions);
-const decodeOpenResult = Schema.decodeUnknownSync(Dialog.OpenResult);
-const decodeSaveResult = Schema.decodeUnknownSync(Dialog.SaveResult);
+const decodeMessageOptions = Schema.decodeUnknownSync(MessageOptions);
+const decodeOpenOptions = Schema.decodeUnknownSync(OpenOptions);
+const decodeSaveOptions = Schema.decodeUnknownSync(SaveOptions);
+const decodeOpenResult = Schema.decodeUnknownSync(OpenResult);
+const decodeSaveResult = Schema.decodeUnknownSync(SaveResult);
 const closedError = () => new SewedError({ code: "Closed", message: "Dialog parent is closed" });
 let pending = false;
 
-const filters = (values: readonly Dialog.FileFilter[] | undefined) =>
+const filters = (values: ReadonlyArray<FileFilter> | undefined) =>
   values?.map((value) => ({ name: value.name, extensions: [...value.extensions] })) ?? [];
 
 export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) => {
@@ -24,7 +25,9 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
   ): Effect.Effect<A, SewedError, MainContext> =>
     Effect.gen(function* () {
       yield* MainContext;
-      if (parent.isDestroyed()) return yield* closedError();
+      if (parent.isDestroyed()) {
+        return yield* closedError();
+      }
       // Decoding is the caller's own mistake, not the native dialog's: an unknown or mode flag
       // among `properties` fails `Protocol`, naming the bad payload, before Electron ever runs —
       // never reported as `Native`, the code below reserves for the native call itself failing.
@@ -35,7 +38,9 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
       });
       const result = yield* Effect.tryPromise({
         try: (signal) => {
-          if (parent.isDestroyed()) throw closedError();
+          if (parent.isDestroyed()) {
+            throw closedError();
+          }
           if (pending) {
             throw new SewedError({ code: "Limit", message: "Another native dialog is pending" });
           }
@@ -44,9 +49,9 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
             return show(settings, signal).finally(() => {
               pending = false;
             });
-          } catch (cause) {
+          } catch (error) {
             pending = false;
-            throw cause;
+            throw error;
           }
         },
         catch: (cause) =>
@@ -56,7 +61,9 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
       }).pipe(
         Effect.raceFirst(Effect.andThen(Deferred.await(closed), Effect.failSync(closedError))),
       );
-      if (parent.isDestroyed()) return yield* closedError();
+      if (parent.isDestroyed()) {
+        return yield* closedError();
+      }
       return result;
     });
 
@@ -74,20 +81,23 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
       MainContext,
       Effect.try({
         try: () => {
-          if (parent.isDestroyed()) throw closedError();
+          if (parent.isDestroyed()) {
+            throw closedError();
+          }
           // The same slot the asynchronous forms hold: a blocking dialog opened while another is
           // still on screen, or still closing, was seen to leave that one's promise unsettled and
           // the window refusing every later dialog.
-          if (pending)
+          if (pending) {
             throw new SewedError({ code: "Limit", message: "Another native dialog is pending" });
+          }
           let settings: O;
           try {
             settings = decode(options);
-          } catch (cause) {
+          } catch (error) {
             throw new SewedError({
               code: "Protocol",
               message: "Could not show native dialog",
-              cause,
+              cause: error,
             });
           }
           return show(settings);
@@ -101,23 +111,23 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
 
   return {
     /** `message`, blocking the main process until answered; it answers the button's index. */
-    messageBlocking: (
-      options: Dialog.MessageOptions,
-    ): Effect.Effect<number, SewedError, MainContext> =>
+    messageBlocking: (options: MessageOptions): Effect.Effect<number, SewedError, MainContext> =>
       blocking(options, decodeMessageOptions, ({ buttons, checkbox: _checkbox, ...settings }) =>
         dialog.showMessageBoxSync(parent, { ...settings, buttons: [...buttons] }),
       ),
     /** `open`, blocking the main process until answered. */
-    openBlocking: (
-      options: Dialog.OpenOptions,
-    ): Effect.Effect<Dialog.OpenResult, SewedError, MainContext> =>
+    openBlocking: (options: OpenOptions): Effect.Effect<OpenResult, SewedError, MainContext> =>
       blocking(options, decodeOpenOptions, (settings) => {
         const { mode, multiple, properties: given, ...rest } = settings;
         const properties: OpenDialogOptions["properties"] = [
           mode === "file" ? "openFile" : "openDirectory",
         ];
-        if (multiple) properties.push("multiSelections");
-        if (given !== undefined) properties.push(...given);
+        if (multiple) {
+          properties.push("multiSelections");
+        }
+        if (given !== undefined) {
+          properties.push(...given);
+        }
         const paths = dialog.showOpenDialogSync(parent, {
           ...rest,
           filters: filters(settings.mode === "file" ? settings.filters : undefined),
@@ -128,9 +138,7 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
         );
       }),
     /** `save`, blocking the main process until answered. */
-    saveBlocking: (
-      options: Dialog.SaveOptions,
-    ): Effect.Effect<Dialog.SaveResult, SewedError, MainContext> =>
+    saveBlocking: (options: SaveOptions): Effect.Effect<SaveResult, SewedError, MainContext> =>
       blocking(options, decodeSaveOptions, (settings) => {
         const properties: NonNullable<SaveDialogOptions["properties"]> = [
           ...new Set<NonNullable<SaveDialogOptions["properties"]>[number]>([
@@ -147,15 +155,13 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
           path === undefined || path === "" ? { kind: "canceled" } : { kind: "selected", path },
         );
       }),
-    message: (
-      options: Dialog.MessageOptions,
-    ): Effect.Effect<Dialog.MessageResult, SewedError, MainContext> =>
+    message: (options: MessageOptions): Effect.Effect<MessageResult, SewedError, MainContext> =>
       present(options, decodeMessageOptions, ({ buttons, checkbox, ...settings }, signal) =>
         dialog.showMessageBox(parent, {
           ...settings,
           buttons: [...buttons],
           ...(checkbox === undefined
-            ? {}
+            ? null
             : { checkboxLabel: checkbox.label, checkboxChecked: checkbox.checked ?? false }),
           signal,
         }),
@@ -165,16 +171,18 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
           checkboxChecked: result.checkboxChecked,
         })),
       ),
-    open: (
-      options: Dialog.OpenOptions,
-    ): Effect.Effect<Dialog.OpenResult, SewedError, MainContext> =>
+    open: (options: OpenOptions): Effect.Effect<OpenResult, SewedError, MainContext> =>
       present(options, decodeOpenOptions, (settings) => {
         const { mode, multiple, properties: given, ...options } = settings;
         const properties: OpenDialogOptions["properties"] = [
           mode === "file" ? "openFile" : "openDirectory",
         ];
-        if (multiple) properties.push("multiSelections");
-        if (given !== undefined) properties.push(...given);
+        if (multiple) {
+          properties.push("multiSelections");
+        }
+        if (given !== undefined) {
+          properties.push(...given);
+        }
         return dialog
           .showOpenDialog(parent, {
             ...options,
@@ -189,9 +197,7 @@ export const dialogs = (parent: BrowserWindow, closed: Deferred.Deferred<void>) 
             ),
           );
       }),
-    save: (
-      options: Dialog.SaveOptions,
-    ): Effect.Effect<Dialog.SaveResult, SewedError, MainContext> =>
+    save: (options: SaveOptions): Effect.Effect<SaveResult, SewedError, MainContext> =>
       present(options, decodeSaveOptions, (settings) => {
         // The overwrite prompt is always kept, not only when `properties` is absent: a caller has
         // no door to turn it off, and naming other flags must not accidentally open one.

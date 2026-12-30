@@ -8,11 +8,11 @@ interface FooterLink {
 }
 interface FooterColumn {
   readonly heading: string;
-  readonly links: readonly FooterLink[];
+  readonly links: ReadonlyArray<FooterLink>;
 }
 
 const repository = "https://github.com/lucasacoutinho/sewed";
-const columns: readonly FooterColumn[] = [
+const columns: ReadonlyArray<FooterColumn> = [
   {
     heading: "Docs",
     links: [

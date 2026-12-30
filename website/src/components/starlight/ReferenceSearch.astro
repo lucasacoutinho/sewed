@@ -28,16 +28,23 @@ const symbols = (await Promise.all(pages.map(async (page) => {
 <script>
   const search = document.querySelector<HTMLElement>(".ref-search");
   if (search) {
-    const input = search.querySelector("input")!;
-    const status = search.querySelector("[role=status]")!;
-    const results = search.querySelector(".results")!;
-    const entries: [string, string, string][] = JSON.parse(search.querySelector("script")!.textContent ?? "[]");
+    const input = search.querySelector("input");
+    const status = search.querySelector("[role=status]");
+    const results = search.querySelector(".results");
+    if (!input || !status || !results) {
+      throw new Error("Missing reference search controls");
+    }
+    const entries: Array<[string, string, string]> = JSON.parse(search.querySelector("script")?.textContent ?? "[]");
     const find = () => {
       const value = input.value.trim();
       const query = value.toLowerCase();
       const rank = (name: string) => {
-        if (name === value) return 0;
-        if (name.toLowerCase() === query) return 1;
+        if (name === value) {
+          return 0;
+        }
+        if (name.toLowerCase() === query) {
+          return 1;
+        }
         return name.toLowerCase().startsWith(query) ? 2 : 3;
       };
       const terms = query.split(/\s+/);
@@ -59,9 +66,11 @@ const symbols = (await Promise.all(pages.map(async (page) => {
       }
     };
     search.hidden = false;
-    input.addEventListener("input",find);
-    input.addEventListener("keydown",(event) => {
-      if (event.key === "Enter") results.querySelector("a")?.click();
+    input.addEventListener("input", find);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        results.querySelector("a")?.click();
+      }
     });
     find();
   }

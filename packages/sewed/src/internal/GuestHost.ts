@@ -1,35 +1,41 @@
-import { Effect, Layer, Schema, Stream } from "effect";
-import type { Scope } from "effect";
-import * as Capability from "../Capability.ts";
+import { Effect, Schema, Stream } from "effect";
+import type { Scope, Layer } from "effect";
+import { fromHandlers } from "../Capability.ts";
 import { HostPolicy, capability } from "../GuestView.ts";
 import type { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import type * as WebContents from "../WebContents.ts";
-import * as CapabilityLifetime from "./CapabilityLifetime.ts";
+import type {
+  State,
+  CaptureOptions,
+  Capture,
+  Zoom,
+  History,
+  Settled,
+  FindOptions,
+  Search,
+  FindStop,
+} from "../WebContents.ts";
+import { bindOwner } from "./CapabilityLifetime.ts";
 import { protocolError } from "./ProtocolError.ts";
 
 export { HostPolicy, capability, protocol } from "../GuestView.ts";
 
 /** The structural subset of a guest's core the protocol serves. */
 export interface HostCore {
-  readonly state: Stream.Stream<WebContents.State, SewedError, MainContext>;
+  readonly state: Stream.Stream<State, SewedError, MainContext>;
   readonly focus: Effect.Effect<void, SewedError, MainContext>;
-  readonly capture: (
-    options: WebContents.CaptureOptions,
-  ) => Effect.Effect<WebContents.Capture, SewedError, MainContext>;
-  readonly zoom: Stream.Stream<WebContents.Zoom, SewedError, MainContext>;
+  readonly capture: (options: CaptureOptions) => Effect.Effect<Capture, SewedError, MainContext>;
+  readonly zoom: Stream.Stream<Zoom, SewedError, MainContext>;
   readonly setZoom: (factor: number) => Effect.Effect<void, SewedError, MainContext>;
-  readonly history: Stream.Stream<WebContents.History, SewedError, MainContext>;
-  readonly back: Effect.Effect<WebContents.Settled, SewedError, MainContext>;
-  readonly forward: Effect.Effect<WebContents.Settled, SewedError, MainContext>;
+  readonly history: Stream.Stream<History, SewedError, MainContext>;
+  readonly back: Effect.Effect<Settled, SewedError, MainContext>;
+  readonly forward: Effect.Effect<Settled, SewedError, MainContext>;
   readonly find: (
     text: string,
-    options?: WebContents.FindOptions,
-  ) => Effect.Effect<WebContents.Search, SewedError, MainContext | Scope.Scope>;
+    options?: FindOptions,
+  ) => Effect.Effect<Search, SewedError, MainContext | Scope.Scope>;
   readonly findNext: (forward?: boolean) => Effect.Effect<void, SewedError, MainContext>;
-  readonly stopFind: (
-    action?: WebContents.FindStop,
-  ) => Effect.Effect<void, SewedError, MainContext>;
+  readonly stopFind: (action?: FindStop) => Effect.Effect<void, SewedError, MainContext>;
 }
 
 /**
@@ -75,7 +81,7 @@ export const operations = (
     (granted) => ({
       ...guest.webContents,
       navigate: (url: string) => (granted.navigate ? guest.navigate(url) : denied("navigate")),
-      capture: (options: WebContents.CaptureOptions) =>
+      capture: (options: CaptureOptions) =>
         granted.capture ? guest.webContents.capture(options) : denied("capture"),
     }),
   );
@@ -90,9 +96,9 @@ export const native = (
   guest: Guest,
   policy: HostPolicy,
 ): Layer.Layer<typeof capability, SewedError, MainContext> =>
-  CapabilityLifetime.bindOwner(
+  bindOwner(
     capability,
-    Capability.fromHandlers(capability, (implement) =>
+    fromHandlers(capability, (implement) =>
       implement(
         Effect.map(operations(policy, guest), (page) => ({
           state: () => page.state,

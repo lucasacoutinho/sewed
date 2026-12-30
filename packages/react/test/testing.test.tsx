@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as React from "react";
+import React from "react";
 import { renderToString } from "react-dom/server";
 import { Effect, Exit, Schema, Scope, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding, Capability, SewedError } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { host as testingHost, main } from "@sewed/core/testing";
 import { store } from "../src/testing.ts";
 import { RuntimeProvider, useCapability, useClient } from "../src/index.ts";
 
@@ -23,14 +23,11 @@ const fixture = () => ({
   }),
 });
 
-test("store(bindings) over Testing.host answers ready at once, with no connecting phase", async () => {
+void test("store(bindings) over Testing.host answers ready at once, with no connecting phase", async () => {
   const current = fixture();
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, current.handlers).pipe(
-      Scope.provide(scope),
-      Effect.provide(Testing.main),
-    ),
+    testingHost(Protocol, current.handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const desktop = store([Binding.to(Slot, host)]);
   assert.equal(desktop.getSnapshot().status, "ready");
@@ -38,14 +35,11 @@ test("store(bindings) over Testing.host answers ready at once, with no connectin
   await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-test("store.run reaches the host, for an Effect-shaped and a stream-shaped operation", async () => {
+void test("store.run reaches the host, for an Effect-shaped and a stream-shaped operation", async () => {
   const current = fixture();
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, current.handlers).pipe(
-      Scope.provide(scope),
-      Effect.provide(Testing.main),
-    ),
+    testingHost(Protocol, current.handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const desktop = store([Binding.to(Slot, host)]);
   const echoed = await desktop.run(
@@ -66,14 +60,11 @@ test("store.run reaches the host, for an Effect-shaped and a stream-shaped opera
   await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-test("a component rendered with react-dom/server under RuntimeProvider renders without throwing, and useClient reaches the host", async () => {
+void test("a component rendered with react-dom/server under RuntimeProvider renders without throwing, and useClient reaches the host", async () => {
   const current = fixture();
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, current.handlers).pipe(
-      Scope.provide(scope),
-      Effect.provide(Testing.main),
-    ),
+    testingHost(Protocol, current.handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const desktop = store([Binding.to(Slot, host)]);
 
@@ -105,7 +96,7 @@ test("a component rendered with react-dom/server under RuntimeProvider renders w
   await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-test("close() closes the store's own scope: run and the runtime fail Closed afterward", async () => {
+void test("close() closes the store's own scope: run and the runtime fail Closed afterward", async () => {
   let released = false;
   const handlers = Protocol.toLayer(
     Effect.gen(function* () {
@@ -122,7 +113,7 @@ test("close() closes the store's own scope: run and the runtime fail Closed afte
   );
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+    testingHost(Protocol, handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const desktop = store([Binding.to(Slot, host)]);
 
@@ -151,14 +142,11 @@ test("close() closes the store's own scope: run and the runtime fail Closed afte
   assert.equal(released, true, "the host's own scope released when this test closed it");
 });
 
-test("useCapability exposes capability operations with no ClientContext or Scope requirement, and Symbol.dispose closes the store", async () => {
+void test("useCapability exposes capability operations with no ClientContext or Scope requirement, and Symbol.dispose closes the store", async () => {
   const current = fixture();
   const scope = await Effect.runPromise(Scope.make());
   const host = await Effect.runPromise(
-    Testing.host(Protocol, current.handlers).pipe(
-      Scope.provide(scope),
-      Effect.provide(Testing.main),
-    ),
+    testingHost(Protocol, current.handlers).pipe(Scope.provide(scope), Effect.provide(main)),
   );
 
   let captured: Capability.Client<typeof EchoCap> | undefined;

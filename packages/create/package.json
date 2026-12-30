@@ -29,12 +29,13 @@
     "access": "public"
   },
   "scripts": {
-    "check": "tsc -p template/tsconfig.electron.json --noEmit && tsc -p template/tsconfig.json --noEmit"
+    "check": "tsc -p tsconfig.json && tsc -p template/tsconfig.electron.json --noEmit && tsc -p template/tsconfig.json --noEmit"
   },
   "devDependencies": {
     "@sewed/core": "workspace:*",
     "@sewed/react": "workspace:*",
     "@sewed/vite": "workspace:*",
+    "@types/bun": "1.5.0",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

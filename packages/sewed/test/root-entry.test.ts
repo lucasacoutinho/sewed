@@ -16,13 +16,17 @@ const source = fileURLToPath(new URL("../src/", import.meta.url));
  * nothing, so they are skipped; every other form, `export * as X from` included, brings the module
  * into a bundle.
  */
-const linkedModules = (text: string): readonly string[] => {
-  const found: string[] = [];
+const linkedModules = (text: string): ReadonlyArray<string> => {
+  const found: Array<string> = [];
   for (const match of text.matchAll(/(?:import|export)\s+([^;]*?)from\s+"([^"]+)"/g)) {
     const clause = match[1] ?? "";
     const specifier = match[2];
-    if (specifier === undefined) continue;
-    if (/^\s*type\s/.test(clause)) continue;
+    if (specifier === undefined) {
+      continue;
+    }
+    if (/^\s*type\s/.test(clause)) {
+      continue;
+    }
     found.push(specifier);
   }
   return found;
@@ -33,11 +37,15 @@ const reachableFrom = (entry: string): ReadonlyMap<string, string> => {
   const queue = [normalize(join(source, entry))];
   while (queue.length > 0) {
     const current = queue.pop();
-    if (current === undefined || seen.has(current)) continue;
+    if (current === undefined || seen.has(current)) {
+      continue;
+    }
     const text = readFileSync(current, "utf8");
     seen.set(current, text);
     for (const specifier of linkedModules(text)) {
-      if (!specifier.startsWith(".")) continue;
+      if (!specifier.startsWith(".")) {
+        continue;
+      }
       queue.push(normalize(join(dirname(current), specifier)));
     }
   }
@@ -51,9 +59,9 @@ const serverModules = (modules: ReadonlyMap<string, string>) =>
 
 const electronModules = (modules: ReadonlyMap<string, string>) =>
   named(
-    [...modules]
-      .filter(([, text]) => linkedModules(text).includes("electron"))
-      .map(([file]) => file),
+    Array.from(modules, ([file, text]) =>
+      linkedModules(text).includes("electron") ? [file] : [],
+    ).flat(),
   );
 
 // `host` builds an RPC server and requires `MainContext`, which none of these runtimes can
@@ -72,7 +80,7 @@ const runtimeEntries = [
 ] as const;
 
 for (const { entry, file, traversed } of runtimeEntries) {
-  test(`${entry} reaches no main-process implementation`, () => {
+  void test(`${entry} reaches no main-process implementation`, () => {
     const modules = reachableFrom(file);
     assert.ok(modules.size > 1, "the walk found no modules, so it proves nothing");
     assert.ok(
@@ -91,7 +99,7 @@ for (const { entry, file, traversed } of runtimeEntries) {
 // `@sewed/core/testing` is the one entry with a different rule. It may reach the RPC server, because
 // `Testing.host` and `Testing.layer` exist to run one in process, but it must reach no Electron:
 // the testing guide promises a Node test can import it without starting Electron.
-test("@sewed/core/testing hosts in process and still reaches no Electron", () => {
+void test("@sewed/core/testing hosts in process and still reaches no Electron", () => {
   const modules = reachableFrom("Testing.ts");
   const files = named([...modules.keys()]);
   assert.ok(modules.size > 1, "the walk found no modules, so it proves nothing");
@@ -105,7 +113,7 @@ test("@sewed/core/testing hosts in process and still reaches no Electron", () =>
   assert.deepEqual(electronModules(modules), [], "@sewed/core/testing must not reach Electron");
 });
 
-test("the main entry does reach what the other entries may not", () => {
+void test("the main entry does reach what the other entries may not", () => {
   const modules = reachableFrom("main.ts");
   const files = named([...modules.keys()]);
   assert.ok(modules.size > 1, "the walk found no modules, so it proves nothing");

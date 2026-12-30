@@ -12,7 +12,7 @@ const workspaceTypescript = fileURLToPath(
   new URL("../../../node_modules/typescript", import.meta.url),
 );
 
-test("compiler paths use Windows separators and retain volume roots", async () => {
+void test("compiler paths use Windows separators and retain volume roots", async () => {
   await promisify(execFile)(
     process.execPath,
     [
@@ -23,16 +23,16 @@ test("compiler paths use Windows separators and retain volume roots", async () =
       "--test-timeout=10000",
       fileURLToPath(new URL("./windows-paths-fixture.ts", import.meta.url)),
     ],
-    { timeout: 20000 },
+    { timeout: 20_000 },
   );
 });
 
-test("checkTypescriptVersion accepts a version in the supported >=7 <8 range", () => {
+void test("checkTypescriptVersion accepts a version in the supported >=7 <8 range", () => {
   assert.equal(checkTypescriptVersion({ version: "7.0.2" }, "/fake/package.json"), "7.0.2");
   assert.equal(checkTypescriptVersion({ version: "7.9.9" }, "/fake/package.json"), "7.9.9");
 });
 
-test("checkTypescriptVersion refuses a version outside >=7 <8, naming it and its location", () => {
+void test("checkTypescriptVersion refuses a version outside >=7 <8, naming it and its location", () => {
   assert.throws(
     () => checkTypescriptVersion({ version: "6.0.3" }, "/fake/package.json"),
     /@sewed\/vite requires TypeScript >=7 <8 in the consumer project; found 6\.0\.3 at \/fake\/package\.json/,
@@ -47,7 +47,7 @@ test("checkTypescriptVersion refuses a version outside >=7 <8, naming it and its
   );
 });
 
-test("tracks JSONC array and package config extends without changing quoted literals", async () => {
+void test("tracks JSONC array and package config extends without changing quoted literals", async () => {
   const projectDir = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-tsc-config-")));
   try {
     await writeFixture(projectDir);
@@ -111,7 +111,7 @@ test("tracks JSONC array and package config extends without changing quoted lite
   }
 });
 
-test("selects included main and worker sources while excluding renderer sources", async () => {
+void test("selects included main and worker sources while excluding renderer sources", async () => {
   const projectDir = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-tsc-files-")));
   try {
     await writeFixture(projectDir);
@@ -139,7 +139,7 @@ test("selects included main and worker sources while excluding renderer sources"
   }
 });
 
-test(
+void test(
   "main casing must match an included source on POSIX hosts",
   { skip: process.platform === "win32" },
   async () => {
@@ -165,7 +165,7 @@ test(
   },
 );
 
-test("inferred rootDir includes imported sources outside files", async () => {
+void test("inferred rootDir includes imported sources outside files", async () => {
   const projectDir = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-tsc-inferred-root-")));
   try {
     await writeFixture(projectDir);
@@ -196,7 +196,7 @@ test("inferred rootDir includes imported sources outside files", async () => {
   }
 });
 
-test("rejects preserve JSX for an ESM main TSX project", async () => {
+void test("rejects preserve JSX for an ESM main TSX project", async () => {
   const projectDir = await realpath(
     await mkdtemp(join(tmpdir(), "sewed-vite-tsc-jsx-preserve-main-")),
   );
@@ -232,7 +232,7 @@ test("rejects preserve JSX for an ESM main TSX project", async () => {
   }
 });
 
-test("rejects preserve JSX when only an included dependency is TSX", async () => {
+void test("rejects preserve JSX when only an included dependency is TSX", async () => {
   const projectDir = await realpath(
     await mkdtemp(join(tmpdir(), "sewed-vite-tsc-jsx-preserve-dependency-")),
   );
@@ -263,7 +263,7 @@ test("rejects preserve JSX when only an included dependency is TSX", async () =>
   }
 });
 
-test("rejects imported TSX under preserve before anything is staged", async () => {
+void test("rejects imported TSX under preserve before anything is staged", async () => {
   const projectDir = await realpath(
     await mkdtemp(join(tmpdir(), "sewed-vite-tsc-jsx-preserve-imported-")),
   );
@@ -299,7 +299,7 @@ test("rejects imported TSX under preserve before anything is staged", async () =
   }
 });
 
-test("transformed JSX stages a JavaScript Electron entry", async () => {
+void test("transformed JSX stages a JavaScript Electron entry", async () => {
   const projectDir = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-tsc-jsx-transform-")));
   try {
     await writeFixture(projectDir);
@@ -337,7 +337,7 @@ test("transformed JSX stages a JavaScript Electron entry", async () => {
   }
 });
 
-test("resolveProject refuses a resolved TypeScript outside >=7 <8, naming the version found", async () => {
+void test("resolveProject refuses a resolved TypeScript outside >=7 <8, naming the version found", async () => {
   const projectDir = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-tsc-version-")));
   try {
     await mkdir(join(projectDir, "src", "main"), { recursive: true });

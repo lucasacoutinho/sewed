@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { test } from "node:test";
-import type { Session } from "electron";
 import { Effect, Schema } from "effect";
 import { Net } from "@sewed/core";
-import * as ProtocolSchemas from "../src/Protocol.ts";
-import * as Testing from "../src/Testing.ts";
-import * as Protocol from "../src/internal/Protocol.ts";
-import * as Native from "../src/internal/Session.ts";
+import type { Route } from "../src/Protocol.ts";
+import { main } from "../src/Testing.ts";
+import { scheme as protocolScheme, serveFiles } from "../src/internal/Protocol.ts";
+import { fromNative } from "../src/internal/Session.ts";
+import { sessionDouble } from "./electron-doubles.ts";
 
 /** A structural session whose protocol records what is registered and removed. */
 const fakeSession = () => {
-  const calls: unknown[][] = [];
+  const calls: Array<Array<unknown>> = [];
   const emitter = Object.assign(new EventEmitter(), {
     setPermissionCheckHandler: () => {},
     setPermissionRequestHandler: () => {},
@@ -22,19 +22,18 @@ const fakeSession = () => {
       unhandle: (name: string) => calls.push(["unhandle", name]),
     },
   });
-  // Test-only bridge: the library reads these members structurally.
-  return { calls, handle: Native.fromNative(emitter as unknown as Session) };
+  return { calls, handle: fromNative(sessionDouble(emitter)) };
 };
 
-const scheme = Protocol.scheme("sewed-files");
+const scheme = protocolScheme("sewed-files");
 const root = path.resolve("/srv/app");
 
-test("file routes register for a scope and stop being served when it closes", async () => {
+void test("file routes register for a scope and stop being served when it closes", async () => {
   const fake = fakeSession();
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Protocol.serveFiles(fake.handle, scheme, [
+        yield* serveFiles(fake.handle, scheme, [
           { root, index: "index.html" },
           { host: "assets", path: "/static/", root, headers: { "cache-control": "no-store" } },
         ]);
@@ -54,18 +53,18 @@ test("file routes register for a scope and stop being served when it closes", as
           ],
         ]);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.deepEqual(fake.calls.at(-1), ["unhandle", "sewed-files"]);
 });
 
-test("routes that cannot be served are refused before Electron sees them", async () => {
+void test("routes that cannot be served are refused before Electron sees them", async () => {
   const fake = fakeSession();
-  const refused = async (routes: ReadonlyArray<ProtocolSchemas.Route>) =>
+  const refused = async (routes: ReadonlyArray<Route>) =>
     (
       await Effect.runPromise(
-        Effect.flip(Effect.scoped(Protocol.serveFiles(fake.handle, scheme, routes))).pipe(
-          Effect.provide(Testing.main),
+        Effect.flip(Effect.scoped(serveFiles(fake.handle, scheme, routes))).pipe(
+          Effect.provide(main),
         ),
       )
     ).code;
@@ -75,7 +74,7 @@ test("routes that cannot be served are refused before Electron sees them", async
   assert.deepEqual(fake.calls, []);
 });
 
-test("WebSocket option and close schemas", () => {
+void test("WebSocket option and close schemas", () => {
   const options = Schema.decodeUnknownExit(Net.WebSocketOptions);
   assert.equal(options({ protocols: ["chat"], origin: "https://example.com" })._tag, "Success");
   assert.equal(options({ protocols: [""] })._tag, "Failure");

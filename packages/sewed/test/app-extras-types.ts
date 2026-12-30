@@ -1,15 +1,7 @@
-import { Context, Effect, Redacted, Schema } from "effect";
-import type { Scope, Stream } from "effect";
-import {
-  Application,
-  Certificate,
-  Decidables,
-  Decision,
-  MainContext,
-  Permission,
-  Renderer,
-  SewedError,
-} from "@sewed/core";
+import { Context, Effect } from "effect";
+import type { Scope, Stream, Redacted, Schema } from "effect";
+import type { Application, MainContext, SewedError } from "@sewed/core";
+import { Certificate, Decidables, Decision, Permission, Renderer } from "@sewed/core";
 import { App, CommandLine, Gpu } from "@sewed/core/main";
 
 const entry = Renderer.entry(new URL("file:///renderer.html"), { bindings: [] });
@@ -182,9 +174,9 @@ Decision.policy(Permission.Policy, [
 ]);
 
 // @ts-expect-error guardQuit is replaced by App.decide(Decidables.App.Quit, …)
-App.guardQuit(Effect.succeed(true));
+void App.guardQuit;
 // @ts-expect-error login is replaced by App.decide(Decidables.App.Login, …)
-App.login(() => Effect.succeed({ kind: "cancel" as const }));
+void App.login;
 // @ts-expect-error quitOnLastWindowClosed, certificateErrors and every other option are gone; each
 // became a declaration or a decidable, and the options object itself no longer exists.
 App.run(Effect.void, {});

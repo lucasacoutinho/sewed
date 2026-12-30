@@ -1,9 +1,10 @@
 import { Context, Effect, Layer, Schema, Stream } from "effect";
-import { RpcSchema, type Rpc } from "effect/rpc";
-import * as Binding from "../Binding.ts";
+import { RpcSchema } from "effect/rpc";
+import type { Rpc } from "effect/rpc";
+import { table as bindingTable, methods } from "../Binding.ts";
 import type { Capability, Operations } from "../Capability.ts";
 import { SewedError } from "../SewedError.ts";
-import * as CapabilityDispatch from "./CapabilityDispatch.ts";
+import { dispatch } from "./CapabilityDispatch.ts";
 import type { HandlerLayer } from "./HandlerLayer.ts";
 
 /** One operation a memory capability was asked for, in the order the calls were made. */
@@ -15,7 +16,7 @@ export interface Call {
 /** What a memory capability recorded. `calls` is a snapshot, so a test can read it repeatedly. */
 export class Recorder extends Context.Service<
   Recorder,
-  { readonly calls: Effect.Effect<readonly Call[]> }
+  { readonly calls: Effect.Effect<ReadonlyArray<Call>> }
 >()("sewed/CapabilityRecorder") {}
 
 /** Options for {@link memory}. */
@@ -44,15 +45,15 @@ export const memory = <Rpcs extends Rpc.Any, Key extends string, E, R>(
   options: MemoryOptions = {},
 ): Layer.Layer<Capability<Rpcs, Key> | Recorder, E, R> => {
   const validate = options.validate ?? true;
-  const calls: Call[] = [];
+  const calls: Array<Call> = [];
   const recorded = Layer.effect(
     capability,
-    Effect.map(CapabilityDispatch.dispatch(capability.slot, handlers), (operations) => {
+    Effect.map(dispatch(capability.slot, handlers), (operations) => {
       // The same dynamic method table `Binding.methods` and `Binding.table` already are: the tags
       // are only known once the protocol is inspected, so the recorded shape is built, and the
       // dispatched one read, through `unknown`. A missing tag is reported, never asserted away.
-      const table = Binding.table<Rpcs, Operations<Rpcs>>(operations);
-      return Binding.methods<Rpcs, Operations<Rpcs>>(capability.protocol, (tag, rpc) => {
+      const table = bindingTable<Rpcs, Operations<Rpcs>>(operations);
+      return methods<Rpcs, Operations<Rpcs>>(capability.protocol, (tag, rpc) => {
         const streaming = RpcSchema.isStreamSchema(rpc.successSchema);
         const encodePayload = validate ? Schema.encodeUnknownEffect(rpc.payloadSchema) : undefined;
         const answerSchema = streaming ? rpc.successSchema.success : rpc.successSchema;

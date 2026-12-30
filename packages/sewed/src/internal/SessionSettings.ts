@@ -1,11 +1,12 @@
 import path from "node:path";
 import { Effect, Schema } from "effect";
-import * as Net from "../Net.ts";
-import * as Proxy from "../Proxy.ts";
+import { Emulation, SSLConfig } from "../Net.ts";
+import { Config } from "../Proxy.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
-import { resolve, type SessionIdentity as Handle } from "./SessionRegistry.ts";
+import { resolve } from "./SessionRegistry.ts";
+import type { SessionIdentity as Handle } from "./SessionRegistry.ts";
 import { nativeError } from "./NativeOperation.ts";
 
 export const resolved = (
@@ -41,10 +42,10 @@ export const asynchronous = <A>(
     }),
   );
 
-const decodeProxy = Schema.decodeUnknownSync(Proxy.Config);
+const decodeProxy = Schema.decodeUnknownSync(Config);
 export const setProxy = (
   handle: Handle,
-  config: Proxy.Config,
+  config: Config,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid proxy configuration", () => decodeProxy(config)),
@@ -63,8 +64,8 @@ export const resolveProxy = (
 
 export interface SpellChecker {
   readonly enabled: boolean;
-  readonly languages: readonly string[];
-  readonly available: readonly string[];
+  readonly languages: ReadonlyArray<string>;
+  readonly available: ReadonlyArray<string>;
 }
 export const spellChecker = (
   handle: Handle,
@@ -83,14 +84,18 @@ const decodeSpellChecker = Schema.decodeUnknownSync(
 );
 export const setSpellChecker = (
   handle: Handle,
-  settings: { readonly enabled?: boolean; readonly languages?: readonly string[] },
+  settings: { readonly enabled?: boolean; readonly languages?: ReadonlyArray<string> },
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid spell checker settings", () => decodeSpellChecker(settings)),
     (value) =>
       operation(handle, "Could not update spell checker", (native) => {
-        if (value.languages !== undefined) native.setSpellCheckerLanguages([...value.languages]);
-        if (value.enabled !== undefined) native.setSpellCheckerEnabled(value.enabled);
+        if (value.languages !== undefined) {
+          native.setSpellCheckerLanguages([...value.languages]);
+        }
+        if (value.enabled !== undefined) {
+          native.setSpellCheckerEnabled(value.enabled);
+        }
       }),
   );
 
@@ -120,7 +125,9 @@ const dictionary = (
     decoded("Invalid spell checker word", () => decodeWord(word)),
     (value) =>
       operation(handle, message, (native) => {
-        if (!run(native, value)) throw nativeError(message, undefined);
+        if (!run(native, value)) {
+          throw nativeError(message, undefined);
+        }
       }),
   );
 /**
@@ -185,11 +192,11 @@ export const storagePath = (
 ): Effect.Effect<string | null, SewedError, MainContext> =>
   operation(handle, "Could not read session storage path", (native) => native.getStoragePath());
 
-const decodeEmulation = Schema.decodeUnknownSync(Net.Emulation);
+const decodeEmulation = Schema.decodeUnknownSync(Emulation);
 /** Emulates the given network conditions for the session until {@link clearNetworkEmulation}. */
 export const setNetworkEmulation = (
   handle: Handle,
-  conditions: Net.Emulation,
+  conditions: Emulation,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid network emulation", () => decodeEmulation(conditions)),
@@ -206,24 +213,24 @@ export const clearNetworkEmulation = (
     native.disableNetworkEmulation();
   });
 
-const decodeSSLConfig = Schema.decodeUnknownSync(Net.SSLConfig);
+const decodeSSLConfig = Schema.decodeUnknownSync(SSLConfig);
 /**
  * Sets the TLS configuration for the session's new connections. Connections already open keep
  * the configuration they were made with; `session.closeAllConnections` ends them.
  */
 export const setSSLConfig = (
   handle: Handle,
-  config: Net.SSLConfig,
+  config: SSLConfig,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid SSL configuration", () => decodeSSLConfig(config)),
     (value) =>
       operation(handle, "Could not set SSL configuration", (native) => {
         native.setSSLConfig({
-          ...(value.minVersion === undefined ? {} : { minVersion: value.minVersion }),
-          ...(value.maxVersion === undefined ? {} : { maxVersion: value.maxVersion }),
+          ...(value.minVersion === undefined ? null : { minVersion: value.minVersion }),
+          ...(value.maxVersion === undefined ? null : { maxVersion: value.maxVersion }),
           ...(value.disabledCipherSuites === undefined
-            ? {}
+            ? null
             : { disabledCipherSuites: [...value.disabledCipherSuites] }),
         });
       }),
@@ -258,7 +265,9 @@ export const setDownloadPath = (
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Download path must be absolute", () => {
-      if (!path.isAbsolute(directory)) throw protocolError("Download path must be absolute");
+      if (!path.isAbsolute(directory)) {
+        throw protocolError("Download path must be absolute");
+      }
       return path.resolve(directory);
     }),
     (value) =>

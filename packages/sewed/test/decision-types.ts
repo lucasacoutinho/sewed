@@ -1,15 +1,31 @@
 import { Context, Effect, Schema, SubscriptionRef } from "effect";
-import * as CloseGate from "../src/internal/CloseGate.ts";
-import * as ContentsDownloads from "../src/internal/ContentsDownloads.ts";
-import * as Decision from "../src/Decision.ts";
-import * as WebRequest from "../src/WebRequest.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
-import type * as RequestStages from "../src/internal/RequestStages.ts";
+import { make as closeGateMake } from "../src/internal/CloseGate.ts";
+import {
+  decidable,
+  sync,
+  async as decisionAsync,
+  fromState as decisionFromState,
+  fromRead as decisionFromRead,
+  definePolicy,
+  Pass,
+  policy as decisionPolicy,
+  pass,
+} from "../src/Decision.ts";
+import type { Sync as DecisionSync, Owner, Decidable, ChainOutcome } from "../src/Decision.ts";
+import { Response, ResponseDecision } from "../src/WebRequest.ts";
+import {
+  make as registryMake,
+  decide as registryDecide,
+  fallback as registryFallback,
+  hook,
+} from "../src/internal/DecisionRegistry.ts";
+import type { Resolver } from "../src/internal/DecisionRegistry.ts";
+import type { StageTable, RequestStageKey } from "../src/internal/RequestStages.ts";
 import type { Scope } from "effect";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import type { SewedError } from "../src/SewedError.ts";
 
-const Sync = Decision.decidable({
+const Sync = decidable({
   key: "contents/types-sync",
   owner: "contents",
   event: Schema.Struct({ url: Schema.String }),
@@ -21,25 +37,25 @@ const Sync = Decision.decidable({
 });
 
 // A synchronous decider returns the answer or Pass, never an Effect.
-export const ok = Decision.sync<{ readonly url: string }, "allow" | "block">(() => "block");
+export const ok = sync<{ readonly url: string }, "allow" | "block">(() => "block");
 
-export const suspends = Decision.sync<{ readonly url: string }, "allow" | "block">(
+export const suspends = sync<{ readonly url: string }, "allow" | "block">(
   // @ts-expect-error A synchronous decider cannot return an Effect, so it cannot suspend
   () => Effect.succeed("block"),
 );
 
-export const wrongAnswer = Decision.sync<{ readonly url: string }, "allow" | "block">(
+export const wrongAnswer = sync<{ readonly url: string }, "allow" | "block">(
   // @ts-expect-error An answer outside the decidable's schema does not type-check
   () => "maybe",
 );
 
 // A decider for a decidable whose answer may arrive later.
-export const async = Decision.async<{ readonly url: string }, "allow" | "block", never>(() =>
+export const async = decisionAsync<{ readonly url: string }, "allow" | "block", never>(() =>
   Effect.succeed("block"),
 );
 
 // fromState reads the current value and decides from it.
-export const fromState = Decision.fromState(
+export const fromState = decisionFromState(
   Effect.runSync(SubscriptionRef.make({ blocked: false })),
   (state: { readonly blocked: boolean }, _event: { readonly url: string }) =>
     state.blocked ? "block" : "allow",
@@ -47,7 +63,7 @@ export const fromState = Decision.fromState(
 
 // fromRead reads a plain state getter, beside fromState's SubscriptionRef; same sync composition,
 // same natural-spelling inference with no annotation.
-export const fromRead = Decision.fromRead(
+export const fromRead = decisionFromRead(
   () => ({ blocked: false }),
   (state: { readonly blocked: boolean }, _event: { readonly url: string }) =>
     state.blocked ? "block" : "allow",
@@ -57,45 +73,45 @@ export const fromRead = Decision.fromRead(
 // the spec's two-argument form. `compile`'s own `rules` parameter infers from the sibling `rules`
 // schema with no annotation, the same NoInfer idiom `DecidableOptions.fallback` already uses against
 // `answer`.
-export const blockedHostsPolicy = Decision.definePolicy({
+export const blockedHostsPolicy = definePolicy({
   rules: Schema.Struct({ blockedHosts: Schema.Array(Schema.String) }),
   compile: (rules) => (event: { readonly url: string }) =>
-    rules.blockedHosts.some((host) => event.url.includes(host)) ? "block" : Decision.Pass,
+    rules.blockedHosts.some((host) => event.url.includes(host)) ? "block" : Pass,
 });
-export const policy = Decision.policy(blockedHostsPolicy, { blockedHosts: [] });
+export const policy = decisionPolicy(blockedHostsPolicy, { blockedHosts: [] });
 
 // The three-argument form the plan mistakenly shipped is gone: a schema, rules, and a consumer-
 // written compile no longer install anything, because policy now takes only a Policy value and rules.
-Decision.policy(
+decisionPolicy(
   Schema.Struct({ blockedHosts: Schema.Array(Schema.String) }),
   { blockedHosts: [] },
   // @ts-expect-error Decision.policy takes a Policy value and rules, not a schema plus a compile:
   // this third argument is the one the plan's defect added and this task removes.
-  (rules: { blockedHosts: readonly string[] }) => (event: { readonly url: string }) =>
+  (rules: { blockedHosts: ReadonlyArray<string> }) => (event: { readonly url: string }) =>
     rules.blockedHosts.some((host) => event.url.includes(host)) ? "block" : "allow",
 );
 
 // A consumer can declare its own Policy, and definePolicy's own NoInfer placement does not stop
 // `compile`'s `rules` parameter from inferring the full schema type with no annotation: `rules.origin`
 // below type-checks with no cast, the same guarantee `decidable`'s own `fallback` proves for `answer`.
-export const consumerPolicy = Decision.definePolicy({
+export const consumerPolicy = definePolicy({
   rules: Schema.Struct({ origin: Schema.String }),
   compile: (rules) => (event: { readonly url: string }) =>
-    event.url.startsWith(rules.origin) ? "allow" : Decision.Pass,
+    event.url.startsWith(rules.origin) ? "allow" : Pass,
 });
-export const consumerPolicyInstalled = Decision.policy(consumerPolicy, {
+export const consumerPolicyInstalled = decisionPolicy(consumerPolicy, {
   origin: "https://a.example",
 });
 
-const registry = Registry.make({ owner: "contents" });
+const registry = registryMake({ owner: "contents" });
 
 // install(Sync, Decision.sync(...)) type-checks with no cast: the guarantee the commit leads with.
 export const removeOk = registry.install(
   Sync,
-  Decision.sync<{ readonly url: string }, "allow" | "block">(() => "allow"),
+  sync<{ readonly url: string }, "allow" | "block">(() => "allow"),
 );
 
-const Other = Decision.decidable({
+const Other = decidable({
   key: "contents/types-other",
   owner: "contents",
   event: Schema.Struct({ pid: Schema.Finite }),
@@ -108,7 +124,7 @@ const Other = Decision.decidable({
 registry.install(
   Other,
   // @ts-expect-error A decider whose event type differs from the decidable's is a type error.
-  Decision.sync((event: { readonly url: string }) => (event.url.length > 0 ? "block" : "allow")),
+  sync((event: { readonly url: string }) => (event.url.length > 0 ? "block" : "allow")),
 );
 
 // fromRead's decider installs on the decidable whose event it was built for, and is refused where
@@ -120,7 +136,7 @@ registry.install(
   fromRead,
 );
 
-const AsyncDecidable = Decision.decidable({
+const AsyncDecidable = decidable({
   key: "contents/types-async",
   owner: "contents",
   event: Schema.Struct({}),
@@ -133,17 +149,17 @@ const AsyncDecidable = Decision.decidable({
 // Both a sync and a services-free async decider install freely on an async-timing decidable.
 export const removeSyncOnAsync = registry.install(
   AsyncDecidable,
-  Decision.sync(() => "block"),
+  sync(() => "block"),
 );
 export const removeAsyncOnAsync = registry.install(
   AsyncDecidable,
-  Decision.async(() => Effect.succeed("block")),
+  decisionAsync(() => Effect.succeed("block")),
 );
 
 registry.install(
   Sync,
   // @ts-expect-error An async decider cannot be installed on a sync-timing decidable.
-  Decision.async<{ readonly url: string }, "allow" | "block", never>(() => Effect.succeed("block")),
+  decisionAsync<{ readonly url: string }, "allow" | "block", never>(() => Effect.succeed("block")),
 );
 
 class NeedsService extends Context.Service<NeedsService, { readonly value: number }>()(
@@ -153,14 +169,14 @@ class NeedsService extends Context.Service<NeedsService, { readonly value: numbe
 registry.install(
   AsyncDecidable,
   // @ts-expect-error An async decider that requires services cannot install: install's async branch fixes R to never.
-  Decision.async<Record<string, never>, "allow" | "block", NeedsService>(() =>
+  decisionAsync<Record<string, never>, "allow" | "block", NeedsService>(() =>
     Effect.map(NeedsService, (service) => (service.value > 0 ? "block" : "allow")),
   ),
 );
 
 // A decider built for a *structurally identical* decidable (same event and answer types, different
 // key) installs freely: that is ordinary structural typing, not the guarantee above.
-const OtherSameShape = Decision.decidable({
+const OtherSameShape = decidable({
   key: "contents/types-other-same-shape",
   owner: "contents",
   event: Schema.Struct({ url: Schema.String }),
@@ -171,7 +187,7 @@ const OtherSameShape = Decision.decidable({
 });
 export const removeStructurallyShared = registry.install(
   OtherSameShape,
-  Decision.sync<{ readonly url: string }, "allow" | "block">(() => "allow"),
+  sync<{ readonly url: string }, "allow" | "block">(() => "allow"),
 );
 
 // Pass, and what `Decision.pass` guarantees (round 1's own regression, otherwise uncovered by any
@@ -183,11 +199,11 @@ export const removeStructurallyShared = registry.install(
 // `Decision.pass` is typed `Sync<unknown, never>` at its declaration, and `never` is a real decider
 // answer's subtype, so it installs on any decidable — including ones with unrelated event and answer
 // types, and on both sync- and async-timing decidables (a `Sync` decider fits `DeciderFor` either way).
-const alwaysPassesIsNever: Decision.Sync<unknown, never> = Decision.pass;
+const alwaysPassesIsNever: DecisionSync<unknown, never> = pass;
 void alwaysPassesIsNever;
-export const removePassOnSync = registry.install(Sync, Decision.pass);
-export const removePassOnOther = registry.install(Other, Decision.pass);
-export const removePassOnAsyncDecidable = registry.install(AsyncDecidable, Decision.pass);
+export const removePassOnSync = registry.install(Sync, pass);
+export const removePassOnOther = registry.install(Other, pass);
+export const removePassOnAsyncDecidable = registry.install(AsyncDecidable, pass);
 
 // Wave 5, Ruling 1: the residual edge round 1 left open (`Decision.pass` is what a standalone
 // always-passing decider *should* be built from, because a decider built standalone, outside any
@@ -201,7 +217,7 @@ export const removePassOnAsyncDecidable = registry.install(AsyncDecidable, Decis
 // contributes `typeof Pass` as a candidate; a second overload reintroduces the exact broken
 // contextual typing `sync`'s single-signature doc comment already describes). `Decision.pass` stays
 // the explicit spelling for this case, but the bare spelling below is no longer a type error.
-const standalonePass = Decision.sync(() => Decision.Pass);
+const standalonePass = sync(() => Pass);
 export const removeStandalonePassOnSync = registry.install(Sync, standalonePass);
 export const removeStandalonePassOnAsyncDecidable = registry.install(
   AsyncDecidable,
@@ -214,7 +230,7 @@ export const removeStandalonePassOnAsyncDecidable = registry.install(
 // so this widened to `Sync<{}, string>` and failed against `Sync<{}, "quit" | "stay">`.
 // App.decide(Decidables.App.LastWindowClosed, Decision.sync(() => "quit")) failed to compile in the
 // playground for exactly this reason.
-const NaturalSync = Decision.decidable({
+const NaturalSync = decidable({
   key: "contents/types-natural-sync",
   owner: "contents",
   event: Schema.Struct({}),
@@ -225,10 +241,10 @@ const NaturalSync = Decision.decidable({
 });
 export const naturalSyncSpelling = registry.install(
   NaturalSync,
-  Decision.sync(() => "quit"),
+  sync(() => "quit"),
 );
 
-const NaturalAsync = Decision.decidable({
+const NaturalAsync = decidable({
   key: "contents/types-natural-async",
   owner: "contents",
   event: Schema.Struct({}),
@@ -239,7 +255,7 @@ const NaturalAsync = Decision.decidable({
 });
 export const naturalAsyncSpelling = registry.install(
   NaturalAsync,
-  Decision.async(() => Effect.succeed("allow")),
+  decisionAsync(() => Effect.succeed("allow")),
 );
 
 // A decider that sometimes returns Pass is still checked against its decidable's answer type: Pass
@@ -247,9 +263,7 @@ export const naturalAsyncSpelling = registry.install(
 registry.install(
   Sync,
   // @ts-expect-error "maybe" is not "allow" | "block", even though the other branch is Pass.
-  Decision.sync((event: { readonly url: string }) =>
-    event.url.length > 0 ? Decision.Pass : "maybe",
-  ),
+  sync((event: { readonly url: string }) => (event.url.length > 0 ? Pass : "maybe")),
 );
 
 // A decider that sometimes returns Pass is still refused for a decidable with a different event
@@ -257,9 +271,7 @@ registry.install(
 registry.install(
   Other,
   // @ts-expect-error Other's event is { pid: number }, not { url: string }, even though this decider also passes.
-  Decision.sync((event: { readonly url: string }) =>
-    event.url.length > 0 ? Decision.Pass : "allow",
-  ),
+  sync((event: { readonly url: string }) => (event.url.length > 0 ? Pass : "allow")),
 );
 
 // A decidable is what `decidable()` returns, never what a caller assembles. A hand-rolled literal
@@ -278,42 +290,42 @@ const fabricated = {
 registry.install(
   // @ts-expect-error Only decidable() produces a Decidable; a hand-rolled one cannot install.
   fabricated,
-  Decision.sync(() => "allow"),
+  sync(() => "allow"),
 );
 // The same literal is a perfectly good *input*, which is what keeps every declaration site unchanged.
-export const declaredFromLiteral = Decision.decidable(fabricated);
+export const declaredFromLiteral = decidable(fabricated);
 
 // A declared decidable carries its own answer decoder, built once with Answer in scope, so neither
 // resolution nor this assignment needs a cast to recover what the schema decodes to.
 export const decoded: "allow" | "block" = Sync.decodeAnswer("block");
 
 // Task 2: the scoped install an owner exposes.
-const decide = Registry.decide(registry, { isClosed: () => false });
+const decide = registryDecide(registry, { isClosed: () => false });
 
 // The builder produces exactly the shape owners publish, which is what Tasks 3 to 6 implement.
-export const owner: Decision.Owner<"contents"> = { decide };
+export const owner: Owner<"contents"> = { decide };
 
 export const scopedInstall: Effect.Effect<void, SewedError, MainContext | Scope.Scope> = decide(
   Sync,
-  Decision.sync<{ readonly url: string }, "allow" | "block">(() => "allow"),
+  sync<{ readonly url: string }, "allow" | "block">(() => "allow"),
 );
 
 decide(
   Sync,
   // @ts-expect-error An async decider cannot be installed on a sync-timing decidable.
-  Decision.async<{ readonly url: string }, "allow" | "block", never>(() => Effect.succeed("block")),
+  decisionAsync<{ readonly url: string }, "allow" | "block", never>(() => Effect.succeed("block")),
 );
 
 decide(
   Other,
   // @ts-expect-error Other's event is { pid: number }, not { url: string }.
-  Decision.sync((event: { readonly url: string }) => (event.url.length > 0 ? "block" : "allow")),
+  sync((event: { readonly url: string }) => (event.url.length > 0 ? "block" : "allow")),
 );
 
 // An async decider carries its services to the returned Effect's requirements: the owner runs that
 // decider later, inside a native callback, with the context its installer had. Unlike `install`,
 // which fixes R to never, `decide` is where a decider that needs services belongs.
-const needsService = Decision.async<Record<string, never>, "allow" | "block", NeedsService>(() =>
+const needsService = decisionAsync<Record<string, never>, "allow" | "block", NeedsService>(() =>
   Effect.map(NeedsService, (service) => (service.value > 0 ? "block" : "allow")),
 );
 export const carriesServices: Effect.Effect<
@@ -335,19 +347,19 @@ export const dropsServices: Effect.Effect<void, SewedError, MainContext | Scope.
 registry.installOne(
   Sync,
   // @ts-expect-error An async decider cannot reach a sync-timing decidable through installOne either.
-  Decision.async<{ readonly url: string }, "allow" | "block", never>(() => Effect.succeed("block")),
+  decisionAsync<{ readonly url: string }, "allow" | "block", never>(() => Effect.succeed("block")),
   Context.empty(),
 );
 
 // Re-declaring a declared decidable would hand back a second identity answering under the same key,
 // invisible to every decider installed on the first, so the parameter refuses one outright.
 // @ts-expect-error A declared Decidable cannot be re-declared: that would fork its identity.
-Decision.decidable(Sync);
+decidable(Sync);
 
 // A transforming codec cannot describe an answer: resolution decodes synchronously, inside
 // Electron's own callback, so a codec whose Encoded type differs from its Type has no decoded shape
 // to hand back there. `Schema.Codec` is what makes that a declaration-time error.
-Decision.decidable({
+decidable({
   key: "contents/types-transforming",
   owner: "contents",
   event: Schema.Struct({}),
@@ -361,7 +373,7 @@ Decision.decidable({
 // The same for `event`, which the sentence in the reference covers too: a decidable's event schema
 // describes what a decider is handed, and a codec whose Encoded type differs from its Type describes
 // something no decider would ever see.
-Decision.decidable({
+decidable({
   key: "contents/types-transforming-event",
   owner: "contents",
   // @ts-expect-error A transforming codec does not describe a decoded event either.
@@ -375,7 +387,7 @@ Decision.decidable({
 // `fallback` is `NoInfer`d against `answer`, so a value outside the answer schema cannot quietly
 // widen Answer to admit itself. Without that, this would declare successfully and a registry would
 // answer "nonsense" whenever no decider did.
-Decision.decidable({
+decidable({
   key: "contents/types-nonsense-fallback",
   owner: "contents",
   event: Schema.Struct({}),
@@ -394,14 +406,14 @@ Decision.decidable({
 // The owner is named here rather than left to default, so this stays a test about `Timing` alone:
 // `Decidable`'s fifth parameter defaults to every owner kind, which no install door accepts, so a
 // widened-owner decidable would be refused for the owner reason before the timing one was reached.
-const widened: Decision.Decidable<
+const widened: Decidable<
   { readonly url: string },
   "allow" | "block",
   "sync" | "async",
   "first" | "restrictive",
   "contents"
 > = Sync;
-const asyncOnWidened = Decision.async<{ readonly url: string }, "allow" | "block", never>(() =>
+const asyncOnWidened = decisionAsync<{ readonly url: string }, "allow" | "block", never>(() =>
   Effect.succeed("block"),
 );
 registry.install(
@@ -437,8 +449,8 @@ void Sync;
 // this, since it answers `Allowance` and genuinely approves with "allow". With no `NoInfer`, keeping
 // "allow" here compiles clean and the gate is permanently inert, since nothing installed on
 // `WebContents.Unload` will ever answer "allow".
-const closeGateRegistry = Registry.make({ owner: "contents" });
-CloseGate.make(
+const closeGateRegistry = registryMake({ owner: "contents" });
+closeGateMake(
   () => {},
   closeGateRegistry,
   Sync,
@@ -448,7 +460,7 @@ CloseGate.make(
   // since Sync's own "allow" | "block" answer type is still a valid member of that wider union.
   "nonsense",
 );
-CloseGate.make(
+closeGateMake(
   () => {},
   closeGateRegistry,
   Sync,
@@ -457,7 +469,7 @@ CloseGate.make(
   "allow",
 );
 // A correctly wired gate still type-checks with no cast.
-CloseGate.make(() => {}, closeGateRegistry, Sync, { url: "https://example.test" }, "allow");
+closeGateMake(() => {}, closeGateRegistry, Sync, { url: "https://example.test" }, "allow");
 
 // `NoInfer<Event>` is proven differential, not kept for symmetry with `NoInfer<Answer>` alone: a
 // decidable whose event is a literal union exposes the gap plainly. Without `NoInfer<Event>`,
@@ -468,7 +480,7 @@ CloseGate.make(() => {}, closeGateRegistry, Sync, { url: "https://example.test" 
 // gates with is a plain object, where TypeScript's common-supertype reduction happens to still catch
 // a mismatched shape either way — which is why three attempts at this proof, all with object event
 // types, missed it, and why this pin is a literal union instead.
-const LiteralEvent = Decision.decidable({
+const LiteralEvent = decidable({
   key: "contents/types-literal-event",
   owner: "contents",
   event: Schema.Literals(["opened", "hidden"]),
@@ -477,7 +489,7 @@ const LiteralEvent = Decision.decidable({
   timing: "async",
   composition: "first",
 });
-CloseGate.make(
+closeGateMake(
   () => {},
   closeGateRegistry,
   LiteralEvent,
@@ -488,14 +500,14 @@ CloseGate.make(
   "allow",
 );
 // A correctly wired gate over a literal-typed event still type-checks with no cast.
-CloseGate.make(() => {}, closeGateRegistry, LiteralEvent, "opened", "allow");
+closeGateMake(() => {}, closeGateRegistry, LiteralEvent, "opened", "allow");
 
 // `order`'s element type is `DiscriminantOf<NoInfer<Answer>>`, not a bare `readonly string[]`: a
 // misspelled entry used to compile, construct, and silently rank `Infinity` — never winning, on the
 // composition whose entire purpose is that a denial cannot be lost. Both discriminant shapes are
 // pinned: a bare string-literal answer, and a `kind`-tagged union (Task 5's `Download` shape, three
 // members over a tagged object, the easiest place for a typo to hide).
-const OrderedLiteral = Decision.decidable({
+const OrderedLiteral = decidable({
   key: "contents/types-ordered-literal",
   owner: "contents",
   event: Schema.Struct({}),
@@ -509,7 +521,7 @@ const OrderedLiteral = Decision.decidable({
 });
 void OrderedLiteral;
 
-const OrderedTagged = Decision.decidable({
+const OrderedTagged = decidable({
   key: "contents/types-ordered-tagged",
   owner: "contents",
   event: Schema.Struct({}),
@@ -528,7 +540,7 @@ const OrderedTagged = Decision.decidable({
 void OrderedTagged;
 
 // Both shapes still declare correctly with no cast and no annotation.
-export const orderedLiteralDeclares = Decision.decidable({
+export const orderedLiteralDeclares = decidable({
   key: "contents/types-ordered-literal-ok",
   owner: "contents",
   event: Schema.Struct({}),
@@ -538,7 +550,7 @@ export const orderedLiteralDeclares = Decision.decidable({
   composition: "restrictive",
   order: ["block", "allow"],
 });
-export const orderedTaggedDeclares = Decision.decidable({
+export const orderedTaggedDeclares = decidable({
   key: "contents/types-ordered-tagged-ok",
   owner: "contents",
   event: Schema.Struct({}),
@@ -555,7 +567,7 @@ export const orderedTaggedDeclares = Decision.decidable({
 
 // Task 5: `Registry.make({ fallbacks })`. A per-owner fallback is keyed by the decidable's own
 // identity, not its `key` string, and carries its own `Answer` typed, not funneled through `unknown`.
-const FallbackTarget = Decision.decidable({
+const FallbackTarget = decidable({
   key: "contents/types-fallback-target",
   owner: "contents",
   event: Schema.Struct({}),
@@ -565,7 +577,7 @@ const FallbackTarget = Decision.decidable({
   composition: "restrictive",
   order: ["block", "allow"],
 });
-const OtherFallbackTarget = Decision.decidable({
+const OtherFallbackTarget = decidable({
   key: "contents/types-other-fallback-target",
   owner: "contents",
   event: Schema.Struct({}),
@@ -580,16 +592,16 @@ const OtherFallbackTarget = Decision.decidable({
 });
 
 // A correctly typed override, checked against its own decidable's answer, type-checks with no cast.
-export const fallbackDeclares = Registry.fallback(FallbackTarget, "block");
+export const fallbackDeclares = registryFallback(FallbackTarget, "block");
 
-Registry.fallback(
+registryFallback(
   FallbackTarget,
   // @ts-expect-error "maybe" is not "allow" | "block": a fallback override is checked against its own
   // decidable's answer exactly as `decidable()`'s own `fallback` is, not widened to admit anything.
   "maybe",
 );
 
-Registry.fallback(
+registryFallback(
   OtherFallbackTarget,
   // @ts-expect-error "allow" alone is not OtherFallbackTarget's answer, which is `{ kind: ... }`
   // tagged — a bare string does not satisfy a tagged answer just because another decidable has one.
@@ -598,15 +610,15 @@ Registry.fallback(
 
 // `make`'s `fallbacks` option takes `Fallback` values built only by `Registry.fallback`, never a
 // `ReadonlyMap<string, unknown>` — the shape the brief first proposed and the rulings corrected.
-export const registryWithFallbacks = Registry.make({
+export const registryWithFallbacks = registryMake({
   owner: "contents",
-  fallbacks: [Registry.fallback(FallbackTarget, "block"), fallbackDeclares],
+  fallbacks: [registryFallback(FallbackTarget, "block"), fallbackDeclares],
 });
 
 const fabricatedFallback = {
   apply: (overrides: WeakMap<object, unknown>) => overrides.set(FallbackTarget, "block"),
 };
-Registry.make({
+registryMake({
   owner: "contents",
   // @ts-expect-error A fallbacks entry must be built by Registry.fallback; even a hand-built object
   // in Fallback's exact real shape ({ apply }) cannot satisfy it, because the brand only `fallback`
@@ -616,16 +628,16 @@ Registry.make({
 
 // Task 7b: `owner` is the one option `make` requires. A registry that did not know its own owner
 // could not refuse another owner's decidable, so there is no argument-free form left.
-export const registryWithOnlyAnOwner = Registry.make({ owner: "contents" });
+export const registryWithOnlyAnOwner = registryMake({ owner: "contents" });
 // @ts-expect-error A registry must say which owner it decides for.
-Registry.make();
+registryMake();
 // @ts-expect-error ... and an owner kind that does not exist is not one.
-Registry.make({ owner: "windo" });
+registryMake({ owner: "windo" });
 
 // Task 7a: `failure` is checked against `answer` exactly as `fallback` is — same `NoInfer` idiom,
 // same hazard. Without it a `failure` outside the answer schema would widen `Answer` to admit itself
 // and a broken decider would contribute something no decider could ever answer.
-Decision.decidable({
+decidable({
   key: "contents/types-nonsense-failure",
   owner: "contents",
   event: Schema.Struct({}),
@@ -642,11 +654,11 @@ Decision.decidable({
 // `headers` answers rank equal under `restrictive`, so one feature's headers would vanish — but no
 // request decidable is declared here or in `Decidables.ts`; this is a test fixture, and Task 7c
 // declares the real ones.
-const ResponseHeaders = Decision.decidable({
+const ResponseHeaders = decidable({
   key: "contents/types-response-headers",
   owner: "contents",
-  event: WebRequest.Response,
-  answer: WebRequest.ResponseDecision,
+  event: Response,
+  answer: ResponseDecision,
   fallback: { kind: "allow" },
   failure: { kind: "block" },
   timing: "async",
@@ -661,17 +673,17 @@ const ResponseHeaders = Decision.decidable({
         ? {
             ...event,
             headers: answer.headers,
-            ...(answer.statusLine === undefined ? {} : { statusLine: answer.statusLine }),
+            ...(answer.statusLine === undefined ? null : { statusLine: answer.statusLine }),
           }
         : event,
   },
 });
 
-Decision.decidable({
+decidable({
   key: "contents/types-misspelled-advance",
   owner: "contents",
-  event: WebRequest.Response,
-  answer: WebRequest.ResponseDecision,
+  event: Response,
+  answer: ResponseDecision,
   fallback: { kind: "allow" },
   timing: "async",
   composition: "chain",
@@ -684,11 +696,11 @@ Decision.decidable({
   },
 });
 
-Decision.decidable({
+decidable({
   key: "contents/types-misspelled-stop",
   owner: "contents",
-  event: WebRequest.Response,
-  answer: WebRequest.ResponseDecision,
+  event: Response,
+  answer: ResponseDecision,
   fallback: { kind: "allow" },
   timing: "async",
   composition: "chain",
@@ -698,36 +710,35 @@ Decision.decidable({
   chain: { stop: ["blcok"], advance: (event) => event },
 });
 
-const chainRegistry = Registry.make({ owner: "contents" });
+const chainRegistry = registryMake({ owner: "contents" });
 
 // An owner installs on any composition: `decide`, `install` and `installOne` all name `Composition`
 // explicitly, which is what lets a chain decidable's entries reach the same hook-counting door.
 export const removeOnChain = chainRegistry.install(
   ResponseHeaders,
-  Decision.async(() => Effect.succeed({ kind: "block" as const })),
+  decisionAsync(() => Effect.succeed({ kind: "block" as const })),
 );
 export const decideOnChain: Effect.Effect<void, SewedError, MainContext | Scope.Scope> =
-  Registry.decide(chainRegistry, { isClosed: () => false })(
+  registryDecide(chainRegistry, { isClosed: () => false })(
     ResponseHeaders,
-    Decision.async(() => Effect.succeed({ kind: "block" as const })),
+    decisionAsync(() => Effect.succeed({ kind: "block" as const })),
   );
 export const ownerDecidesOnChain: Effect.Effect<void, SewedError, MainContext | Scope.Scope> =
   owner.decide(
     ResponseHeaders,
-    Decision.async(() => Effect.succeed({ kind: "block" as const })),
+    decisionAsync(() => Effect.succeed({ kind: "block" as const })),
   );
-export const hookOnChain = Registry.hook(ResponseHeaders, {
+export const hookOnChain = hook(ResponseHeaders, {
   attach: () => {},
   detach: () => {},
 });
 
-declare const response: WebRequest.Response;
+declare const response: Response;
 
 // A chain resolves to an outcome, and it narrows: `stopped` carries the answer that ended it,
 // `completed` the folded event — which is the stage's own event type, not a widened one.
-export const chainOutcome: Effect.Effect<
-  Decision.ChainOutcome<WebRequest.Response, WebRequest.ResponseDecision>
-> = chainRegistry.resolveChain(ResponseHeaders, response);
+export const chainOutcome: Effect.Effect<ChainOutcome<Response, ResponseDecision>> =
+  chainRegistry.resolveChain(ResponseHeaders, response);
 export const foldedEvent = Effect.map(chainOutcome, (outcome) =>
   outcome.kind === "stopped" ? outcome.answer.kind : outcome.event.statusLine,
 );
@@ -744,12 +755,12 @@ chainRegistry.resolveSync(
   ResponseHeaders,
   response,
 );
-Registry.fallback(
+registryFallback(
   // @ts-expect-error A chain has no ranking for a fallback override to sit in.
   ResponseHeaders,
   { kind: "allow" },
 );
-CloseGate.make(
+closeGateMake(
   () => {},
   chainRegistry,
   // @ts-expect-error A close gate compares one resolved answer; a chain produces an outcome.
@@ -769,14 +780,15 @@ chainRegistry.resolveChain(
 // registry resolution now (`internal/WebContents.ts`, `internal/GuestView.ts`), which already treats
 // a decider that throws, suspends, or answers off-schema as a failure and contributes the fallback —
 // the same guarantee `deciderSync` used to give by wrapping a caller's Effect-returning function.
+const contentsDownloads = await import("../src/internal/ContentsDownloads.ts");
 // @ts-expect-error deciderSync no longer exists.
-ContentsDownloads.deciderSync;
+void contentsDownloads.deciderSync;
 
 // Task 7b: a decidable names the owner that resolves it, so a decider for it installs on that owner
 // and nowhere else. Every decidable above belongs to a web contents; this one belongs to a window,
 // which is exactly the pairing the hole was found in — a window's close guard installed on the
 // window's own web contents, where it registers, is never consulted, and lets the window close.
-const WindowOwned = Decision.decidable({
+const WindowOwned = decidable({
   key: "window/types-close",
   owner: "window",
   event: Schema.Struct({ windowId: Schema.String }),
@@ -792,29 +804,29 @@ const WindowOwned = Decision.decidable({
 registry.install(
   // @ts-expect-error A window's decidable does not install on a web contents' registry.
   WindowOwned,
-  Decision.sync(() => "deny"),
+  sync(() => "deny"),
 );
 registry.installOne(
   // @ts-expect-error ... nor through installOne.
   WindowOwned,
-  Decision.sync(() => "deny"),
+  sync(() => "deny"),
   Context.empty(),
 );
 decide(
   // @ts-expect-error ... nor through the decide an owner publishes.
   WindowOwned,
-  Decision.sync(() => "deny"),
+  sync(() => "deny"),
 );
 owner.decide(
   // @ts-expect-error ... nor through the Owner shape itself, which is the spelling
   // `contents.decide(Decidables.Window.Close, …)` used to compile into.
   WindowOwned,
-  Decision.sync(() => "deny"),
+  sync(() => "deny"),
 );
 
 // An owner kind that does not exist is TS2820 at the declaration — "Did you mean '"window"'?" —
 // rather than a decidable no owner could ever install on.
-Decision.decidable({
+decidable({
   key: "window/types-misspelled-owner",
   // @ts-expect-error "windo" is not an OwnerKind.
   owner: "windo",
@@ -829,7 +841,7 @@ Decision.decidable({
 // `Registry.make` construction sites the unit suite cannot import: an owner whose handle declares
 // one kind and whose registry was built with another does not type-check.
 // @ts-expect-error A web contents' registry does not publish a window's decide.
-export const publishedAsAWindow: Decision.Owner<"window"> = { decide };
+export const publishedAsAWindow: Owner<"window"> = { decide };
 
 // Task 7c, carried from Task 7b's re-review: `Resolver<O>` used to carry `O` on `owner` alone, so
 // it constrained which *registry* a consumer accepted and said nothing about which decidable it
@@ -848,8 +860,8 @@ registry.resolveSync(
 // `Decidable`'s fifth parameter still defaults to every owner kind, and that default is still
 // load-bearing: each internal below means "any decidable, whoever owns it" and takes this window's
 // decidable with no edit and no type argument.
-export const fallbackForForeign = Registry.fallback(WindowOwned, "deny");
-export const hookForForeign = Registry.hook(WindowOwned, { attach: () => {}, detach: () => {} });
+export const fallbackForForeign = registryFallback(WindowOwned, "deny");
+export const hookForForeign = hook(WindowOwned, { attach: () => {}, detach: () => {} });
 
 // A helper that only *consults* a registry is a different matter, and this pin used to point the
 // wrong way. `CloseGate.make` resolves its decidable against the registry it is given, inside a
@@ -858,7 +870,7 @@ export const hookForForeign = Registry.hook(WindowOwned, { attach: () => {}, det
 // which a foreign decidable could reach a resolution at all. Each consult-only internal names the
 // owner kind it consults now, so the pairing is a compile error rather than a positively pinned
 // configuration.
-CloseGate.make(
+closeGateMake(
   () => {},
   closeGateRegistry,
   // @ts-expect-error A window's decidable cannot be gated against a web contents' registry.
@@ -867,8 +879,8 @@ CloseGate.make(
   "allow",
 );
 // The right pairing still compiles with nothing annotated — no call site gains a type argument.
-const windowRegistry = Registry.make({ owner: "window" });
-export const gateForItsOwnOwner = CloseGate.make(
+const windowRegistry = registryMake({ owner: "window" });
+export const gateForItsOwnOwner = closeGateMake(
   () => {},
   windowRegistry,
   WindowOwned,
@@ -877,9 +889,9 @@ export const gateForItsOwnOwner = CloseGate.make(
 );
 // `Registry.Resolver` names the kind it resolves for, so a registry of another owner is refused
 // where one is asked for — the erasure that used to make the pairing above compile.
-export const resolverForItsOwnOwner: Registry.Resolver<"window"> = windowRegistry;
+export const resolverForItsOwnOwner: Resolver<"window"> = windowRegistry;
 // @ts-expect-error A web contents' registry is not a window's resolver.
-export const resolverForAnother: Registry.Resolver<"window"> = registry;
+export const resolverForAnother: Resolver<"window"> = registry;
 
 // Task 7c fix round 2 (N1): `internal/RequestStages.ts` derives its request-stage keys from the
 // catalog and annotates its own table as a mapped type over them, so a fourth `owner: "requests"`
@@ -888,10 +900,7 @@ export const resolverForAnother: Registry.Resolver<"window"> = registry;
 // `Record<string, …>` compiles and runs identically. `keyof` can, so this asserts the table's own
 // keys are exactly the derived union — bound to the module, not to a copy of its spelling.
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-export const tableCoversEveryRequestStage: Exact<
-  keyof RequestStages.StageTable,
-  RequestStages.RequestStageKey
-> = true;
+export const tableCoversEveryRequestStage: Exact<keyof StageTable, RequestStageKey> = true;
 // And the union is derived rather than written: a session's own decidable is not one of its keys.
 // @ts-expect-error `Preconnect` is owned by "session", so it is not a request stage.
-export const preconnectIsNotAStage: RequestStages.RequestStageKey = "Preconnect";
+export const preconnectIsNotAStage: RequestStageKey = "Preconnect";

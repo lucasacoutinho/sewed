@@ -5,8 +5,9 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding, ClientContext, Diagnostics, SewedError } from "../lib/index.js";
 import { makeOwner } from "../lib/Binding.js";
 import { scopedConnection, server } from "../lib/Runtime.js";
-import { pair, type Connection } from "../lib/internal/Transport.js";
-import * as Testing from "../lib/Testing.js";
+import { pair } from "../lib/internal/Transport.js";
+import type { Connection } from "../lib/internal/Transport.js";
+import { main } from "../lib/Testing.js";
 import { waitUntil } from "./wait.ts";
 
 const Protocol = RpcGroup.make(
@@ -21,7 +22,7 @@ const owner = Effect.gen(function* () {
   const runtime = yield* server(Protocol, { ownerId: "shared-owner" }).pipe(
     Effect.provideContext(services),
   );
-  const accepted: Connection[] = [];
+  const accepted: Array<Connection> = [];
   const handle = makeOwner(
     "shared-owner",
     Protocol,
@@ -42,7 +43,7 @@ const echo = (client: Binding.Client<RpcGroup.Rpcs<typeof Protocol>>, value: str
   Effect.scoped(client.echo({ value }));
 
 for (const budget of [4, 16, 2048]) {
-  test(`concurrent first callers share one connection with scheduler budget ${budget}`, async () => {
+  void test(`concurrent first callers share one connection with scheduler budget ${budget}`, async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -56,9 +57,7 @@ for (const budget of [4, 16, 2048]) {
             assert.deepEqual(results, values);
             assert.equal(accepted.length, 1);
           }).pipe(
-            Effect.provide(
-              Layer.provideMerge(Binding.layer([Binding.to(Service, handle)]), Testing.main),
-            ),
+            Effect.provide(Layer.provideMerge(Binding.layer([Binding.to(Service, handle)]), main)),
           );
         }),
       ).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, budget)),
@@ -66,7 +65,7 @@ for (const budget of [4, 16, 2048]) {
   });
 }
 
-test("a shared deferred client reuses one connection per slot", async () => {
+void test("a shared deferred client reuses one connection per slot", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -86,16 +85,14 @@ test("a shared deferred client reuses one connection per slot", async () => {
           assert.equal(clients[0], clients[1]);
           assert.notEqual(clients[2], clients[3]);
         }).pipe(
-          Effect.provide(
-            Layer.provideMerge(Binding.layer([Binding.to(Service, handle)]), Testing.main),
-          ),
+          Effect.provide(Layer.provideMerge(Binding.layer([Binding.to(Service, handle)]), main)),
         );
       }),
     ),
   );
 });
 
-test("a shared deferred client replaces a lost connection on its next operation", async () => {
+void test("a shared deferred client replaces a lost connection on its next operation", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -108,16 +105,14 @@ test("a shared deferred client replaces a lost connection on its next operation"
           assert.equal(yield* echo(shared, "b"), "b");
           assert.equal(accepted.length, 2);
         }).pipe(
-          Effect.provide(
-            Layer.provideMerge(Binding.layer([Binding.to(Service, handle)]), Testing.main),
-          ),
+          Effect.provide(Layer.provideMerge(Binding.layer([Binding.to(Service, handle)]), main)),
         );
       }),
     ),
   );
 });
 
-test("a shared deferred client fails after its runtime closes", async () => {
+void test("a shared deferred client fails after its runtime closes", async () => {
   const shared = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -127,9 +122,7 @@ test("a shared deferred client fails after its runtime closes", async () => {
           assert.equal(yield* echo(client, "a"), "a");
           return client;
         }).pipe(
-          Effect.provide(
-            Layer.provideMerge(Binding.layer([Binding.to(Service, handle)]), Testing.main),
-          ),
+          Effect.provide(Layer.provideMerge(Binding.layer([Binding.to(Service, handle)]), main)),
         );
       }),
     ),
@@ -137,7 +130,7 @@ test("a shared deferred client fails after its runtime closes", async () => {
   const failure = await Effect.runPromise(
     Effect.scoped(
       Effect.flip(shared.echo({ value: "late" })).pipe(
-        Effect.provide(Layer.provideMerge(Binding.layer([]), Testing.main)),
+        Effect.provide(Layer.provideMerge(Binding.layer([]), main)),
       ),
     ),
   );
@@ -200,14 +193,14 @@ const overGated = <A, E>(
           return yield* use(shared, gated);
         }).pipe(
           Effect.provide(
-            Layer.provideMerge(Binding.layer([Binding.to(Service, gated.handle)]), Testing.main),
+            Layer.provideMerge(Binding.layer([Binding.to(Service, gated.handle)]), main),
           ),
         );
       }),
     ),
   );
 
-test("a shared client's build outlives its first caller being interrupted", async () => {
+void test("a shared client's build outlives its first caller being interrupted", async () => {
   const result = await overGated({}, (shared, { gate, counts }) =>
     Effect.gen(function* () {
       const first = yield* echo(shared, "first").pipe(Effect.forkScoped);
@@ -224,7 +217,7 @@ test("a shared client's build outlives its first caller being interrupted", asyn
   assert.deepEqual(result.counts, { started: 1, connected: 1 });
 });
 
-test("cancelling half the callers during shared setup preserves one build for the rest", async () => {
+void test("cancelling half the callers during shared setup preserves one build for the rest", async () => {
   await overGated({}, (shared, { gate, counts }) =>
     Effect.gen(function* () {
       const values = Array.from({ length: 16 }, (_, index) => String(index));
@@ -243,7 +236,7 @@ test("cancelling half the callers during shared setup preserves one build for th
   );
 });
 
-test("closing a runtime during shared setup settles every caller without opening a connection", async () => {
+void test("closing a runtime during shared setup settles every caller without opening a connection", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -274,13 +267,13 @@ test("closing a runtime during shared setup settles every caller without opening
           assert.ok(late instanceof SewedError);
           assert.equal(late.code, "Closed");
           assert.deepEqual(gated.counts, { started: 1, connected: 0 });
-        }).pipe(Effect.provideService(ClientContext, context), Effect.provide(Testing.main));
+        }).pipe(Effect.provideService(ClientContext, context), Effect.provide(main));
       }),
     ),
   );
 });
 
-test("a failed shared build evicts its entry, and the next call builds again", async () => {
+void test("a failed shared build evicts its entry, and the next call builds again", async () => {
   const result = await overGated({ failures: 1 }, (shared, { gate, counts }) =>
     Effect.gen(function* () {
       yield* Deferred.succeed(gate, undefined);
@@ -294,7 +287,7 @@ test("a failed shared build evicts its entry, and the next call builds again", a
   assert.deepEqual(result.counts, { started: 2, connected: 1 });
 });
 
-test("two first callers on one slot share one build", async () => {
+void test("two first callers on one slot share one build", async () => {
   const result = await overGated({}, (shared, { gate, counts }) =>
     Effect.gen(function* () {
       const a = yield* echo(shared, "a").pipe(Effect.forkScoped);

@@ -1,34 +1,41 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { Session } from "electron";
 import { Effect, Exit, Scope } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
-import * as Testing from "../src/Testing.ts";
-import * as Native from "../src/internal/Session.ts";
+import { Session as DecidablesSession } from "../src/Decidables.ts";
+import { sync, async as decisionAsync } from "../src/Decision.ts";
+import { main } from "../src/Testing.ts";
+import { fromNative } from "../src/internal/Session.ts";
+import { sessionDouble } from "./electron-doubles.ts";
+
+type CheckDetails = Electron.PermissionCheckHandlerHandlerDetails;
+type RequestDetails = Electron.PermissionRequest &
+  Pick<Electron.MediaAccessPermissionRequest, "mediaTypes">;
+type DeviceDetails = Pick<Electron.DevicePermissionHandlerHandlerDetails, "origin" | "deviceType">;
+type CertificateRequest = {
+  hostname: string;
+  certificate: Pick<
+    Electron.Certificate,
+    "fingerprint" | "subjectName" | "issuerName" | "validStart" | "validExpiry"
+  >;
+};
+type MediaRequest = Omit<Electron.DisplayMediaRequestHandlerHandlerRequest, "frame">;
 
 type PermissionCheckHandler = (
   contents: unknown,
   permission: string,
   origin: string | undefined,
-  details: Record<string, unknown>,
+  details: CheckDetails,
 ) => boolean;
 type PermissionRequestHandler = (
   contents: unknown,
   permission: string,
   callback: (granted: boolean) => void,
-  details: Record<string, unknown>,
+  details: RequestDetails,
 ) => void;
-type DeviceHandler = (details: Record<string, unknown>) => boolean;
-type CertificateHandler = (
-  request: Record<string, unknown>,
-  callback: (result: number) => void,
-) => void;
-type DisplayMediaHandler = (
-  request: Record<string, unknown>,
-  callback: (streams: unknown) => void,
-) => void;
+type DeviceHandler = (details: DeviceDetails) => boolean;
+type CertificateHandler = (request: CertificateRequest, callback: (result: number) => void) => void;
+type DisplayMediaHandler = (request: MediaRequest, callback: (streams: unknown) => void) => void;
 
 /**
  * A structural session: `internal/Session.ts` reads these members structurally at `fromNative`,
@@ -68,13 +75,10 @@ const fakeSession = () => {
     getURL: () => "https://example.com/",
   };
   return {
-    // Test-only bridge: `internal/Session.ts` reads `native`'s members structurally, and Electron's
-    // own `Session` class is not loadable in Node — the cast is owned once here, the way
-    // `test/fake-session.ts`'s own fake owns its cast, rather than repeated at every call site.
-    native: emitter as unknown as Session,
+    native: sessionDouble(emitter),
     hasCertificateProc: () => certificateVerify !== undefined,
     hasDisplayMediaHandler: () => displayMediaRequest !== undefined,
-    checkPermission: (permission: string, overrides: Record<string, unknown> = {}) => {
+    checkPermission: (permission: string, overrides: Partial<CheckDetails> = {}) => {
       assert.ok(permissionCheck !== undefined, "no permission check handler installed");
       return permissionCheck(contents, permission, "https://example.com", {
         isMainFrame: true,
@@ -91,7 +95,7 @@ const fakeSession = () => {
       rawContents: { isDestroyed: () => boolean; getURL: () => string } | null,
       permission: string,
       origin: string | undefined,
-      details: Record<string, unknown>,
+      details: CheckDetails,
     ) => {
       assert.ok(permissionCheck !== undefined, "no permission check handler installed");
       return permissionCheck(rawContents, permission, origin, details);
@@ -103,7 +107,7 @@ const fakeSession = () => {
      * handler's `PermissionCheckHandlerHandlerDetails` — the one place `mediaTypes` (plural) is
      * reachable at all, as opposed to `checkPermission`'s singular `mediaType`.
      */
-    requestPermission: (permission: string, overrides: Record<string, unknown> = {}) => {
+    requestPermission: (permission: string, overrides: Partial<RequestDetails> = {}) => {
       const handler = permissionRequest;
       assert.ok(handler !== undefined, "no permission request handler installed");
       return new Promise<boolean>((resolve) => {
@@ -114,9 +118,9 @@ const fakeSession = () => {
         });
       });
     },
-    checkDevice: (deviceType: string, overrides: Record<string, unknown> = {}) => {
+    checkDevice: (deviceType: DeviceDetails["deviceType"]) => {
       assert.ok(deviceCheck !== undefined, "no device permission handler installed");
-      return deviceCheck({ deviceType, origin: "https://example.com", ...overrides });
+      return deviceCheck({ deviceType, origin: "https://example.com" });
     },
     preconnect: (preconnectUrl = "https://example.com/") => {
       const state = { prevented: false };
@@ -128,7 +132,7 @@ const fakeSession = () => {
       );
       return state.prevented;
     },
-    verifyCertificate: (overrides: Record<string, unknown> = {}) =>
+    verifyCertificate: () =>
       new Promise<number>((resolve) => {
         assert.ok(certificateVerify !== undefined, "no certificate verify proc installed");
         certificateVerify(
@@ -141,12 +145,11 @@ const fakeSession = () => {
               validStart: 0,
               validExpiry: 1_000_000,
             },
-            ...overrides,
           },
           resolve,
         );
       }),
-    requestDisplayMedia: (overrides: Record<string, unknown> = {}) =>
+    requestDisplayMedia: () =>
       new Promise<unknown>((resolve) => {
         assert.ok(displayMediaRequest !== undefined, "no display media handler installed");
         displayMediaRequest(
@@ -155,7 +158,6 @@ const fakeSession = () => {
             videoRequested: true,
             audioRequested: false,
             userGesture: true,
-            ...overrides,
           },
           resolve,
         );
@@ -163,9 +165,9 @@ const fakeSession = () => {
   };
 };
 
-test("with no decider installed, a permission check denies and a preconnect is allowed", () => {
+void test("with no decider installed, a permission check denies and a preconnect is allowed", () => {
   const fake = fakeSession();
-  Native.fromNative(fake.native);
+  fromNative(fake.native);
   assert.equal(
     fake.checkPermission("notifications"),
     false,
@@ -178,19 +180,19 @@ test("with no decider installed, a permission check denies and a preconnect is a
   );
 });
 
-test("two permission deciders compose restrictively, so neither can widen the other's denial", async () => {
+void test("two permission deciders compose restrictively, so neither can widen the other's denial", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(() => "allow"),
+          DecidablesSession.Permission,
+          sync(() => "allow"),
         );
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(() => "deny"),
+          DecidablesSession.Permission,
+          sync(() => "deny"),
         );
         assert.equal(
           fake.checkPermission("notifications"),
@@ -198,39 +200,42 @@ test("two permission deciders compose restrictively, so neither can widen the ot
           "a denial from one decider must not be widened by an allow from another",
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("device access (hid, serial, usb) resolves through the same Permission decidable, keyed by the requesting origin", async () => {
+void test("device access (hid, serial, usb) resolves through the same Permission decidable, keyed by the requesting origin", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   assert.equal(fake.checkDevice("hid"), false, "with no decider, device access denies too");
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(({ name }) => (name === "hid" ? "allow" : "deny")),
+          DecidablesSession.Permission,
+          sync(({ name }) => (name === "hid" ? "allow" : "deny")),
         );
         assert.equal(fake.checkDevice("hid"), true);
         assert.equal(fake.checkDevice("serial"), false);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("a device check and a permission check for the same origin reach a decider distinguishably", async () => {
+const grantsToDocument = (event: { readonly document: string | null }) =>
+  event.document === "https://example.com/";
+
+void test("a device check and a permission check for the same origin reach a decider distinguishably", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const seen: Array<{ readonly origin: string | null; readonly document: string | null }> =
           [];
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(({ origin, document }) => {
+          DecidablesSession.Permission,
+          sync(({ origin, document }) => {
             seen.push({ origin, document });
             return "allow";
           }),
@@ -243,18 +248,16 @@ test("a device check and a permission check for the same origin reach a decider 
         ]);
         // The natural document-scoped grant a decider would write for the permission case must not
         // also match the device case: a document is never `null`, and `null` is never a document.
-        const grantsToDocument = (event: { readonly document: string | null }) =>
-          event.document === "https://example.com/";
         assert.equal(grantsToDocument(seen[0] ?? { document: null }), true);
         assert.equal(grantsToDocument(seen[1] ?? { document: null }), false);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("an opaque origin reaches a decider as null", async () => {
+void test("an opaque origin reaches a decider as null", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const fileContents = { isDestroyed: () => false, getURL: () => "file:///renderer.html" };
   await Effect.runPromise(
     Effect.scoped(
@@ -262,8 +265,8 @@ test("an opaque origin reaches a decider as null", async () => {
         const seen: Array<{ readonly origin: string | null; readonly document: string | null }> =
           [];
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(({ origin, document }) => {
+          DecidablesSession.Permission,
+          sync(({ origin, document }) => {
             seen.push({ origin, document });
             return "deny";
           }),
@@ -278,13 +281,13 @@ test("an opaque origin reaches a decider as null", async () => {
         });
         assert.deepEqual(seen, [{ origin: null, document: "file:///renderer.html" }]);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("two file documents are distinguishable by document and not by origin", async () => {
+void test("two file documents are distinguishable by document and not by origin", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const rendererContents = { isDestroyed: () => false, getURL: () => "file:///renderer.html" };
   const attackerContents = { isDestroyed: () => false, getURL: () => "file:///tmp/attacker.html" };
   await Effect.runPromise(
@@ -293,8 +296,8 @@ test("two file documents are distinguishable by document and not by origin", asy
         const seen: Array<{ readonly origin: string | null; readonly document: string | null }> =
           [];
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(({ origin, document }) => {
+          DecidablesSession.Permission,
+          sync(({ origin, document }) => {
             seen.push({ origin, document });
             return "deny";
           }),
@@ -322,13 +325,13 @@ test("two file documents are distinguishable by document and not by origin", asy
           "the documents remain distinct, so a decider must key an opaque document by document",
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("the hard gates deny before any decider runs, even with an always-allow decider installed", async (t) => {
+void test("the hard gates deny before any decider runs, even with an always-allow decider installed", async (t) => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const liveContents = { isDestroyed: () => false, getURL: () => "https://example.com/" };
   const destroyedContents = { isDestroyed: () => true, getURL: () => "https://example.com/" };
   const unparseableContents = { isDestroyed: () => false, getURL: () => "not a valid url" };
@@ -339,13 +342,13 @@ test("the hard gates deny before any decider runs, even with an always-allow dec
   await Effect.runPromise(
     handle
       .decide(
-        Decidables.Session.Permission,
-        Decision.sync(() => {
+        DecidablesSession.Permission,
+        sync(() => {
           consulted += 1;
           return "allow";
         }),
       )
-      .pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+      .pipe(Scope.provide(scope), Effect.provide(main)),
   );
   const cases: ReadonlyArray<readonly [string, () => boolean]> = [
     [
@@ -406,25 +409,25 @@ test("the hard gates deny before any decider runs, even with an always-allow dec
   await Effect.runPromise(Scope.close(scope, Exit.void));
 });
 
-test("a preconnect decider that denies prevents the connection", async () => {
+void test("a preconnect decider that denies prevents the connection", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.Preconnect,
-          Decision.sync(() => "deny"),
+          DecidablesSession.Preconnect,
+          sync(() => "deny"),
         );
         assert.equal(fake.preconnect(), true);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("the certificate proc and the display-media handler exist only while a decider does", async () => {
+void test("the certificate proc and the display-media handler exist only while a decider does", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   assert.equal(
     fake.hasCertificateProc(),
     false,
@@ -439,12 +442,12 @@ test("the certificate proc and the display-media handler exist only while a deci
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.Certificate,
-          Decision.async(() => Effect.succeed("system" as const)),
+          DecidablesSession.Certificate,
+          decisionAsync(() => Effect.succeed("system" as const)),
         );
         yield* handle.decide(
-          Decidables.Session.DisplayMedia,
-          Decision.async(() => Effect.succeed({ kind: "deny" } as const)),
+          DecidablesSession.DisplayMedia,
+          decisionAsync(() => Effect.succeed({ kind: "deny" } as const)),
         );
         assert.equal(fake.hasCertificateProc(), true, "a scoped decide calls it with a function");
         assert.equal(
@@ -453,26 +456,26 @@ test("the certificate proc and the display-media handler exist only while a deci
           "a scoped decide calls it with a function",
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.equal(fake.hasCertificateProc(), false, "closing that scope calls it with null");
   assert.equal(fake.hasDisplayMediaHandler(), false, "closing that scope calls it with null");
 });
 
-test("a certificate decider answering trust or reject maps onto setCertificateVerifyProc's numeric callback, and no answer keeps Chromium's system verdict", async () => {
+void test("a certificate decider answering trust or reject maps onto setCertificateVerifyProc's numeric callback, and no answer keeps Chromium's system verdict", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const verifyWith = (answer: "trust" | "reject") =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           yield* handle.decide(
-            Decidables.Session.Certificate,
-            Decision.async(() => Effect.succeed(answer)),
+            DecidablesSession.Certificate,
+            decisionAsync(() => Effect.succeed(answer)),
           );
           return yield* Effect.promise(() => fake.verifyCertificate());
         }),
-      ).pipe(Effect.provide(Testing.main)),
+      ).pipe(Effect.provide(main)),
     );
   assert.equal(await verifyWith("trust"), 0, 'preserving internal/Session.ts:122-128\'s "0 trust"');
   assert.equal(await verifyWith("reject"), -2, 'preserving its "-2 reject"');
@@ -482,19 +485,19 @@ test("a certificate decider answering trust or reject maps onto setCertificateVe
         // With a decider installed but answering neither "trust" nor "reject", the numeric mapping
         // still keeps Chromium's own verdict ("system" -> -3) — the decidable's own contract.
         yield* handle.decide(
-          Decidables.Session.Certificate,
-          Decision.async(() => Effect.succeed("system" as const)),
+          DecidablesSession.Certificate,
+          decisionAsync(() => Effect.succeed("system" as const)),
         );
         const result = yield* Effect.promise(() => fake.verifyCertificate());
         assert.equal(result, -3, 'preserving its "-3 system"');
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("a crashing certificate decider rejects", async () => {
+void test("a crashing certificate decider rejects", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -503,63 +506,63 @@ test("a crashing certificate decider rejects", async () => {
         // which would hand Chromium back a certificate the pin exists to refuse: a broken pin must
         // not silently become no pin.
         yield* handle.decide(
-          Decidables.Session.Certificate,
-          Decision.async(() => Effect.die(new Error("fingerprint pin boom"))),
+          DecidablesSession.Certificate,
+          decisionAsync(() => Effect.die(new Error("fingerprint pin boom"))),
         );
         return yield* Effect.promise(() => fake.verifyCertificate());
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.equal(result, -2, "a broken pin rejects rather than deferring to Chromium");
 });
 
-test("a crashing preconnect decider denies the preconnect", async () => {
+void test("a crashing preconnect decider denies the preconnect", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         // `Session.Preconnect`'s fallback allows — a session's previous default — but its declared
         // failure denies: a broken decider costs latency, not safety.
         yield* handle.decide(
-          Decidables.Session.Preconnect,
-          Decision.sync((): "deny" => {
+          DecidablesSession.Preconnect,
+          sync((): "deny" => {
             throw new Error("preconnect decider boom");
           }),
         );
         assert.equal(fake.preconnect(), true);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("a display-media decider that fails is denied, preserving internal/DisplayMedia.ts:41-45's own fallback-to-deny", async () => {
+void test("a display-media decider that fails is denied, preserving internal/DisplayMedia.ts:41-45's own fallback-to-deny", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.DisplayMedia,
-          Decision.async(() => Effect.die(new Error("display media decider boom"))),
+          DecidablesSession.DisplayMedia,
+          decisionAsync(() => Effect.die(new Error("display media decider boom"))),
         );
         return yield* Effect.promise(() => fake.requestDisplayMedia());
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.deepEqual(result, {}, "a denied request receives no streams");
 });
 
-test("the request handler's mediaTypes array reaches the decider as its own event field", async () => {
+void test("the request handler's mediaTypes array reaches the decider as its own event field", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const seen: (readonly ("audio" | "video")[])[] = [];
+  const handle = fromNative(fake.native);
+  const seen: Array<ReadonlyArray<"audio" | "video">> = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(({ mediaTypes }) => {
+          DecidablesSession.Permission,
+          sync(({ mediaTypes }) => {
             seen.push(mediaTypes);
             return "allow";
           }),
@@ -568,42 +571,42 @@ test("the request handler's mediaTypes array reaches the decider as its own even
           fake.requestPermission("media", { mediaTypes: ["audio", "video"] }),
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.deepEqual(seen, [["audio", "video"]]);
 });
 
-test("the check handler's singular mediaType reaches the decider as a one-element mediaTypes list", async () => {
+void test("the check handler's singular mediaType reaches the decider as a one-element mediaTypes list", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const seen: (readonly ("audio" | "video")[])[] = [];
+  const handle = fromNative(fake.native);
+  const seen: Array<ReadonlyArray<"audio" | "video">> = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(({ mediaTypes }) => {
+          DecidablesSession.Permission,
+          sync(({ mediaTypes }) => {
             seen.push(mediaTypes);
             return "allow";
           }),
         );
         fake.checkPermission("media", { mediaType: "audio" });
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.deepEqual(seen, [["audio"]]);
 });
 
-test("an unknown media check and a non-media permission both carry an empty mediaTypes list", async () => {
+void test("an unknown media check and a non-media permission both carry an empty mediaTypes list", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const seen: (readonly ("audio" | "video")[])[] = [];
+  const handle = fromNative(fake.native);
+  const seen: Array<ReadonlyArray<"audio" | "video">> = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(({ mediaTypes }) => {
+          DecidablesSession.Permission,
+          sync(({ mediaTypes }) => {
             seen.push(mediaTypes);
             return "allow";
           }),
@@ -611,28 +614,28 @@ test("an unknown media check and a non-media permission both carry an empty medi
         fake.checkPermission("media", { mediaType: "unknown" });
         fake.checkPermission("notifications");
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.deepEqual(seen, [[], []]);
 });
 
-test("a device check's mediaTypes is always empty", async () => {
+void test("a device check's mediaTypes is always empty", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const seen: (readonly ("audio" | "video")[])[] = [];
+  const handle = fromNative(fake.native);
+  const seen: Array<ReadonlyArray<"audio" | "video">> = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.Permission,
-          Decision.sync(({ mediaTypes }) => {
+          DecidablesSession.Permission,
+          sync(({ mediaTypes }) => {
             seen.push(mediaTypes);
             return "allow";
           }),
         );
         fake.checkDevice("hid");
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.deepEqual(seen, [[]]);
 });

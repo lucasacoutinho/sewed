@@ -2,13 +2,18 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import type { Session } from "electron";
 import { Context, Effect, Exit, Scope } from "effect";
 import { HttpServerResponse } from "effect/http";
 import type { MainContext } from "../src/RuntimeContext.ts";
-import * as Testing from "../src/Testing.ts";
-import * as Native from "../src/internal/Session.ts";
-import * as Protocol from "../src/internal/Protocol.ts";
+import { main } from "../src/Testing.ts";
+import { fromNative } from "../src/internal/Session.ts";
+import type { Handle } from "../src/internal/Session.ts";
+import {
+  scheme as protocolScheme,
+  handle as protocolHandle,
+  handleWeb,
+} from "../src/internal/Protocol.ts";
+import { sessionDouble } from "./electron-doubles.ts";
 
 type NativeHandler = (request: globalThis.Request) => Promise<globalThis.Response>;
 
@@ -34,13 +39,13 @@ const fakeSession = () => {
       },
     },
   });
-  // Test-only bridge: the library reads these members structurally; Electron's class is not
-  // loadable in Node.
-  const native = emitter as unknown as Session;
+  const native = sessionDouble(emitter);
   return {
     native,
     call: (request: globalThis.Request): Promise<globalThis.Response> => {
-      if (installed === undefined) throw new Error("no protocol handler installed");
+      if (installed === undefined) {
+        throw new Error("no protocol handler installed");
+      }
       return installed(request);
     },
     isInstalled: () => installed !== undefined,
@@ -48,13 +53,13 @@ const fakeSession = () => {
   };
 };
 
-const scheme = Protocol.scheme("sewed-test");
+const scheme = protocolScheme("sewed-test");
 
 /** Runs `use` with a fresh fake session's handle and the outer scope its registration can fork from. */
 const withHandle = <A, E>(
   use: (
     fake: ReturnType<typeof fakeSession>,
-    session: Native.Handle,
+    session: Handle,
     scope: Scope.Scope,
   ) => Effect.Effect<A, E, MainContext | Scope.Scope>,
 ) =>
@@ -62,20 +67,20 @@ const withHandle = <A, E>(
     Effect.scoped(
       Effect.gen(function* () {
         const fake = fakeSession();
-        const session = Native.fromNative(fake.native);
+        const session = fromNative(fake.native);
         const scope = yield* Effect.scope;
         return yield* use(fake, session, scope);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 
-test("an Effect protocol keeps its registration context and closes in-flight requests", async () => {
+void test("an Effect protocol keeps its registration context and closes in-flight requests", async () => {
   class Body extends Context.Service<Body, string>()("test/Body") {}
   await withHandle((fake, session, parent) =>
     Effect.gen(function* () {
       const scope = yield* Scope.fork(parent);
       let released = 0;
-      yield* Protocol.handle(session, scheme, (request) =>
+      yield* protocolHandle(session, scheme, (request) =>
         Effect.gen(function* () {
           const text = yield* Body;
           yield* Effect.addFinalizer(() =>
@@ -83,7 +88,9 @@ test("an Effect protocol keeps its registration context and closes in-flight req
               released++;
             }),
           );
-          if (request.method === "POST") return yield* Effect.never;
+          if (request.method === "POST") {
+            return yield* Effect.never;
+          }
           return HttpServerResponse.text(text);
         }),
       ).pipe(Effect.provideService(Body, "registered"), Scope.provide(scope));
@@ -102,21 +109,21 @@ test("an Effect protocol keeps its registration context and closes in-flight req
   );
 });
 
-test("the web protocol admits 128 active requests and rejects stale callbacks after release", async () => {
+void test("the web protocol admits 128 active requests and rejects stale callbacks after release", async () => {
   await withHandle((fake, session, parent) =>
     Effect.gen(function* () {
       const scope = yield* Scope.fork(parent);
       let aborted = 0;
-      yield* Protocol.handleWeb(
+      yield* handleWeb(
         session,
         scheme,
         (request) =>
-          new Promise<Response>((resolve) =>
+          new Promise<Response>((resolve) => {
             request.signal.addEventListener("abort", () => {
               aborted++;
               resolve(new Response(null, { status: 499 }));
-            }),
-          ),
+            });
+          }),
       ).pipe(Scope.provide(scope));
       const call = fake.handler();
       assert.ok(call);
@@ -132,10 +139,10 @@ test("the web protocol admits 128 active requests and rejects stale callbacks af
   );
 });
 
-test("handleWeb serves a Response its handler returns directly", async () => {
+void test("handleWeb serves a Response its handler returns directly", async () => {
   await withHandle((fake, session) =>
     Effect.gen(function* () {
-      yield* Protocol.handleWeb(session, scheme, () => new Response("hello", { status: 201 }));
+      yield* handleWeb(session, scheme, () => new Response("hello", { status: 201 }));
       assert.ok(fake.isInstalled());
       const response = yield* Effect.promise(() => fake.call(new Request("sewed-test://host/")));
       assert.equal(response.status, 201);
@@ -145,10 +152,10 @@ test("handleWeb serves a Response its handler returns directly", async () => {
   );
 });
 
-test("handleWeb serves a Promise<Response> its handler returns", async () => {
+void test("handleWeb serves a Promise<Response> its handler returns", async () => {
   await withHandle((fake, session) =>
     Effect.gen(function* () {
-      yield* Protocol.handleWeb(session, scheme, async (request) => {
+      yield* handleWeb(session, scheme, async (request) => {
         assert.equal(request.method, "POST");
         const body = await request.text();
         return new Response(`echo:${body}`, { status: 200 });
@@ -163,10 +170,10 @@ test("handleWeb serves a Promise<Response> its handler returns", async () => {
   );
 });
 
-test("a handler that throws answers Internal Server Error, exactly as a failed Effect handler settles", async () => {
+void test("a handler that throws answers Internal Server Error, exactly as a failed Effect handler settles", async () => {
   await withHandle((fake, session) =>
     Effect.gen(function* () {
-      yield* Protocol.handleWeb(session, scheme, () => {
+      yield* handleWeb(session, scheme, () => {
         throw new Error("boom");
       });
       const response = yield* Effect.promise(() => fake.call(new Request("sewed-test://host/")));
@@ -177,10 +184,10 @@ test("a handler that throws answers Internal Server Error, exactly as a failed E
   );
 });
 
-test("a handler whose returned promise rejects answers Internal Server Error the same way", async () => {
+void test("a handler whose returned promise rejects answers Internal Server Error the same way", async () => {
   await withHandle((fake, session) =>
     Effect.gen(function* () {
-      yield* Protocol.handleWeb(session, scheme, () => Promise.reject(new Error("boom")));
+      yield* handleWeb(session, scheme, () => Promise.reject(new Error("boom")));
       const response = yield* Effect.promise(() => fake.call(new Request("sewed-test://host/")));
       assert.equal(response.status, 500);
       const text = yield* Effect.promise(() => response.text());
@@ -189,12 +196,12 @@ test("a handler whose returned promise rejects answers Internal Server Error the
   );
 });
 
-test("request.signal aborts when the native request itself is cancelled", async () => {
+void test("request.signal aborts when the native request itself is cancelled", async () => {
   await withHandle((fake, session) =>
     Effect.gen(function* () {
       // A realistic handler reacts to the abort by settling its own promise, the same way it
       // would cancel an upstream `fetch(url, { signal: request.signal })` it was proxying.
-      yield* Protocol.handleWeb(
+      yield* handleWeb(
         session,
         scheme,
         (request) =>
@@ -214,14 +221,14 @@ test("request.signal aborts when the native request itself is cancelled", async 
   );
 });
 
-test("a response body returned after registration teardown is cancelled", async () => {
+void test("a response body returned after registration teardown is cancelled", async () => {
   await withHandle((fake, session, outerScope) =>
     Effect.gen(function* () {
       const registrationScope = yield* Scope.fork(outerScope, "sequential");
       let finish: ((response: Response) => void) | undefined;
       let aborted = false;
       let cancelled = false;
-      yield* Protocol.handleWeb(
+      yield* handleWeb(
         session,
         scheme,
         (request) =>
@@ -252,11 +259,11 @@ test("a response body returned after registration teardown is cancelled", async 
   );
 });
 
-test("request.signal aborts when the registration's own scope closes while the call is still in flight", async () => {
+void test("request.signal aborts when the registration's own scope closes while the call is still in flight", async () => {
   await withHandle((fake, session, outerScope) =>
     Effect.gen(function* () {
       const registrationScope = yield* Scope.fork(outerScope, "sequential");
-      yield* Protocol.handleWeb(session, scheme, (request) => {
+      yield* handleWeb(session, scheme, (request) => {
         // Holds the call open until something aborts it: only the registration's own teardown
         // can do that here, since the native request itself is never cancelled in this test.
         return new Promise<globalThis.Response>((resolve) => {
@@ -283,13 +290,13 @@ test("request.signal aborts when the registration's own scope closes while the c
 // validation and registration wiring stay intact around the fix. The fourth chains a real `fetch`
 // onto `request.signal`, the guide's own recommended shape, because only a body whose read
 // promise itself errors on abort can reproduce F1's leak.
-test("a handler's own response-body stream can check request.signal.aborted between chunks and still deliver every chunk", async () => {
+void test("a handler's own response-body stream can check request.signal.aborted between chunks and still deliver every chunk", async () => {
   await withHandle((fake, session) =>
     Effect.gen(function* () {
       const chunks = ["first-", "second-", "third"];
       let index = 0;
       let cancelled = false;
-      yield* Protocol.handleWeb(session, scheme, (request) => {
+      yield* handleWeb(session, scheme, (request) => {
         const stream = new globalThis.ReadableStream<Uint8Array>({
           pull(controller) {
             // A well-behaved proxy body checks the signal on every pull, the way the guide
@@ -321,14 +328,14 @@ test("a handler's own response-body stream can check request.signal.aborted betw
   );
 });
 
-test("a native abort mid-body aborts the handler's own signal, and the response body then errors", async () => {
+void test("a native abort mid-body aborts the handler's own signal, and the response body then errors", async () => {
   await withHandle((fake, session) =>
     Effect.gen(function* () {
       let resumeSecondChunk: (() => void) | undefined;
       const paused = new Promise<void>((resolve) => {
         resumeSecondChunk = resolve;
       });
-      yield* Protocol.handleWeb(session, scheme, (request) => {
+      yield* handleWeb(session, scheme, (request) => {
         let sentFirst = false;
         const stream = new globalThis.ReadableStream<Uint8Array>({
           async pull(controller) {
@@ -354,7 +361,9 @@ test("a native abort mid-body aborts the handler's own signal, and the response 
         fake.call(new Request("sewed-test://host/", { signal: controller.signal })),
       );
       const body = response.body;
-      if (body === null) throw new Error("expected a streamed body");
+      if (body === null) {
+        throw new Error("expected a streamed body");
+      }
       const reader = body.getReader();
       const first = yield* Effect.promise(() => reader.read());
       assert.equal(new TextDecoder().decode(first.value), "first");
@@ -371,12 +380,12 @@ test("a native abort mid-body aborts the handler's own signal, and the response 
   );
 });
 
-test("the page cancelling the response body aborts the handler's signal and cancels its own reader", async () => {
+void test("the page cancelling the response body aborts the handler's signal and cancels its own reader", async () => {
   await withHandle((fake, session) =>
     Effect.gen(function* () {
       let sawAbort = false;
       let innerCancelled = false;
-      yield* Protocol.handleWeb(session, scheme, (request) => {
+      yield* handleWeb(session, scheme, (request) => {
         request.signal.addEventListener("abort", () => {
           sawAbort = true;
         });
@@ -394,7 +403,9 @@ test("the page cancelling the response body aborts the handler's signal and canc
       });
       const response = yield* Effect.promise(() => fake.call(new Request("sewed-test://host/")));
       const body = response.body;
-      if (body === null) throw new Error("expected a streamed body");
+      if (body === null) {
+        throw new Error("expected a streamed body");
+      }
       const reader = body.getReader();
       yield* Effect.promise(() => reader.read());
       yield* Effect.promise(() => reader.cancel("page navigated away"));
@@ -404,7 +415,7 @@ test("the page cancelling the response body aborts the handler's signal and canc
   );
 });
 
-test("a page cancelling a fetch-proxied body leaves no unhandled rejection when the upstream errors on abort", async () => {
+void test("a page cancelling a fetch-proxied body leaves no unhandled rejection when the upstream errors on abort", async () => {
   // A real local server, not a hand-rolled stream: `close`'s own `controller.abort(reason)`
   // (Protocol.ts) runs before `reader.cancel(reason)`, so the reader here is already reading a
   // native `fetch` response body that a fired-and-forgotten upstream abort can reject out from
@@ -425,7 +436,7 @@ test("a page cancelling a fetch-proxied body leaves no unhandled rejection when 
   }
   const port = address.port;
 
-  const unhandled: unknown[] = [];
+  const unhandled: Array<unknown> = [];
   const onUnhandledRejection = (reason: unknown): void => {
     unhandled.push(reason);
   };
@@ -433,12 +444,14 @@ test("a page cancelling a fetch-proxied body leaves no unhandled rejection when 
   try {
     await withHandle((fake, session) =>
       Effect.gen(function* () {
-        yield* Protocol.handleWeb(session, scheme, (request) =>
+        yield* handleWeb(session, scheme, (request) =>
           fetch(`http://127.0.0.1:${port}/`, { signal: request.signal }),
         );
         const response = yield* Effect.promise(() => fake.call(new Request("sewed-test://host/")));
         const body = response.body;
-        if (body === null) throw new Error("expected a streamed body");
+        if (body === null) {
+          throw new Error("expected a streamed body");
+        }
         const reader = body.getReader();
         yield* Effect.promise(() => reader.read());
         yield* Effect.promise(() => reader.cancel("page navigated away"));
@@ -446,13 +459,20 @@ test("a page cancelling a fetch-proxied body leaves no unhandled rejection when 
         // abort rejection every chance to surface as an unhandled rejection before asserting
         // that none did.
         for (let attempt = 0; attempt < 30 && unhandled.length === 0; attempt++) {
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
+          yield* Effect.promise(
+            () =>
+              new Promise((resolve) => {
+                setTimeout(resolve, 10);
+              }),
+          );
         }
       }),
     );
   } finally {
     process.off("unhandledRejection", onUnhandledRejection);
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
   }
   assert.deepEqual(unhandled, []);
 });

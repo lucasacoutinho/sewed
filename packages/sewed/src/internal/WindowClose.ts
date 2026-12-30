@@ -1,6 +1,6 @@
-import * as Decidables from "../Decidables.ts";
-import * as CloseGate from "./CloseGate.ts";
-import * as Registry from "./DecisionRegistry.ts";
+import { Window } from "../Decidables.ts";
+import { make as closeGateMake } from "./CloseGate.ts";
+import { make as registryMake, decide as registryDecide } from "./DecisionRegistry.ts";
 
 /**
  * The close-gate wiring `internal/Window.ts` installs for its own window: a per-window registry,
@@ -14,13 +14,7 @@ import * as Registry from "./DecisionRegistry.ts";
  * `Effect<boolean, never, R>` decision could never express.
  */
 export const make = (id: string, approve: () => void, isClosed: () => boolean) => {
-  const registry = Registry.make({ owner: "window" });
-  const gate = CloseGate.make(
-    approve,
-    registry,
-    Decidables.Window.Close,
-    { windowId: id },
-    "allow",
-  );
-  return { gate, registry, decide: Registry.decide(registry, { isClosed }) };
+  const registry = registryMake({ owner: "window" });
+  const gate = closeGateMake(approve, registry, Window.Close, { windowId: id }, "allow");
+  return { gate, registry, decide: registryDecide(registry, { isClosed }) };
 };

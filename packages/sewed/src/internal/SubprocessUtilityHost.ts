@@ -1,10 +1,12 @@
-import { fork, spawn, type ChildProcess } from "node:child_process";
+import { fork, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, Exit, Schema, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
-import { makeOwner, type Bound, type Complete } from "../Binding.ts";
+import { makeOwner } from "../Binding.ts";
+import type { Bound, Complete } from "../Binding.ts";
 import type { UtilityHandle } from "../DesktopHost.ts";
 import { scopedConnection } from "../Runtime.ts";
 import { MainContext } from "../RuntimeContext.ts";
@@ -12,7 +14,8 @@ import { SewedError } from "../SewedError.ts";
 import type { Entry } from "../Utility.ts";
 import { serveConnections } from "./BindingRelay.ts";
 import { ownerLifecycle } from "./OwnerLifecycle.ts";
-import { isFromChild, type FromMainMessage } from "./SubprocessIpc.ts";
+import { isFromChild } from "./SubprocessIpc.ts";
+import type { FromMainMessage } from "./SubprocessIpc.ts";
 import { subprocessChannels } from "./SubprocessChannels.ts";
 import { DiagnosticsBatch } from "./WorkerBindings.ts";
 
@@ -90,7 +93,7 @@ export const resolveUtilityRuntime = (
 ): UtilityRuntimeSpec => {
   const execPath = options.execPath ?? process.execPath;
   const platform = options.platform ?? process.platform;
-  const versions = options.versions ?? (process.versions as Record<string, string | undefined>);
+  const versions = options.versions ?? process.versions;
   const fileExists = options.fileExists ?? existsSync;
   const isBun = typeof versions["bun"] === "string" && versions["bun"].length > 0;
   if (!isBun) {
@@ -115,7 +118,7 @@ export const resolveUtilityRuntime = (
 export const spawnSubprocess = <
   Rpcs extends Rpc.Any,
   Keys extends string,
-  const B extends readonly Bound<Keys>[] = [],
+  const B extends ReadonlyArray<Bound<Keys>> = [],
 >(
   entry: Entry<Rpcs, Keys> & Complete<Keys, B>,
   options?: { readonly bindings: B },
@@ -123,15 +126,16 @@ export const spawnSubprocess = <
 ): Effect.Effect<UtilityHandle<Rpcs>, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
-    if (entry.url.protocol !== "file:")
+    if (entry.url.protocol !== "file:") {
       return yield* new SewedError({
         code: "Startup",
         message: "Utility entries must use a file URL",
       });
+    }
     const scope = yield* Scope.fork(yield* Effect.scope);
     return yield* Effect.gen(function* () {
       const dependencyScope = yield* Scope.fork(scope);
-      const bindings: Bound[] = [...(options?.bindings ?? [])];
+      const bindings: Array<Bound> = [...(options?.bindings ?? [])];
       const openDependency = yield* serveConnections(bindings).pipe(Scope.provide(dependencyScope));
       const owner = yield* ownerLifecycle("Utility", scope);
       const { id, diagnostics } = owner;
@@ -141,10 +145,11 @@ export const spawnSubprocess = <
       const advanced = serialization === "advanced";
       // Child dependencies can open before Ready. Keep the legacy encoding until confirmed.
       let binaryIpc = false;
-      let child: ChildProcess;
 
       const sendToChild = (message: FromMainMessage) => {
-        if (owner.exited || !child.connected) return false;
+        if (owner.exited || !child.connected) {
+          return false;
+        }
         try {
           child.send(message);
           return true;
@@ -160,7 +165,7 @@ export const spawnSubprocess = <
           new SewedError({
             code: "Protocol",
             message: "Invalid utility control message",
-            ...(cause === undefined ? {} : { cause }),
+            ...(cause === undefined ? null : { cause }),
           }),
           "protocol-error",
         );
@@ -170,22 +175,31 @@ export const spawnSubprocess = <
       const receiveDiagnostics = (message: unknown) => {
         try {
           const { events, dropped } = Schema.decodeUnknownSync(DiagnosticsBatch)(message);
-          for (const event of events) diagnostics?.emit(event);
-          if (dropped > 0)
+          for (const event of events) {
+            diagnostics?.emit(event);
+          }
+          if (dropped > 0) {
             diagnostics?.emit({ _tag: "EventsDropped", ownerId: id, count: dropped });
+          }
           sendToChild({ _tag: "DiagnosticsAck" });
-        } catch (cause) {
-          rejectProtocol(cause);
+        } catch (error) {
+          rejectProtocol(error);
         }
       };
 
       const onMessage = (message: unknown) => {
         // Exit already cleared this owner's diagnostic state. A late batch must not revive it.
-        if (owner.exited) return;
-        if (!isFromChild(message, advanced)) return rejectProtocol();
+        if (owner.exited) {
+          return;
+        }
+        if (!isFromChild(message, advanced)) {
+          return rejectProtocol();
+        }
         switch (message._tag) {
           case "Ready":
-            if (!owner.starting) return;
+            if (!owner.starting) {
+              return;
+            }
             binaryIpc = advanced && message.binaryIpc === true;
             owner.started(message.processId);
             return;
@@ -228,7 +242,9 @@ export const spawnSubprocess = <
       const kill = (proc: ChildProcess) =>
         Effect.try({
           try: () => {
-            if (!owner.exited) proc.kill("SIGKILL");
+            if (!owner.exited) {
+              proc.kill("SIGKILL");
+            }
           },
           catch: (cause) => native("Could not terminate utility process", cause),
         }).pipe(
@@ -243,7 +259,7 @@ export const spawnSubprocess = <
           Effect.asVoid,
         );
 
-      child = yield* Effect.acquireRelease(
+      const child: ChildProcess = yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
             const runtime = resolveUtilityRuntime();
@@ -298,7 +314,9 @@ export const spawnSubprocess = <
       child.on("error", (cause) => {
         owner.fail(new SewedError({ code: "Startup", message: "Utility process failed", cause }));
         // A process that never started has no exit event to release the scope.
-        if (child.pid === undefined) owner.onExit(null, channels.closeAll);
+        if (child.pid === undefined) {
+          owner.onExit(null, channels.closeAll);
+        }
       });
       child.once("exit", (code) => owner.onExit(code, channels.closeAll));
 
@@ -319,8 +337,9 @@ export const spawnSubprocess = <
         entry.protocol,
         {
           connect: scopedConnection(() => {
-            if (owner.exited)
+            if (owner.exited) {
               throw new SewedError({ code: "Closed", message: "Utility process has exited" });
+            }
             const chan = nextChan++;
             const conn = channels.open(chan);
             if (!sendToChild({ _tag: "Connect", chan })) {
@@ -335,7 +354,9 @@ export const spawnSubprocess = <
           shutdown: Effect.andThen(
             MainContext,
             Effect.sync(() => {
-              if (owner.running) owner.stop("shutdown");
+              if (owner.running) {
+                owner.stop("shutdown");
+              }
               sendToChild({ _tag: "Shutdown" });
             }),
           ),

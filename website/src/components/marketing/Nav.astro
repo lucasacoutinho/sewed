@@ -367,15 +367,21 @@ const links = [
       matchMedia("(min-width: 50rem)").addEventListener("change", () => menu.hidePopover());
     }
     const button = document.querySelector("[data-theme-toggle]");
-    if (!button) return;
+    if (!button) {
+      return;
+    }
     button.addEventListener("click", () => {
       const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
       const next = current === "dark" ? "light" : "dark";
       document.documentElement.dataset.theme = next;
       try {
         localStorage.setItem("starlight-theme", next);
-      } catch {}
-      if (window.StarlightThemeProvider) window.StarlightThemeProvider.updatePickers(next);
+      } catch {
+        // Keep the theme for this visit when storage is unavailable.
+      }
+      if (window.StarlightThemeProvider) {
+        window.StarlightThemeProvider.updatePickers(next);
+      }
     });
   })();
 </script>

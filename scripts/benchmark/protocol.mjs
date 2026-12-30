@@ -1,7 +1,7 @@
 import { Effect, Schema, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binary, Binding, SewedError } from "@sewed/core";
-import * as Worker from "@sewed/core/worker";
+import { threadId } from "@sewed/core/worker";
 
 export const configuration = Object.freeze({
   warmups: 2,
@@ -59,7 +59,7 @@ export const splitItems = Array.from({ length: configuration.splitStreamItems },
 }));
 
 export const handlers = jsonProtocol.toLayer({
-  info: () => Effect.map(Worker.threadId, (thread) => ({ thread })),
+  info: () => Effect.map(threadId, (thread) => ({ thread })),
   echo: (payload) => Effect.succeed(payload),
   reject: () =>
     Effect.fail(

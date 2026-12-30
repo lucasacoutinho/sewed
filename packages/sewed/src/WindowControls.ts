@@ -1,11 +1,21 @@
 import { Schema, Struct } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Binary from "./Binary.ts";
-import * as Capability from "./Capability.ts";
-import * as Image from "./Image.ts";
+import { Bytes } from "./Binary.ts";
+import { define as capabilityDefine } from "./Capability.ts";
+import { Source } from "./Image.ts";
 import { Bounds } from "./internal/Geometry.ts";
 import { SewedError } from "./SewedError.ts";
-import * as WebContents from "./WebContents.ts";
+import {
+  Zoom,
+  ZoomFactor,
+  Audio,
+  History,
+  Settled,
+  FindText,
+  FindOptions,
+  FindResult,
+  FindStop,
+} from "./WebContents.ts";
 
 export { Bounds } from "./internal/Geometry.ts";
 
@@ -161,7 +171,7 @@ export type AppDetails = typeof AppDetails.Type;
 /** One button of a Windows taskbar thumbnail toolbar; `id` names it in `thumbarClicks`. */
 export const ThumbarButton = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1)),
-  icon: Image.Source,
+  icon: Source,
   tooltip: Schema.optionalKey(Schema.String),
   flags: Schema.optionalKey(
     Schema.Array(
@@ -179,7 +189,7 @@ export const ThumbarButton = Schema.Struct({
 export type ThumbarButton = typeof ThumbarButton.Type;
 
 /** A raw Windows message delivered to a window, with its parameters as bytes. */
-export const WindowMessage = Schema.Struct({ wParam: Binary.Bytes, lParam: Binary.Bytes });
+export const WindowMessage = Schema.Struct({ wParam: Bytes, lParam: Bytes });
 export type WindowMessage = typeof WindowMessage.Type;
 
 export const protocol = RpcGroup.make(
@@ -211,22 +221,22 @@ export const protocol = RpcGroup.make(
   }),
   Rpc.make("flash", { payload: { flash: Schema.Boolean }, error: SewedError }),
   // Web contents presentation and navigation; a window without web contents fails with Protocol.
-  Rpc.make("zoom", { success: WebContents.Zoom, stream: true, error: SewedError }),
-  Rpc.make("setZoom", { payload: { factor: WebContents.ZoomFactor }, error: SewedError }),
-  Rpc.make("audio", { success: WebContents.Audio, stream: true, error: SewedError }),
+  Rpc.make("zoom", { success: Zoom, stream: true, error: SewedError }),
+  Rpc.make("setZoom", { payload: { factor: ZoomFactor }, error: SewedError }),
+  Rpc.make("audio", { success: Audio, stream: true, error: SewedError }),
   Rpc.make("setAudioMuted", { payload: { muted: Schema.Boolean }, error: SewedError }),
-  Rpc.make("history", { success: WebContents.History, stream: true, error: SewedError }),
-  Rpc.make("back", { success: WebContents.Settled, error: SewedError }),
-  Rpc.make("forward", { success: WebContents.Settled, error: SewedError }),
+  Rpc.make("history", { success: History, stream: true, error: SewedError }),
+  Rpc.make("back", { success: Settled, error: SewedError }),
+  Rpc.make("forward", { success: Settled, error: SewedError }),
   /** One request is one search: its results end when the search stops, and interrupting it stops the search. */
   Rpc.make("find", {
-    payload: { text: WebContents.FindText, options: Schema.optionalKey(WebContents.FindOptions) },
-    success: WebContents.FindResult,
+    payload: { text: FindText, options: Schema.optionalKey(FindOptions) },
+    success: FindResult,
     stream: true,
     error: SewedError,
   }),
   Rpc.make("findNext", { payload: { forward: Schema.Boolean }, error: SewedError }),
-  Rpc.make("stopFind", { payload: { action: WebContents.FindStop }, error: SewedError }),
+  Rpc.make("stopFind", { payload: { action: FindStop }, error: SewedError }),
 );
 
 /**
@@ -235,4 +245,4 @@ export const protocol = RpcGroup.make(
  * every operation reaches that window and no other. `Capability.client` reaches it from a
  * document, and serving it twice for two windows gives two owners over this one protocol.
  */
-export const capability = Capability.define("window-controls", protocol);
+export const capability = capabilityDefine("window-controls", protocol);

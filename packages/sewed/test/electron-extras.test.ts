@@ -11,7 +11,7 @@ import {
   WindowControls,
 } from "@sewed/core";
 
-test("network emulation and TLS settings refuse values Chromium would misread", () => {
+void test("network emulation and TLS settings refuse values Chromium would misread", () => {
   const emulation = Schema.decodeUnknownExit(Net.Emulation);
   assert.equal(emulation({})._tag, "Success");
   assert.equal(emulation({ offline: true, latency: 0, uploadThroughput: 512 })._tag, "Success");
@@ -22,12 +22,12 @@ test("network emulation and TLS settings refuse values Chromium would misread", 
   assert.equal(tls({ minVersion: "tls1" })._tag, "Failure");
   assert.equal(tls({ minVersion: "tls1.1" })._tag, "Failure");
   assert.equal(tls({ maxVersion: "tls1.1" })._tag, "Failure");
-  assert.equal(tls({ disabledCipherSuites: [0xc002] })._tag, "Success");
-  assert.equal(tls({ disabledCipherSuites: [0x10000] })._tag, "Failure");
+  assert.equal(tls({ disabledCipherSuites: [0xc0_02] })._tag, "Success");
+  assert.equal(tls({ disabledCipherSuites: [0x1_00_00] })._tag, "Failure");
   assert.equal(tls({ disabledCipherSuites: [1.5] })._tag, "Failure");
 });
 
-test("window sizes are whole and non-negative, and an aspect ratio is never negative", () => {
+void test("window sizes are whole and non-negative, and an aspect ratio is never negative", () => {
   const size = Schema.decodeUnknownExit(WindowControls.Size);
   assert.equal(size({ width: 0, height: 0 })._tag, "Success");
   assert.equal(size({ width: 320 })._tag, "Failure");
@@ -40,7 +40,7 @@ test("window sizes are whole and non-negative, and an aspect ratio is never nega
   assert.equal(ratio(Number.NaN)._tag, "Failure");
 });
 
-test("page save types, relaunch options and download offers are closed shapes", () => {
+void test("page save types, relaunch options and download offers are closed shapes", () => {
   const save = Schema.decodeUnknownExit(WebContents.SaveType);
   assert.equal(save("MHTML")._tag, "Success");
   assert.equal(save("PDF")._tag, "Failure");
@@ -64,7 +64,7 @@ test("page save types, relaunch options and download offers are closed shapes", 
   );
 });
 
-test("window overlay and event schemas accept what Electron reports and refuse the rest", () => {
+void test("window overlay and event schemas accept what Electron reports and refuse the rest", () => {
   const overlay = Schema.decodeUnknownExit(WindowControls.TitleBarOverlay);
   assert.equal(overlay({ color: "#202020", height: 32 })._tag, "Success");
   assert.equal(overlay({ height: -1 })._tag, "Failure");
@@ -76,7 +76,7 @@ test("window overlay and event schemas accept what Electron reports and refuse t
   assert.equal(event({ kind: "teleported" })._tag, "Failure");
 });
 
-test("application schemas for the host resolver and client certificates", () => {
+void test("application schemas for the host resolver and client certificates", () => {
   const resolver = Schema.decodeUnknownExit(Application.HostResolver);
   assert.equal(resolver({})._tag, "Success");
   assert.equal(
@@ -92,6 +92,6 @@ test("application schemas for the host resolver and client certificates", () => 
   assert.equal(Decidables.App.ClientCertificate.fallback.kind, "default");
 });
 
-test("a bitmap's aspect ratio is its width over its height", () => {
+void test("a bitmap's aspect ratio is its width over its height", () => {
   assert.equal(Image.aspectRatio({ width: 4, height: 2, bytes: new Uint8Array(32) }), 2);
 });

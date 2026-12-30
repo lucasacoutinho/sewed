@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import * as Download from "../lib/Download.js";
-import * as Protocol from "../lib/Protocol.js";
-import * as ProtocolStore from "../lib/internal/ProtocolStore.js";
+import { Download, Protocol } from "@sewed/core";
+import { definition } from "../lib/internal/ProtocolStore.js";
 
-test("session resource contracts stay inert and keep native operations out of the root import", () => {
+void test("session resource contracts stay inert and keep native operations out of the root import", () => {
   assert.equal("start" in Download, false);
   assert.equal("handle" in Protocol, false);
 
@@ -19,7 +18,7 @@ test("session resource contracts stay inert and keep native operations out of th
     codeCache: true,
   } as const;
   const scheme = Protocol.scheme("sewed-test", privileges);
-  const details = ProtocolStore.definition(scheme);
+  const details = definition(scheme);
 
   assert.ok(Object.isFrozen(scheme));
   assert.ok(details !== undefined);
@@ -30,7 +29,7 @@ test("session resource contracts stay inert and keep native operations out of th
   assert.deepEqual(Object.keys(Protocol), ["Privileges", "Route", "scheme"]);
 });
 
-test("download state distinguishes resumable interruptions from terminal interruptions", () => {
+void test("download state distinguishes resumable interruptions from terminal interruptions", () => {
   const base = {
     receivedBytes: 32,
     totalBytes: 64,
@@ -39,7 +38,7 @@ test("download state distinguishes resumable interruptions from terminal interru
     canResume: true,
     paused: false,
   };
-  const decode = (value: unknown) => Schema.decodeUnknownSync(Download.State)(value);
+  const decode = Schema.decodeUnknownSync(Download.State);
 
   assert.equal(decode({ ...base, status: "pending" }).status, "pending");
   assert.deepEqual(decode({ ...base, status: "active", phase: "interrupted" }), {
@@ -56,7 +55,7 @@ test("download state distinguishes resumable interruptions from terminal interru
   assert.throws(() => decode({ ...base, status: "terminal", phase: "interrupted" }));
 });
 
-test("download options preserve absolute paths and optional request headers as data", () => {
+void test("download options preserve absolute paths and optional request headers as data", () => {
   const options = Schema.decodeSync(Download.Options)({
     url: "http://127.0.0.1:8080/file.bin",
     savePath: "/tmp/sewed-file.bin",

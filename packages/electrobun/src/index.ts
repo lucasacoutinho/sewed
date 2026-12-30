@@ -3,12 +3,14 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Cause, Context, Deferred, Effect, Layer, Option } from "effect";
 import type { Scope } from "effect";
-import { ElectrobunContext, SewedError, type Screen as ScreenSchema } from "@sewed/core";
-import { DesktopBridge, DesktopHost, type DesktopContext } from "@sewed/core/desktop";
-import {
-  makeDriver,
-  type CreatedElectrobunDriver,
-  type ElectrobunDriverOptions,
+import { ElectrobunContext, SewedError } from "@sewed/core";
+import type { Screen as ScreenSchema } from "@sewed/core";
+import { DesktopBridge, DesktopHost } from "@sewed/core/desktop";
+import type { DesktopContext } from "@sewed/core/desktop";
+import { makeDriver } from "./internal/ElectrobunDriver.ts";
+import type {
+  CreatedElectrobunDriver,
+  ElectrobunDriverOptions,
 } from "./internal/ElectrobunDriver.ts";
 import { createWebSocketBridge, generatePreloadScript } from "./internal/PreloadScript.ts";
 import type {
@@ -67,26 +69,44 @@ class ActiveRuntime extends Context.Service<ActiveRuntime, ElectrobunModule>()(
   "sewed/electrobun/Runtime",
 ) {}
 
+const isElectrobunModule = (value: unknown): value is ElectrobunModule =>
+  typeof value === "object" &&
+  value !== null &&
+  "BrowserWindow" in value &&
+  typeof value.BrowserWindow === "function" &&
+  "Tray" in value &&
+  typeof value.Tray === "function" &&
+  "Utils" in value &&
+  typeof value.Utils === "object" &&
+  value.Utils !== null &&
+  "ApplicationMenu" in value &&
+  "ContextMenu" in value &&
+  "Dock" in value &&
+  "Screen" in value &&
+  "GlobalShortcut" in value &&
+  "Session" in value;
+
 const loadElectrobunModule = async (): Promise<ElectrobunModule> => {
   try {
     // Lazy static literal so Hutch, Bun, and Vite resolve "electrobun/main" from .hutch/devkit
     // while bare Node imports never touch it until run() executes.
     // @ts-expect-error "electrobun/main" is mapped at bundle time from Hutch's .hutch/devkit.
     const loaded: unknown = await import("electrobun/main");
-    if (typeof loaded !== "object" || loaded === null)
+    if (!isElectrobunModule(loaded)) {
       throw new SewedError({
         code: "Startup",
         message: "electrobun/main returned an invalid module",
       });
-    return loaded as ElectrobunModule;
-  } catch (cause) {
-    throw cause instanceof SewedError
-      ? cause
+    }
+    return loaded;
+  } catch (error) {
+    throw error instanceof SewedError
+      ? error
       : new SewedError({
           code: "Startup",
           message:
             'Could not load "electrobun/main". Ensure `.hutch/devkit` is prepared or pass `{ runtime }` explicitly.',
-          cause,
+          cause: error,
         });
   }
 };
@@ -102,16 +122,25 @@ export interface RunOptions extends ElectrobunDriverOptions {
   readonly resetJitPolicyAfterStartup?: boolean;
 }
 
+const hasSetJitPolicy = (
+  value: unknown,
+): value is { readonly setJITPolicy: (multiplier: number) => void } =>
+  typeof value === "object" &&
+  value !== null &&
+  "setJITPolicy" in value &&
+  typeof value.setJITPolicy === "function";
+
 const restoreDefaultJitPolicy = (): void => {
-  const bunGlobal = (
-    globalThis as {
-      readonly Bun?: {
-        readonly unsafe?: { readonly setJITPolicy?: (multiplier: number) => void };
-      };
-    }
-  ).Bun;
+  const bunGlobal: unknown = Object.getOwnPropertyDescriptor(globalThis, "Bun")?.value;
+  if (typeof bunGlobal !== "object" || bunGlobal === null || !("unsafe" in bunGlobal)) {
+    return;
+  }
+  const { unsafe } = bunGlobal;
+  if (!hasSetJitPolicy(unsafe)) {
+    return;
+  }
   try {
-    bunGlobal?.unsafe?.setJITPolicy?.(1);
+    unsafe.setJITPolicy(1);
   } catch {
     // Node and older Bun versions do not expose Bun.unsafe.setJITPolicy.
   }
@@ -169,8 +198,9 @@ export const run = <E>(
         Effect.sync(() => {
           if (exit._tag === "Failure") {
             const failure = Cause.findErrorOption(exit.cause);
-            if (Option.isSome(failure) && failure.value instanceof SewedError)
+            if (Option.isSome(failure) && failure.value instanceof SewedError) {
               console.error(`${failure.value.code}: ${failure.value.message}`);
+            }
             console.error(Cause.pretty(exit.cause));
             activeRuntime?.Utils.quit(1);
             process.exitCode = 1;
@@ -186,11 +216,12 @@ export const run = <E>(
 const activeRuntime = Effect.gen(function* () {
   yield* ElectrobunContext;
   const runtime = yield* Effect.serviceOption(ActiveRuntime);
-  if (Option.isNone(runtime))
+  if (Option.isNone(runtime)) {
     return yield* new SewedError({
       code: "Startup",
       message: "No active Electrobun runtime is running",
     });
+  }
   return runtime.value;
 });
 
@@ -223,18 +254,21 @@ const withRuntimeAsync = <A>(
 /** Electrobun-specific Zig `bsdiff` auto-updater operations (requires `ElectrobunContext`). */
 export const Updater = {
   checkForUpdate: withRuntimeAsync("Could not check for Electrobun update", (runtime) => {
-    if (runtime.Updater === undefined)
+    if (runtime.Updater === undefined) {
       throw new SewedError({ code: "Native", message: "Electrobun Updater is unavailable" });
+    }
     return runtime.Updater.checkForUpdate();
   }),
   downloadUpdate: withRuntimeAsync("Could not download Electrobun update", (runtime) => {
-    if (runtime.Updater === undefined)
+    if (runtime.Updater === undefined) {
       throw new SewedError({ code: "Native", message: "Electrobun Updater is unavailable" });
+    }
     return runtime.Updater.downloadUpdate();
   }),
   applyUpdate: withRuntimeAsync("Could not apply Electrobun update", (runtime) => {
-    if (runtime.Updater === undefined)
+    if (runtime.Updater === undefined) {
       throw new SewedError({ code: "Native", message: "Electrobun Updater is unavailable" });
+    }
     return runtime.Updater.applyUpdate();
   }),
 };
@@ -260,7 +294,7 @@ export const Dock = {
   setProgress: (progress: number | null): Effect.Effect<boolean, SewedError, ElectrobunContext> =>
     withRuntime("Could not set Dock progress", (runtime) => runtime.Dock.setProgress(progress)),
   setMenu: (
-    items: ElectrobunMenuItemConfig[] | null,
+    items: Array<ElectrobunMenuItemConfig> | null,
   ): Effect.Effect<boolean, SewedError, ElectrobunContext> =>
     withRuntime("Could not set Dock menu", (runtime) => runtime.Dock.setMenu(items)),
 };
@@ -338,7 +372,9 @@ const scopedView = (
   Effect.gen(function* () {
     let mounted: typeof native | undefined = native;
     const dispose = () => {
-      if (mounted === undefined) return;
+      if (mounted === undefined) {
+        return;
+      }
       const view = mounted;
       mounted = undefined;
       try {
@@ -408,7 +444,9 @@ export const GpuWindow = {
             }
           }),
         frame: op("Could not read GpuWindow frame", () => {
-          if (native.getFrame !== undefined) return native.getFrame();
+          if (native.getFrame !== undefined) {
+            return native.getFrame();
+          }
           return {
             x: options.frame?.x ?? 0,
             y: options.frame?.y ?? 0,
@@ -480,7 +518,7 @@ export interface BrowserViewHandle {
   readonly loadURL: (url: string) => Effect.Effect<void, SewedError, ElectrobunContext>;
   readonly loadHTML: (html: string) => Effect.Effect<void, SewedError, ElectrobunContext>;
   readonly setNavigationRules: (
-    rules: readonly string[],
+    rules: ReadonlyArray<string>,
   ) => Effect.Effect<void, SewedError, ElectrobunContext>;
   readonly findInPage: (
     text: string,
@@ -518,8 +556,10 @@ export const BrowserView = {
         findInPage: (text, findOptions) =>
           op("Could not search BrowserView", () =>
             native.findInPage(text, {
-              ...(findOptions?.forward === undefined ? {} : { forward: findOptions.forward }),
-              ...(findOptions?.matchCase === undefined ? {} : { matchCase: findOptions.matchCase }),
+              ...(findOptions?.forward === undefined ? null : { forward: findOptions.forward }),
+              ...(findOptions?.matchCase === undefined
+                ? null
+                : { matchCase: findOptions.matchCase }),
             }),
           ),
         stopFindInPage: op("Could not stop BrowserView search", () => native.stopFindInPage()),

@@ -17,26 +17,33 @@ class ByteReservation implements Reservation {
 
   grow(bytes: number): Reservation | undefined {
     const budget = this.budget;
-    if (this.released || bytes > budget.maximum - budget.retained) return undefined;
+    if (this.released || bytes > budget.maximum - budget.retained) {
+      return undefined;
+    }
     budget.retained += bytes;
     this.held += bytes;
     return this;
   }
 
   release(): void {
-    if (this.released) return;
+    if (this.released) {
+      return;
+    }
     this.released = true;
     this.budget.retained -= this.held;
   }
 }
 
 export const make = (maximum = maximumPendingBytes) => {
-  if (!Number.isSafeInteger(maximum) || maximum <= 0)
+  if (!Number.isSafeInteger(maximum) || maximum <= 0) {
     throw new TypeError("Pending byte budget must be a positive safe integer");
+  }
   const budget = { maximum, retained: 0 };
   return {
     reserve: (bytes: number): Reservation | undefined => {
-      if (bytes > budget.maximum - budget.retained) return undefined;
+      if (bytes > budget.maximum - budget.retained) {
+        return undefined;
+      }
       budget.retained += bytes;
       return new ByteReservation(budget, bytes);
     },

@@ -2,13 +2,14 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import {
-  defineDesktopBuild,
-  type BuildArch,
-  type BuildPlatform,
-  type DesktopBuildConfig,
-  type DesktopTarget,
-  type ReleaseChannel,
+import { defineDesktopBuild } from "./Config.ts";
+import type {
+  BuildArch,
+  BuildPlatform,
+  DesktopBuildConfig,
+  DesktopTarget,
+  JsonObject,
+  ReleaseChannel,
 } from "./Config.ts";
 import { buildDesktop } from "./Build.ts";
 import { generateElectronBuilderConfig } from "./ElectronBuilder.ts";
@@ -30,7 +31,7 @@ interface CliArgs {
 const usage =
   "Usage: sewed-build [--config sewed.build.ts] [--target electron|electrobun|all] [--os win|mac|linux] [--arch x64|arm64] [--dir] [--version <semver>] [--channel stable|canary|dev] [--no-sign] [--print-config]";
 
-const parseArgs = (argv: readonly string[]): CliArgs => {
+const parseArgs = (argv: ReadonlyArray<string>): CliArgs => {
   let configPath: string | undefined;
   let target: DesktopTarget | "all" = "electrobun";
   let platform: BuildPlatform | undefined;
@@ -42,7 +43,10 @@ const parseArgs = (argv: readonly string[]): CliArgs => {
   let printConfig = false;
 
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]!;
+    const arg = argv[i];
+    if (arg === undefined) {
+      continue;
+    }
     if (arg === "--help" || arg === "-h") {
       console.log(usage);
       process.exit(0);
@@ -86,17 +90,32 @@ const parseArgs = (argv: readonly string[]): CliArgs => {
     }
   }
   return {
-    ...(configPath === undefined ? {} : { configPath }),
+    ...(configPath === undefined ? null : { configPath }),
     target,
-    ...(platform === undefined ? {} : { platform }),
-    ...(arch === undefined ? {} : { arch }),
-    ...(version === undefined ? {} : { version }),
-    ...(channel === undefined ? {} : { channel }),
+    ...(platform === undefined ? null : { platform }),
+    ...(arch === undefined ? null : { arch }),
+    ...(version === undefined ? null : { version }),
+    ...(channel === undefined ? null : { channel }),
     dirOnly,
-    ...(signExecutable === undefined ? {} : { signExecutable }),
+    ...(signExecutable === undefined ? null : { signExecutable }),
     printConfig,
   };
 };
+
+const isDesktopBuildConfig = (value: unknown): value is DesktopBuildConfig =>
+  typeof value === "object" &&
+  value !== null &&
+  "appId" in value &&
+  typeof value.appId === "string" &&
+  "productName" in value &&
+  typeof value.productName === "string" &&
+  "entry" in value &&
+  typeof value.entry === "object" &&
+  value.entry !== null &&
+  "main" in value.entry &&
+  typeof value.entry.main === "string" &&
+  "renderer" in value.entry &&
+  typeof value.entry.renderer === "string";
 
 const loadConfig = async (cwd: string, explicitPath?: string): Promise<DesktopBuildConfig> => {
   const candidates =
@@ -109,11 +128,12 @@ const loadConfig = async (cwd: string, explicitPath?: string): Promise<DesktopBu
       `No Sewed build configuration found in ${cwd}. Create sewed.build.mjs or pass --config <file>.`,
     );
   }
-  const mod = (await import(pathToFileURL(found).href)) as {
-    readonly default?: DesktopBuildConfig;
-  };
-  if (mod.default === undefined) {
+  const mod: unknown = await import(pathToFileURL(found).href);
+  if (typeof mod !== "object" || mod === null || !("default" in mod) || mod.default === undefined) {
     throw new Error(`${found} must default-export a defineDesktopBuild(...) config`);
+  }
+  if (!isDesktopBuildConfig(mod.default)) {
+    throw new Error(`${found} default export is not a valid DesktopBuildConfig`);
   }
   return defineDesktopBuild(mod.default);
 };
@@ -124,14 +144,19 @@ const main = async (): Promise<void> => {
   const config = await loadConfig(cwd, args.configPath);
 
   if (args.printConfig) {
-    const out: Record<string, unknown> = {};
+    const out: {
+      electron?: JsonObject;
+      electronAppUpdateYml?: string | null;
+      electrobun?: JsonObject;
+      electrobunBaseUrl?: string | null;
+    } = {};
     if (args.target === "electron" || args.target === "all") {
       out["electron"] = generateElectronBuilderConfig(config, {
-        ...(args.platform === undefined ? {} : { platform: args.platform }),
-        ...(args.arch === undefined ? {} : { arch: args.arch }),
-        ...(args.version === undefined ? {} : { version: args.version }),
-        ...(args.channel === undefined ? {} : { channel: args.channel }),
-        ...(args.signExecutable === undefined ? {} : { signExecutable: args.signExecutable }),
+        ...(args.platform === undefined ? null : { platform: args.platform }),
+        ...(args.arch === undefined ? null : { arch: args.arch }),
+        ...(args.version === undefined ? null : { version: args.version }),
+        ...(args.channel === undefined ? null : { channel: args.channel }),
+        ...(args.signExecutable === undefined ? null : { signExecutable: args.signExecutable }),
       });
       out["electronAppUpdateYml"] =
         generateElectronAppUpdateYml(
@@ -142,7 +167,7 @@ const main = async (): Promise<void> => {
     if (args.target === "electrobun" || args.target === "all") {
       out["electrobun"] = generateElectrobunConfig(config, {
         cwd,
-        ...(args.version === undefined ? {} : { version: args.version }),
+        ...(args.version === undefined ? null : { version: args.version }),
       });
       out["electrobunBaseUrl"] = resolveElectrobunBaseUrl(config) ?? null;
     }
@@ -154,11 +179,11 @@ const main = async (): Promise<void> => {
     target: args.target,
     cwd,
     dirOnly: args.dirOnly,
-    ...(args.platform === undefined ? {} : { platform: args.platform }),
-    ...(args.arch === undefined ? {} : { arch: args.arch }),
-    ...(args.version === undefined ? {} : { version: args.version }),
-    ...(args.channel === undefined ? {} : { channel: args.channel }),
-    ...(args.signExecutable === undefined ? {} : { signExecutable: args.signExecutable }),
+    ...(args.platform === undefined ? null : { platform: args.platform }),
+    ...(args.arch === undefined ? null : { arch: args.arch }),
+    ...(args.version === undefined ? null : { version: args.version }),
+    ...(args.channel === undefined ? null : { channel: args.channel }),
+    ...(args.signExecutable === undefined ? null : { signExecutable: args.signExecutable }),
   });
   console.log(JSON.stringify(results, null, 2));
 };

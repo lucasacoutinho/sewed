@@ -1,4 +1,5 @@
-import { workerBoot, unwrapDefault, type EntryModule } from "./OwnerEntry.ts";
+import { workerBoot, unwrapDefault } from "./OwnerEntry.ts";
+import type { EntryModule } from "./OwnerEntry.ts";
 import { parentPort, threadId, workerData } from "node:worker_threads";
 import { Cause, Deferred, Effect, Match, Schema } from "effect";
 import { WorkerContext, workerIdentity } from "../RuntimeContext.ts";
@@ -6,14 +7,9 @@ import { SewedError } from "../SewedError.ts";
 import { start } from "../Worker.ts";
 import { nodePort } from "./NodePort.ts";
 import { OwnerContext, Sink } from "./Diagnostics.ts";
-import * as Tracing from "./Tracing.ts";
-import {
-  forwardDiagnostics,
-  FromWorker,
-  remoteBindings,
-  ToWorker,
-  WorkerData,
-} from "./WorkerBindings.ts";
+import { instrument } from "./Tracing.ts";
+import type { FromWorker } from "./WorkerBindings.ts";
+import { forwardDiagnostics, remoteBindings, ToWorker, WorkerData } from "./WorkerBindings.ts";
 
 /**
  * Registers this module's worker bootstrapper on `globalThis` under a well-known symbol so
@@ -27,7 +23,9 @@ export const registerWorkerBoot = (): void => {
 
 export const bootWorker = (preloaded: EntryModule) => {
   const port = parentPort;
-  if (!port) throw new Error("Invalid Sewed worker bootstrap");
+  if (!port) {
+    throw new Error("Invalid Sewed worker bootstrap");
+  }
 
   Effect.runFork(
     Effect.scoped(
@@ -51,19 +49,22 @@ export const bootWorker = (preloaded: EntryModule) => {
               Match.tag("Shutdown", closed),
               Match.tag("DiagnosticsAck", () => diagnostics.acknowledge()),
               Match.tag("Connect", (message) => {
-                if (state.status === "running") state.host.accept(nodePort(message.port));
-                else message.port.close();
+                if (state.status === "running") {
+                  state.host.accept(nodePort(message.port));
+                } else {
+                  message.port.close();
+                }
               }),
               Match.exhaustive,
             );
-          } catch (cause) {
+          } catch (error) {
             Deferred.doneUnsafe(
               shutdown,
               Effect.fail(
                 new SewedError({
                   code: "Protocol",
                   message: "Invalid main control message",
-                  cause,
+                  cause: error,
                 }),
               ),
             );
@@ -85,7 +86,7 @@ export const bootWorker = (preloaded: EntryModule) => {
           return yield* Effect.never;
         }).pipe(
           Effect.raceFirst(Deferred.await(shutdown)),
-          Tracing.instrument,
+          instrument,
           Effect.provideService(OwnerContext, { id: data.ownerId }),
         );
         yield* data.diagnostics

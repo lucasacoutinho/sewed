@@ -2,25 +2,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect } from "effect";
 import { App, BrowserWindow, Clipboard, DesktopHost, Dialog } from "@sewed/core/desktop";
-import * as Testing from "@sewed/core/testing";
-import * as Electrobun from "@sewed/electrobun";
-import * as ElectrobunAot from "@sewed/electrobun/aot";
+import { desktop as testingDesktop } from "@sewed/core/testing";
+import {
+  run as electrobunRun,
+  makeDriver,
+  createWebSocketBridge,
+  bundleAssetUrl,
+} from "@sewed/electrobun";
+import { buildAot, checkAot } from "@sewed/electrobun/aot";
 import "@sewed/electrobun/vite";
 import { absent } from "./absent.mjs";
 
-test("electrobun and @sewed/core/desktop import and run without Electron", async () => {
+void test("electrobun and @sewed/core/desktop import and run without Electron", async () => {
   absent({
     packages: ["electron", "react", "react-dom"],
     entries: ["@sewed/core", "@sewed/core/desktop", "@sewed/electrobun", "@sewed/electrobun/aot"],
   });
-  assert.equal(typeof Electrobun.run, "function");
-  assert.equal(typeof Electrobun.makeDriver, "function");
-  assert.equal(typeof Electrobun.createWebSocketBridge, "function");
-  assert.equal(typeof Electrobun.bundleAssetUrl, "function");
-  assert.equal(typeof ElectrobunAot.buildAot, "function");
-  assert.equal(typeof ElectrobunAot.checkAot, "function");
+  assert.equal(typeof electrobunRun, "function");
+  assert.equal(typeof makeDriver, "function");
+  assert.equal(typeof createWebSocketBridge, "function");
+  assert.equal(typeof bundleAssetUrl, "function");
+  assert.equal(typeof buildAot, "function");
+  assert.equal(typeof checkAot, "function");
 
-  const desktop = Testing.desktop({
+  const desktop = testingDesktop({
     appName: "portable-consumer",
     openDialogResult: { kind: "selected", paths: ["/tmp/demo.txt"] },
   });

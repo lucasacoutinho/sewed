@@ -21,7 +21,9 @@ const table = <A>() => {
       const entry = { handle, isClosed };
       entries.set(id, entry);
       return () => {
-        if (entries.get(id) === entry) entries.delete(id);
+        if (entries.get(id) === entry) {
+          entries.delete(id);
+        }
       };
     },
     find: (id: string): A | undefined => {

@@ -2,20 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Deferred, Effect, Exit, Scope } from "effect";
 import { SewedError } from "@sewed/core";
-import * as Action from "../src/internal/Action.ts";
-import * as Connection from "../src/internal/Connection.ts";
+import { make as actionMake, invocation } from "../src/internal/Action.ts";
+import type { RuntimeState } from "../src/internal/Connection.ts";
 import { emptyRuntime, sourceOf } from "./runtime.ts";
 
 const waitFor = async (predicate: () => boolean, description: string): Promise<void> => {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + 2000;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
-    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${description}`);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2);
+    });
   }
 };
 
 const lifecycle = () => {
-  let state: Connection.RuntimeState = { status: "ready" };
+  let state: RuntimeState = { status: "ready" };
   const listeners = new Set<() => void>();
   const store = {
     getSnapshot: () => state,
@@ -28,19 +32,21 @@ const lifecycle = () => {
     store,
     disconnect: (cause: Cause.Cause<unknown>) => {
       state = { status: "unavailable", cause };
-      for (const listener of listeners) listener();
+      for (const listener of listeners) {
+        listener();
+      }
     },
   };
 };
 
 const runtime = emptyRuntime;
 
-test("cancel waits for an uninterruptible action fiber before closing its scope", async () => {
+void test("cancel waits for an uninterruptible action fiber before closing its scope", async () => {
   const gate = Deferred.makeUnsafe<void>();
   const events: Array<string> = [];
   let continuedBeforeRelease: boolean | undefined;
   let actionExit: Exit.Exit<unknown, unknown> | undefined;
-  const action = Action.make<string, never>(sourceOf(runtime));
+  const action = actionMake<string, never>(sourceOf(runtime));
   const unsubscribe = action.subscribe(() => undefined);
 
   action.run(
@@ -75,7 +81,9 @@ test("cancel waits for an uninterruptible action fiber before closing its scope"
   await waitFor(() => events.includes("acquire"), "action resource acquisition");
   action.cancel();
   assert.deepEqual(action.getSnapshot(), { status: "interrupted" });
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.deepEqual(events, ["acquire"]);
 
   Deferred.doneUnsafe(gate, Effect.void);
@@ -84,17 +92,18 @@ test("cancel waits for an uninterruptible action fiber before closing its scope"
   assert.equal(continuedBeforeRelease, false);
   assert.ok(actionExit !== undefined, "the action scope closed");
   assert.ok(actionExit !== undefined && Exit.isFailure(actionExit));
-  if (actionExit !== undefined && Exit.isFailure(actionExit))
+  if (actionExit !== undefined && Exit.isFailure(actionExit)) {
     assert.equal(Cause.hasInterruptsOnly(actionExit.cause), true);
+  }
   assert.deepEqual(action.getSnapshot(), { status: "interrupted" });
   unsubscribe();
 });
 
-test("latest coalesces replacements until the prior uninterruptible fiber and scope finish", async () => {
+void test("latest coalesces replacements until the prior uninterruptible fiber and scope finish", async () => {
   const gate = Deferred.makeUnsafe<void>();
   const events: Array<string> = [];
   let continuedBeforeRelease: boolean | undefined;
-  const action = Action.make<string, never>(sourceOf(runtime));
+  const action = actionMake<string, never>(sourceOf(runtime));
   const unsubscribe = action.subscribe(() => undefined);
 
   action.run(
@@ -138,7 +147,9 @@ test("latest coalesces replacements until the prior uninterruptible fiber and sc
       "latest",
     );
   }
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.deepEqual(events, ["acquire:first"]);
   assert.deepEqual(action.getSnapshot(), { status: "running" });
 
@@ -150,11 +161,11 @@ test("latest coalesces replacements until the prior uninterruptible fiber and sc
   unsubscribe();
 });
 
-test("unmount returns while an uninterruptible action finishes before its scope closes", async () => {
+void test("unmount returns while an uninterruptible action finishes before its scope closes", async () => {
   const gate = Deferred.makeUnsafe<void>();
   const events: Array<string> = [];
   let continuedBeforeRelease: boolean | undefined;
-  const action = Action.make<string, never>(sourceOf(runtime));
+  const action = actionMake<string, never>(sourceOf(runtime));
   const unsubscribe = action.subscribe(() => undefined);
 
   action.run(
@@ -185,7 +196,9 @@ test("unmount returns while an uninterruptible action finishes before its scope 
   await waitFor(() => events.includes("acquire"), "action resource acquisition");
   unsubscribe();
   assert.deepEqual(action.getSnapshot(), { status: "idle" });
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.deepEqual(events, ["acquire"]);
 
   Deferred.doneUnsafe(gate, Effect.void);
@@ -195,12 +208,12 @@ test("unmount returns while an uninterruptible action finishes before its scope 
   assert.deepEqual(action.getSnapshot(), { status: "idle" });
 });
 
-test("runtime loss closes a live action and publishes Closed after its finalizer", async () => {
+void test("runtime loss closes a live action and publishes Closed after its finalizer", async () => {
   const connection = lifecycle();
   const runtimeFailure = new Error("renderer exited");
   let acquired = 0;
   let released = 0;
-  const action = Action.make<string, never>({ runtime, ...connection.store });
+  const action = actionMake<string, never>({ runtime, ...connection.store });
   const unsubscribe = action.subscribe(() => undefined);
 
   action.run(
@@ -237,10 +250,10 @@ test("runtime loss closes a live action and publishes Closed after its finalizer
   unsubscribe();
 });
 
-test("a failed finalizer blocks a latest replacement and remains observable", async () => {
+void test("a failed finalizer blocks a latest replacement and remains observable", async () => {
   let acquired = false;
   let replacementAcquired = false;
-  const action = Action.make<string, never>(sourceOf(runtime));
+  const action = actionMake<string, never>(sourceOf(runtime));
   const unsubscribe = action.subscribe(() => undefined);
 
   action.run(
@@ -268,12 +281,14 @@ test("a failed finalizer blocks a latest replacement and remains observable", as
   assert.equal(replacementAcquired, false);
   const state = action.getSnapshot();
   assert.equal(state.status, "failure");
-  if (state.status === "failure") assert.match(Cause.pretty(state.cause), /action cleanup failed/);
+  if (state.status === "failure") {
+    assert.match(Cause.pretty(state.cause), /action cleanup failed/);
+  }
   unsubscribe();
 });
 
-test("a run after a failed finalizer starts again instead of repeating the failure", async () => {
-  const action = Action.make<string, never>(sourceOf(runtime));
+void test("a run after a failed finalizer starts again instead of repeating the failure", async () => {
+  const action = actionMake<string, never>(sourceOf(runtime));
   const unsubscribe = action.subscribe(() => undefined);
 
   action.run(
@@ -290,14 +305,14 @@ test("a run after a failed finalizer starts again instead of repeating the failu
   unsubscribe();
 });
 
-test("a run releases its resources when it settles unless it retains its scope", async () => {
+void test("a run releases its resources when it settles unless it retains its scope", async () => {
   for (const retainScope of [false, true]) {
     const events: Array<string> = [];
-    const action = Action.make<string, never>(sourceOf(runtime));
+    const action = actionMake<string, never>(sourceOf(runtime));
     const unsubscribe = action.subscribe(() => undefined);
     action.run(
       () =>
-        Action.invocation(
+        invocation(
           Effect.acquireRelease(
             Effect.sync(() => {
               events.push("acquire");
@@ -313,7 +328,9 @@ test("a run releases its resources when it settles unless it retains its scope",
       "latest",
     );
     await waitFor(() => action.getSnapshot().status === "success", "action success");
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 20);
+    });
     assert.deepEqual(events, retainScope ? ["acquire"] : ["acquire", "release"]);
 
     unsubscribe();

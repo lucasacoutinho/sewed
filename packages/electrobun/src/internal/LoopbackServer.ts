@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { SewedError } from "@sewed/core";
 import { DesktopBridge } from "@sewed/core/desktop";
@@ -23,7 +24,7 @@ interface ChannelPeer {
   readonly chan: number;
   receive?: ((message: unknown) => void) | undefined;
   onClose?: ((reason: SewedError) => void) | undefined;
-  pending: Wire[];
+  pending: Array<Wire>;
   closed: boolean;
 }
 
@@ -57,8 +58,20 @@ type ControlMessage =
       readonly batch: string;
     };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
+type ControlJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<ControlJsonValue>
+  | ControlJsonObject;
+
+interface ControlJsonObject {
+  readonly [key: string]: ControlJsonValue | undefined;
+}
+
+const isRecord = (value: unknown): value is ControlJsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const parseControl = (raw: string): ControlMessage | undefined => {
   let value: unknown;
@@ -67,7 +80,9 @@ const parseControl = (raw: string): ControlMessage | undefined => {
   } catch {
     return undefined;
   }
-  if (!isRecord(value) || typeof value.t !== "string") return undefined;
+  if (!isRecord(value) || typeof value.t !== "string") {
+    return undefined;
+  }
   switch (value.t) {
     case "hello":
       return typeof value.id === "number" && typeof value.pageUrl === "string"
@@ -108,13 +123,16 @@ const parseControl = (raw: string): ControlMessage | undefined => {
 const encodeWsFrame = (opcode: number, payload: Buffer): Buffer => {
   const len = payload.byteLength;
   let headerLen = 2;
-  if (len >= 65536) headerLen = 10;
-  else if (len >= 126) headerLen = 4;
+  if (len >= 65_536) {
+    headerLen = 10;
+  } else if (len >= 126) {
+    headerLen = 4;
+  }
   const frame = Buffer.allocUnsafe(headerLen + len);
   frame[0] = 0x80 | opcode;
   if (len < 126) {
     frame[1] = len;
-  } else if (len < 65536) {
+  } else if (len < 65_536) {
     frame[1] = 126;
     frame.writeUInt16BE(len, 2);
   } else {
@@ -162,17 +180,21 @@ interface BunGlobal {
   }): BunServer;
 }
 
+const isBunGlobal = (value: unknown): value is BunGlobal =>
+  typeof value === "object" &&
+  value !== null &&
+  "serve" in value &&
+  typeof value.serve === "function";
+
 const bunRuntime = (): BunGlobal | undefined => {
-  const candidate = (globalThis as { readonly Bun?: unknown }).Bun;
-  if (
-    typeof candidate === "object" &&
-    candidate !== null &&
-    "serve" in candidate &&
-    typeof (candidate as { serve?: unknown }).serve === "function"
-  )
-    return candidate as BunGlobal;
-  return undefined;
+  const candidate: unknown = Object.getOwnPropertyDescriptor(globalThis, "Bun")?.value;
+  return isBunGlobal(candidate) ? candidate : undefined;
 };
+
+const isNoDelaySocket = (
+  socket: Duplex,
+): socket is Duplex & { setNoDelay(noDelay?: boolean): void } =>
+  "setNoDelay" in socket && typeof socket.setNoDelay === "function";
 
 /**
  * Authenticated loopback WebSocket server multiplexing Sewed JSON and raw binary MessagePack
@@ -200,12 +222,18 @@ const createLoopbackCore = () => {
         readonly protocol: string;
       }
     | undefined => {
-    if (!protocolHeader) return undefined;
+    if (!protocolHeader) {
+      return undefined;
+    }
     for (const part of protocolHeader.split(",")) {
       const candidate = part.trim();
-      if (!candidate.startsWith(PROTOCOL_PREFIX)) continue;
+      if (!candidate.startsWith(PROTOCOL_PREFIX)) {
+        continue;
+      }
       const presented = candidate.slice(PROTOCOL_PREFIX.length);
-      if (presented.length !== 64) continue;
+      if (presented.length !== 64) {
+        continue;
+      }
       const presentedBytes = Buffer.from(presented, "utf8");
       for (const surface of surfaces.values()) {
         if (
@@ -222,7 +250,9 @@ const createLoopbackCore = () => {
   const closeAllChannels = (surface: RegisteredSurface, reason: string) => {
     const error = new SewedError({ code: "Closed", message: reason });
     for (const peer of surface.channels.values()) {
-      if (peer.closed) continue;
+      if (peer.closed) {
+        continue;
+      }
       peer.closed = true;
       peer.pending.length = 0;
       peer.onClose?.(error);
@@ -234,8 +264,9 @@ const createLoopbackCore = () => {
   };
 
   const lookupPeer = (surface: RegisteredSurface, chan: number): ChannelPeer | undefined => {
-    if (chan === surface.lastChan && surface.lastPeer !== undefined && !surface.lastPeer.closed)
+    if (chan === surface.lastChan && surface.lastPeer !== undefined && !surface.lastPeer.closed) {
       return surface.lastPeer;
+    }
     const peer = surface.channels.get(chan);
     if (peer !== undefined && !peer.closed) {
       surface.lastChan = chan;
@@ -246,7 +277,9 @@ const createLoopbackCore = () => {
   };
 
   const detachSocket = (surface: RegisteredSurface, socket: SocketLike) => {
-    if (surface.socket !== socket) return;
+    if (surface.socket !== socket) {
+      return;
+    }
     surface.socket = undefined;
     closeAllChannels(surface, "Renderer disconnected");
     surface.bridge.dispose("renderer-disconnected");
@@ -259,20 +292,33 @@ const createLoopbackCore = () => {
       const len = text.length;
       while (sep < len) {
         const code = text.charCodeAt(sep);
-        if (code === 58) break;
-        if (code < 48 || code > 57) return;
+        if (code === 58) {
+          break;
+        }
+        if (code < 48 || code > 57) {
+          return;
+        }
         chan = chan * 10 + (code - 48);
         sep++;
       }
-      if (sep < 3 || sep >= len) return;
+      if (sep < 3 || sep >= len) {
+        return;
+      }
       const peer = lookupPeer(surface, chan);
-      if (peer === undefined) return;
+      if (peer === undefined) {
+        return;
+      }
       const payload = text.slice(sep + 1);
-      if (peer.receive !== undefined) peer.receive(payload);
-      else peer.pending.push(payload);
+      if (peer.receive !== undefined) {
+        peer.receive(payload);
+      } else {
+        peer.pending.push(payload);
+      }
       return;
     }
-    if (!text.startsWith("C:")) return;
+    if (!text.startsWith("C:")) {
+      return;
+    }
     const message = parseControl(text.slice(2));
     if (message === undefined) {
       socket.close(1008, "Invalid control message");
@@ -283,11 +329,15 @@ const createLoopbackCore = () => {
         try {
           const result = surface.bridge.hello(message.pageUrl);
           socket.sendText(`C:${JSON.stringify({ t: "ok", id: message.id, result })}`);
-        } catch (cause) {
+        } catch (error_) {
           const error =
-            cause instanceof SewedError
-              ? cause
-              : new SewedError({ code: "Protocol", message: "Renderer handshake failed", cause });
+            error_ instanceof SewedError
+              ? error_
+              : new SewedError({
+                  code: "Protocol",
+                  message: "Renderer handshake failed",
+                  cause: error_,
+                });
           socket.sendText(
             `C:${JSON.stringify({ t: "err", id: message.id, code: error.code, message: error.message })}`,
           );
@@ -312,8 +362,9 @@ const createLoopbackCore = () => {
         const connection: Connection = {
           binaryHeadroom: headerSize(chan),
           send(wire) {
-            if (peerState.closed || surface.socket !== socket)
+            if (peerState.closed || surface.socket !== socket) {
               throw new SewedError({ code: "Closed", message: "Renderer connection closed" });
+            }
             if (typeof wire === "string") {
               socket.sendText(`${textPrefix}${wire}`);
             } else {
@@ -329,7 +380,9 @@ const createLoopbackCore = () => {
             peerState.onClose = onClose;
             if (peerState.pending.length > 0) {
               const buffered = peerState.pending.splice(0, peerState.pending.length);
-              for (const item of buffered) receive(item);
+              for (const item of buffered) {
+                receive(item);
+              }
             }
             return () => {
               peerState.receive = undefined;
@@ -337,7 +390,9 @@ const createLoopbackCore = () => {
             };
           },
           close() {
-            if (peerState.closed) return;
+            if (peerState.closed) {
+              return;
+            }
             peerState.closed = true;
             peerState.pending.length = 0;
             surface.channels.delete(chan);
@@ -357,13 +412,17 @@ const createLoopbackCore = () => {
               );
             }
           },
-          (cause) => {
+          (error_: unknown) => {
             connection.close();
             if (surface.socket === socket) {
               const error =
-                cause instanceof SewedError
-                  ? cause
-                  : new SewedError({ code: "Closed", message: "Binding open failed", cause });
+                error_ instanceof SewedError
+                  ? error_
+                  : new SewedError({
+                      code: "Closed",
+                      message: "Binding open failed",
+                      cause: error_,
+                    });
               socket.sendText(
                 `C:${JSON.stringify({ t: "err", id: message.id, code: error.code, message: error.message })}`,
               );
@@ -396,11 +455,15 @@ const createLoopbackCore = () => {
         try {
           surface.bridge.observe(message.session, message.batch, process.pid);
           socket.sendText(`C:${JSON.stringify({ t: "ok", id: message.id, result: null })}`);
-        } catch (cause) {
+        } catch (error_) {
           const error =
-            cause instanceof SewedError
-              ? cause
-              : new SewedError({ code: "Protocol", message: "Invalid observations", cause });
+            error_ instanceof SewedError
+              ? error_
+              : new SewedError({
+                  code: "Protocol",
+                  message: "Invalid observations",
+                  cause: error_,
+                });
           socket.sendText(
             `C:${JSON.stringify({ t: "err", id: message.id, code: error.code, message: error.message })}`,
           );
@@ -412,12 +475,19 @@ const createLoopbackCore = () => {
 
   const handleBinary = (surface: RegisteredSurface, bytes: Uint8Array) => {
     const chan = readChannel(bytes);
-    if (chan === undefined) return;
+    if (chan === undefined) {
+      return;
+    }
     const peer = lookupPeer(surface, chan);
-    if (peer === undefined) return;
+    if (peer === undefined) {
+      return;
+    }
     const payload = bytes.subarray(headerSize(chan));
-    if (peer.receive !== undefined) peer.receive(payload);
-    else peer.pending.push(new Uint8Array(payload));
+    if (peer.receive !== undefined) {
+      peer.receive(payload);
+    } else {
+      peer.pending.push(new Uint8Array(payload));
+    }
   };
 
   const register = (bridge: SessionBridge) => {
@@ -495,9 +565,13 @@ const startBunLoopbackServer = (bun: BunGlobal): LoopbackServer => {
     port: 0,
     fetch(request, srv) {
       const url = new URL(request.url);
-      if (url.pathname !== "/sewed") return new Response("Not Found", { status: 404 });
+      if (url.pathname !== "/sewed") {
+        return new Response("Not Found", { status: 404 });
+      }
       const matched = findSurface(request.headers.get("sec-websocket-protocol"));
-      if (matched === undefined) return new Response("Forbidden", { status: 403 });
+      if (matched === undefined) {
+        return new Response("Forbidden", { status: 403 });
+      }
       const upgraded = srv.upgrade(request, {
         data: { surface: matched.surface },
         headers: { "Sec-WebSocket-Protocol": matched.protocol },
@@ -532,23 +606,20 @@ const startBunLoopbackServer = (bun: BunGlobal): LoopbackServer => {
       },
       message(ws, message) {
         const socket = ws.data.socket;
-        if (socket === undefined) return;
-        if (typeof message === "string") handleText(ws.data.surface, socket, message);
-        else
-          handleBinary(
-            ws.data.surface,
-            message instanceof Uint8Array
-              ? message
-              : new Uint8Array(
-                  (message as ArrayBufferView).buffer,
-                  (message as ArrayBufferView).byteOffset,
-                  (message as ArrayBufferView).byteLength,
-                ),
-          );
+        if (socket === undefined) {
+          return;
+        }
+        if (typeof message === "string") {
+          handleText(ws.data.surface, socket, message);
+        } else {
+          handleBinary(ws.data.surface, message);
+        }
       },
       close(ws) {
         const socket = ws.data.socket;
-        if (socket !== undefined) detachSocket(ws.data.surface, socket);
+        if (socket !== undefined) {
+          detachSocket(ws.data.surface, socket);
+        }
       },
     },
   });
@@ -577,7 +648,9 @@ export const startLoopbackServerSync = (): LoopbackServer | undefined => {
 
 export const startLoopbackServer = async (): Promise<LoopbackServer> => {
   const bun = bunRuntime();
-  if (bun !== undefined) return startBunLoopbackServer(bun);
+  if (bun !== undefined) {
+    return startBunLoopbackServer(bun);
+  }
 
   const {
     surfaces,
@@ -617,32 +690,41 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
         `Sec-WebSocket-Accept: ${accept}\r\n` +
         `Sec-WebSocket-Protocol: ${matched.protocol}\r\n\r\n`,
     );
-    if ("setNoDelay" in rawSocket && typeof rawSocket.setNoDelay === "function")
+    if (isNoDelaySocket(rawSocket)) {
       rawSocket.setNoDelay(true);
+    }
     openNodeSockets.add(rawSocket);
 
     const { surface } = matched;
     let closed = false;
     const socket: SocketLike = {
       sendText(data) {
-        if (closed) return;
+        if (closed) {
+          return;
+        }
         rawSocket.write(encodeWsFrame(0x1, Buffer.from(data, "utf8")));
       },
       sendBinary(data) {
-        if (closed) return;
+        if (closed) {
+          return;
+        }
         rawSocket.write(
           encodeWsFrame(0x2, Buffer.from(data.buffer, data.byteOffset, data.byteLength)),
         );
       },
       sendBinaryChannel(chan, payload) {
-        if (closed) return;
+        if (closed) {
+          return;
+        }
         const frame = packBinaryDataFrame(chan, payload);
         rawSocket.write(
           encodeWsFrame(0x2, Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength)),
         );
       },
       close(code = 1000, reason = "") {
-        if (closed) return;
+        if (closed) {
+          return;
+        }
         closed = true;
         const reasonBytes = Buffer.from(reason, "utf8");
         const body = Buffer.allocUnsafe(2 + reasonBytes.byteLength);
@@ -664,24 +746,31 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
 
     let buffer: Buffer = head.byteLength > 0 ? Buffer.from(head) : Buffer.alloc(0);
     let fragmentedOpcode = 0;
-    let fragments: Buffer[] = [];
+    let fragments: Array<Buffer> = [];
     let fragmentedBytes = 0;
 
     const drain = () => {
       while (buffer.byteLength >= 2) {
-        const b0 = buffer[0]!;
-        const b1 = buffer[1]!;
+        const b0 = buffer[0];
+        const b1 = buffer[1];
+        if (b0 === undefined || b1 === undefined) {
+          return;
+        }
         const fin = (b0 & 0x80) !== 0;
         const opcode = b0 & 0x0f;
         const masked = (b1 & 0x80) !== 0;
         let payloadLen = b1 & 0x7f;
         let offset = 2;
         if (payloadLen === 126) {
-          if (buffer.byteLength < 4) return;
+          if (buffer.byteLength < 4) {
+            return;
+          }
           payloadLen = buffer.readUInt16BE(2);
           offset = 4;
         } else if (payloadLen === 127) {
-          if (buffer.byteLength < 10) return;
+          if (buffer.byteLength < 10) {
+            return;
+          }
           const big = buffer.readBigUInt64BE(2);
           if (big > BigInt(MAX_FRAME_BYTES)) {
             socket.close(1009, "Message too big");
@@ -695,17 +784,19 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
           return;
         }
         const maskLen = masked ? 4 : 0;
-        if (buffer.byteLength < offset + maskLen + payloadLen) return;
+        if (buffer.byteLength < offset + maskLen + payloadLen) {
+          return;
+        }
         const payload = Buffer.allocUnsafe(payloadLen);
         if (masked) {
-          const m0 = buffer[offset]!;
-          const m1 = buffer[offset + 1]!;
-          const m2 = buffer[offset + 2]!;
-          const m3 = buffer[offset + 3]!;
+          const m0 = buffer[offset] ?? 0;
+          const m1 = buffer[offset + 1] ?? 0;
+          const m2 = buffer[offset + 2] ?? 0;
+          const m3 = buffer[offset + 3] ?? 0;
           const dataStart = offset + 4;
           for (let i = 0; i < payloadLen; i++) {
             const mask = i % 4 === 0 ? m0 : i % 4 === 1 ? m1 : i % 4 === 2 ? m2 : m3;
-            payload[i] = buffer[dataStart + i]! ^ mask;
+            payload[i] = (buffer[dataStart + i] ?? 0) ^ mask;
           }
         } else {
           buffer.copy(payload, 0, offset, offset + payloadLen);
@@ -720,7 +811,9 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
           rawSocket.write(encodeWsFrame(0xa, payload));
           continue;
         }
-        if (opcode === 0xa) continue;
+        if (opcode === 0xa) {
+          continue;
+        }
 
         let effectiveOpcode = opcode;
         let completePayload = payload;
@@ -735,7 +828,9 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
             return;
           }
           fragments.push(payload);
-          if (!fin) continue;
+          if (!fin) {
+            continue;
+          }
           effectiveOpcode = fragmentedOpcode;
           completePayload = Buffer.concat(fragments);
           fragmentedOpcode = 0;
@@ -774,7 +869,9 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
     };
     rawSocket.once("close", finish);
     rawSocket.once("error", finish);
-    if (buffer.byteLength > 0) drain();
+    if (buffer.byteLength > 0) {
+      drain();
+    }
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -801,7 +898,9 @@ export const startLoopbackServer = async (): Promise<LoopbackServer> => {
           surface.socket?.close(1000, "Host closed");
         }
         surfaces.clear();
-        for (const socket of openNodeSockets) socket.destroy();
+        for (const socket of openNodeSockets) {
+          socket.destroy();
+        }
         openNodeSockets.clear();
         server.close(() => resolve());
       }),

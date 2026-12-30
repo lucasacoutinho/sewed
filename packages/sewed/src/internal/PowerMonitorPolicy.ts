@@ -1,10 +1,11 @@
 import { Effect, Schema } from "effect";
 import type { Stream } from "effect";
-import * as PowerMonitor from "../PowerMonitor.ts";
+import { IdleThreshold } from "../PowerMonitor.ts";
+import type { State, Event } from "../PowerMonitor.ts";
 import { SewedError } from "../SewedError.ts";
 import { protocolError } from "./ProtocolError.ts";
 
-const decodeThreshold = Schema.decodeUnknownSync(PowerMonitor.IdleThreshold);
+const decodeThreshold = Schema.decodeUnknownSync(IdleThreshold);
 
 /**
  * The platform calls a power capability makes once its input has been checked. `native` supplies
@@ -12,10 +13,8 @@ const decodeThreshold = Schema.decodeUnknownSync(PowerMonitor.IdleThreshold);
  * requires, so the rules above it stay free of any runtime requirement of their own.
  */
 export interface Core<R> {
-  readonly state: (
-    idleThresholdSeconds: number,
-  ) => Effect.Effect<PowerMonitor.State, SewedError, R>;
-  readonly events: Stream.Stream<PowerMonitor.Event, SewedError, R>;
+  readonly state: (idleThresholdSeconds: number) => Effect.Effect<State, SewedError, R>;
+  readonly events: Stream.Stream<Event, SewedError, R>;
 }
 
 /**

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Schema } from "effect";
 import { ContentTracing, NetLog, PowerSaveBlocker } from "@sewed/core";
 
-test("operation schemas keep their closed sets and bounds", () => {
+void test("operation schemas keep their closed sets and bounds", () => {
   const kind = Schema.decodeUnknownExit(PowerSaveBlocker.Kind);
   assert.equal(kind("prevent-display-sleep")._tag, "Success");
   assert.equal(kind("prevent-everything")._tag, "Failure");
@@ -15,7 +15,7 @@ test("operation schemas keep their closed sets and bounds", () => {
     trace({
       included: ["*"],
       mode: "record-continuously",
-      nativeHeapProfiling: { dumpInterval: 0, samplingInterval: 131072 },
+      nativeHeapProfiling: { dumpInterval: 0, samplingInterval: 131_072 },
     })._tag,
     "Success",
   );

@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import type { Effect, Stream } from "effect";
-import * as Binary from "./Binary.ts";
-import * as Image from "./Image.ts";
+import { Bytes } from "./Binary.ts";
+import { Bitmap, Source } from "./Image.ts";
 import { Bounds } from "./internal/Geometry.ts";
 import type { MainContext } from "./RuntimeContext.ts";
 import type { SewedError } from "./SewedError.ts";
@@ -169,7 +169,7 @@ export type CaptureOptions = typeof CaptureOptions.Type;
  * `height` are always pixels, never DIPs — a consumer who wants bytes alone reads one field.
  */
 export const Capture = Schema.Struct({
-  bytes: Binary.Bytes,
+  bytes: Bytes,
   width: Schema.Finite,
   height: Schema.Finite,
   scaleFactor: Schema.Finite,
@@ -417,7 +417,7 @@ export type ImageAnimationPolicy = typeof ImageAnimationPolicy.Type;
  * One rendered frame: the whole frame as a BGRA bitmap, and the rectangle that changed since the
  * frame before, in device-independent pixels.
  */
-export const Frame = Schema.Struct({ bitmap: Image.Bitmap, dirty: Bounds });
+export const Frame = Schema.Struct({ bitmap: Bitmap, dirty: Bounds });
 export type Frame = typeof Frame.Type;
 
 export const FrameOptions = Schema.Struct({
@@ -444,7 +444,7 @@ export type Painting = typeof Painting.Type;
 /** Files dragged out of a page, by absolute path, and the image shown under the pointer. */
 export const Drag = Schema.Struct({
   files: Schema.NonEmptyArray(Schema.String.check(Schema.isMinLength(1))),
-  icon: Image.Source,
+  icon: Source,
 });
 export type Drag = typeof Drag.Type;
 
@@ -470,8 +470,8 @@ export type WebRtcIpHandlingPolicy = typeof WebRtcIpHandlingPolicy.Type;
 
 /** The UDP ports WebRTC may use; both zero lifts the restriction. */
 export const UdpPortRange = Schema.Struct({
-  min: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65535 })),
-  max: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65535 })),
+  min: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
+  max: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
 }).check(Schema.makeFilter((range) => range.min <= range.max || "min must not exceed max"));
 export type UdpPortRange = typeof UdpPortRange.Type;
 

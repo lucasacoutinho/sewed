@@ -5,9 +5,9 @@ import type { Observation } from "../lib/Diagnostics.js";
 import { forward } from "../lib/internal/RendererDiagnostics.js";
 import { startRendererBlockingMonitor } from "../lib/internal/Tracing.js";
 
-test("renderer observations have one batch in flight and a bounded waiting buffer", async () => {
-  const batches: { events: unknown[]; dropped: number }[] = [];
-  const acknowledgments: (() => void)[] = [];
+void test("renderer observations have one batch in flight and a bounded waiting buffer", async () => {
+  const batches: Array<{ events: Array<unknown>; dropped: number }> = [];
+  const acknowledgments: Array<() => void> = [];
   const bridge: Bridge = {
     hello: async () => undefined,
     open: async () => undefined,
@@ -18,7 +18,9 @@ test("renderer observations have one batch in flight and a bounded waiting buffe
     observe: async (_session, batch) => {
       assert.ok(new TextEncoder().encode(batch).byteLength <= 256 * 1024);
       batches.push(JSON.parse(batch));
-      await new Promise<void>((resolve) => acknowledgments.push(resolve));
+      await new Promise<void>((resolve) => {
+        acknowledgments.push(resolve);
+      });
     },
   };
   const sink = forward(bridge, "document");
@@ -37,7 +39,9 @@ test("renderer observations have one batch in flight and a bounded waiting buffe
   assert.equal(batches.length, 1);
   for (let index = 0; index < 5; index++) {
     acknowledgments.shift()?.();
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
   }
   assert.equal(
     batches.reduce((sum, batch) => sum + batch.events.length, 0),
@@ -60,8 +64,8 @@ test("renderer observations have one batch in flight and a bounded waiting buffe
   assert.equal(batches.length, 5);
 });
 
-test("the renderer reports an oversized observation and stops on a rejected batch", async () => {
-  const batches: unknown[] = [];
+void test("the renderer reports an oversized observation and stops on a rejected batch", async () => {
+  const batches: Array<unknown> = [];
   const sink = forward(
     {
       hello: async () => undefined,
@@ -85,14 +89,16 @@ test("the renderer reports an oversized observation and stops on a rejected batc
     intervalMs: 500,
     delayMs: 0,
   } as const;
-  sink.emit({ ...sample, runtimeId: "🧵".repeat(65536) });
+  sink.emit({ ...sample, runtimeId: "🧵".repeat(65_536) });
   sink.emit(sample);
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
   sink.emit(sample);
   assert.deepEqual(batches, [{ events: [], dropped: 1 }]);
 });
 
-test("startRendererBlockingMonitor captures sanitized LoAF scripts and rAF frame drops", () => {
+void test("startRendererBlockingMonitor captures sanitized LoAF scripts and rAF frame drops", () => {
   const originalPO = globalThis.PerformanceObserver;
   const originalRAF = globalThis.requestAnimationFrame;
   const originalCAF = globalThis.cancelAnimationFrame;
@@ -101,11 +107,11 @@ test("startRendererBlockingMonitor captures sanitized LoAF scripts and rAF frame
 
   try {
     // 1. Chromium LoAF path: strips query/hash from scriptUrl and picks longest blocking script.
-    let loafCallback: ((list: { getEntries: () => readonly unknown[] }) => void) | undefined;
+    let loafCallback: ((list: { getEntries: () => ReadonlyArray<unknown> }) => void) | undefined;
     let disconnected = false;
     class FakeLoafObserver {
       static supportedEntryTypes = ["long-animation-frame"];
-      constructor(cb: (list: { getEntries: () => readonly unknown[] }) => void) {
+      constructor(cb: (list: { getEntries: () => ReadonlyArray<unknown> }) => void) {
         loafCallback = cb;
       }
       observe() {}
@@ -113,9 +119,9 @@ test("startRendererBlockingMonitor captures sanitized LoAF scripts and rAF frame
         disconnected = true;
       }
     }
-    (globalThis as Record<string, unknown>)["PerformanceObserver"] = FakeLoafObserver;
+    Reflect.set(globalThis, "PerformanceObserver", FakeLoafObserver);
 
-    const loafEvents: Observation[] = [];
+    const loafEvents: Array<Observation> = [];
     const stopLoaf = startRendererBlockingMonitor((obs) => loafEvents.push(obs), placement);
     loafCallback?.({
       getEntries: () => [
@@ -146,20 +152,18 @@ test("startRendererBlockingMonitor captures sanitized LoAF scripts and rAF frame
     assert.equal(JSON.stringify(loaf).includes("secret"), false);
 
     // 2. WebKit / fallback rAF jank path when LoAF is absent.
-    (globalThis as Record<string, unknown>)["PerformanceObserver"] = undefined;
+    Reflect.set(globalThis, "PerformanceObserver", undefined);
     let scheduledCb: ((now: number) => void) | undefined;
     let canceledId: number | undefined;
-    (globalThis as Record<string, unknown>)["requestAnimationFrame"] = (
-      cb: (now: number) => void,
-    ) => {
+    Reflect.set(globalThis, "requestAnimationFrame", (cb: (now: number) => void) => {
       scheduledCb = cb;
       return 42;
-    };
-    (globalThis as Record<string, unknown>)["cancelAnimationFrame"] = (id: number) => {
+    });
+    Reflect.set(globalThis, "cancelAnimationFrame", (id: number) => {
       canceledId = id;
-    };
+    });
 
-    const rafEvents: Observation[] = [];
+    const rafEvents: Array<Observation> = [];
     const stopRaf = startRendererBlockingMonitor((obs) => rafEvents.push(obs), placement, {
       frameDropThresholdMs: 50,
     });
@@ -174,8 +178,8 @@ test("startRendererBlockingMonitor captures sanitized LoAF scripts and rAF frame
     assert.equal(drop.kind, "animation-frame-drop");
     assert.ok(drop.durationMs >= 79);
   } finally {
-    (globalThis as Record<string, unknown>)["PerformanceObserver"] = originalPO;
-    (globalThis as Record<string, unknown>)["requestAnimationFrame"] = originalRAF;
-    (globalThis as Record<string, unknown>)["cancelAnimationFrame"] = originalCAF;
+    Reflect.set(globalThis, "PerformanceObserver", originalPO);
+    Reflect.set(globalThis, "requestAnimationFrame", originalRAF);
+    Reflect.set(globalThis, "cancelAnimationFrame", originalCAF);
   }
 });

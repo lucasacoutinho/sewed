@@ -1,11 +1,14 @@
 import { Effect, Layer, Scope } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
-import { clientContext, type Bound, type Declaration } from "../Binding.ts";
+import { clientContext } from "../Binding.ts";
+import type { Bound, Declaration } from "../Binding.ts";
 import { server } from "../Runtime.ts";
-import { ClientContext, type UtilityContext, type WorkerContext } from "../RuntimeContext.ts";
+import { ClientContext } from "../RuntimeContext.ts";
+import type { UtilityContext, WorkerContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as BindingContract from "./BindingContract.ts";
-import { handlerLayer, type HandlerLayer } from "./HandlerLayer.ts";
+import { validate } from "./BindingContract.ts";
+import { handlerLayer } from "./HandlerLayer.ts";
+import type { HandlerLayer } from "./HandlerLayer.ts";
 
 type Server = Effect.Success<ReturnType<typeof server>>;
 
@@ -17,7 +20,7 @@ export const ownerDefinitions = <R extends WorkerContext | UtilityContext>(
   const definitions = new WeakMap<
     object,
     {
-      readonly keys: readonly string[];
+      readonly keys: ReadonlyArray<string>;
       readonly program: Effect.Effect<Server, unknown, R | ClientContext | Scope.Scope>;
     }
   >();
@@ -25,7 +28,7 @@ export const ownerDefinitions = <R extends WorkerContext | UtilityContext>(
   function define<Rpcs extends Rpc.Any, E>(
     protocol: RpcGroup.RpcGroup<Rpcs>,
     handlers: HandlerLayer<Rpcs, E, R | ClientContext>,
-    bindings: readonly Declaration<string>[],
+    bindings: ReadonlyArray<Declaration<string>>,
   ) {
     const definition = Object.freeze({ protocol });
     definitions.set(definition, {
@@ -38,18 +41,19 @@ export const ownerDefinitions = <R extends WorkerContext | UtilityContext>(
     return definition;
   }
 
-  const start = (definition: unknown, bindings: readonly Bound[]) =>
+  const start = (definition: unknown, bindings: ReadonlyArray<Bound>) =>
     Effect.gen(function* () {
       const registered =
         typeof definition === "object" && definition !== null
           ? definitions.get(definition)
           : undefined;
-      if (!registered)
+      if (!registered) {
         return yield* new SewedError({
           code: "Startup",
           message: `${kind} entry must default-export ${kind}.define(...)`,
         });
-      yield* BindingContract.validate(
+      }
+      yield* validate(
         registered.keys,
         bindings.map(({ slot }) => slot.key),
         `${kind} bindings do not match its dependency declarations`,

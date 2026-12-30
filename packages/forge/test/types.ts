@@ -1,6 +1,6 @@
 import { Effect, Stream } from "effect";
 import type { Scope } from "effect";
-import { MainContext, RendererContext, SewedError } from "@sewed/core";
+import type { MainContext, RendererContext, SewedError } from "@sewed/core";
 import { App, BrowserWindow, CommandLine, Gpu, Paths, Protocol, Session } from "@sewed/core/main";
 import { CrashReporter, Updater } from "../lib/index.js";
 import { makeConfig } from "../lib/config.js";
@@ -24,9 +24,8 @@ const feed: Effect.Effect<Updater.Feed, SewedError, MainContext> = Updater.githu
 const updater: Effect.Effect<Updater.Handle, SewedError, MainContext | Scope.Scope> = Updater.make({
   url: "https://update.electronjs.org/sewed/app/win32-x64/1.0.0",
 });
-const state: Stream.Stream<Updater.State, SewedError, MainContext> = Effect.runSync(
-  Effect.succeed(undefined as unknown as Updater.Handle),
-).state;
+declare const updaterHandle: Updater.Handle;
+const state: Stream.Stream<Updater.State, SewedError, MainContext> = updaterHandle.state;
 const url: string = Updater.feedUrl({ owner: "sewed", repo: "app" }, "darwin", "arm64", "1.2.3");
 void feed;
 void updater;
@@ -61,7 +60,9 @@ App.run(
   ],
   Effect.gen(function* () {
     yield* launcherChecks;
-    if (yield* handoff) return yield* App.quit;
+    if (yield* handoff) {
+      return yield* App.quit;
+    }
     const instance = yield* App.claimInstance({ data: { source: "desktop" } });
     const session = yield* Session.defaultSession;
     yield* Protocol.handle(session, jobwright, serve);
@@ -73,7 +74,7 @@ App.run(
   }).pipe(Effect.catchTag("SecondaryInstance", () => App.quit)),
 );
 // @ts-expect-error CrashReporter.startup is gone; declare the reporter.
-CrashReporter.startup({ productName: "app" });
+void CrashReporter.startup;
 Effect.gen(function* () {
   // @ts-expect-error a declaration is a value, not an Effect: it cannot be yielded after readiness.
   yield* CrashReporter.declare({ productName: "app" });

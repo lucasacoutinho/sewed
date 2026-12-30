@@ -1,15 +1,27 @@
 import { Context, Deferred, Effect, Scheduler, Schema } from "effect";
 import type { Scope } from "effect";
-import { clientContext, makeBound, type Bound, type Declaration } from "./Binding.ts";
+import { clientContext, makeBound } from "./Binding.ts";
+import type { Bound, Declaration } from "./Binding.ts";
 import { ClientContext, RendererContext, rendererIdentity } from "./RuntimeContext.ts";
 import type { ConnectionFactory } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
 import { Hello, Packet, PortTransfer } from "./internal/Bridge.ts";
-import * as BindingContract from "./internal/BindingContract.ts";
+import { validate } from "./internal/BindingContract.ts";
 import type { Connection } from "./internal/Transport.ts";
 import { OwnerContext, Sink } from "./internal/Diagnostics.ts";
-import * as RendererDiagnostics from "./internal/RendererDiagnostics.ts";
-import * as Tracing from "./internal/Tracing.ts";
+import { forward } from "./internal/RendererDiagnostics.ts";
+import { instrument, startRendererBlockingMonitor } from "./internal/Tracing.ts";
+
+const toClosedError = (reason: unknown): SewedError =>
+  reason instanceof SewedError
+    ? reason
+    : new SewedError({
+        code: "Closed",
+        message: reason instanceof Error ? reason.message : "Binding connection closed",
+        ...(reason === undefined ? null : { cause: reason }),
+      });
+
+const ignore = () => {};
 
 const decodePacket = Schema.decodeUnknownSync(Packet);
 const isPortTransfer = Schema.is(PortTransfer);
@@ -17,12 +29,12 @@ const isPortTransfer = Schema.is(PortTransfer);
 /** The slot keys this document declares; main's `load` must bind exactly these. */
 export interface Entry<Keys extends string = string> {
   readonly url: URL;
-  readonly bindings: readonly Declaration<Keys>[];
+  readonly bindings: ReadonlyArray<Declaration<Keys>>;
 }
 
 export const entry = <Keys extends string = never>(
   url: URL,
-  options: { readonly bindings: readonly Declaration<Keys>[] } = { bindings: [] },
+  options: { readonly bindings: ReadonlyArray<Declaration<Keys>> } = { bindings: [] },
 ): Entry<Keys> => ({
   url,
   ...options,
@@ -43,37 +55,41 @@ export const entry = <Keys extends string = never>(
 export const local = <Keys extends string = never>(
   path: string,
   importMetaUrl: string,
-  options: { readonly bindings: readonly Declaration<Keys>[] } = { bindings: [] },
+  options: { readonly bindings: ReadonlyArray<Declaration<Keys>> } = { bindings: [] },
 ): Entry<Keys> => {
   let resolved: URL;
   let base: URL;
   try {
     resolved = new URL(path, importMetaUrl);
     base = new URL(".", importMetaUrl);
-  } catch (cause) {
+  } catch (error) {
     throw new SewedError({
       code: "Protocol",
       message: `Invalid local document path: ${path}`,
-      cause,
+      cause: error,
     });
   }
-  if (resolved.protocol !== "file:")
+  if (resolved.protocol !== "file:") {
     throw new SewedError({
       code: "Protocol",
       message: `Local document path must resolve to a file: URL: ${path}`,
     });
-  if (!resolved.href.startsWith(base.href))
+  }
+  if (!resolved.href.startsWith(base.href)) {
     throw new SewedError({
       code: "Protocol",
       message: `Local document path escapes its base directory: ${path}`,
     });
+  }
   return entry(resolved, options);
 };
 
 const utf8 = new TextEncoder();
 const base64Of = (text: string): string => {
   let binary = "";
-  for (const byte of utf8.encode(text)) binary += String.fromCharCode(byte);
+  for (const byte of utf8.encode(text)) {
+    binary += String.fromCharCode(byte);
+  }
   return btoa(binary);
 };
 
@@ -85,8 +101,9 @@ const base64Of = (text: string): string => {
  * instead. Refuses an empty string with `Protocol`.
  */
 export const inline = (html: string): Entry<never> => {
-  if (html === "")
+  if (html === "") {
     throw new SewedError({ code: "Protocol", message: "inline requires a non-empty document" });
+  }
   return entry(new URL(`data:text/html;base64,${base64Of(html)}`), { bindings: [] });
 };
 
@@ -97,24 +114,27 @@ export const inline = (html: string): Entry<never> => {
  */
 export const view = <Keys extends string = never>(
   path: string,
-  options: { readonly bindings: readonly Declaration<Keys>[] } = { bindings: [] },
+  options: { readonly bindings: ReadonlyArray<Declaration<Keys>> } = { bindings: [] },
 ): Entry<Keys> => {
-  if (path === "" || path.startsWith("/") || path.includes("\\"))
+  if (path === "" || path.startsWith("/") || path.includes("\\")) {
     throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}` });
+  }
   const segments = path.split("/");
   if (
     segments.length < 2 ||
     segments.some((segment) => segment === "" || segment === "." || segment === "..")
-  )
+  ) {
     throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}` });
+  }
   let resolved: URL;
   try {
     resolved = new URL(`views://${path}`);
-  } catch (cause) {
-    throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}`, cause });
+  } catch (error) {
+    throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}`, cause: error });
   }
-  if (resolved.protocol !== "views:" || resolved.hostname === "")
+  if (resolved.protocol !== "views:" || resolved.hostname === "") {
     throw new SewedError({ code: "Protocol", message: `Invalid view path: ${path}` });
+  }
   return entry(resolved, options);
 };
 
@@ -129,19 +149,22 @@ export const pathOf = (file: File): Effect.Effect<string, SewedError, RendererCo
     Effect.try({
       try: () => {
         const bridge = window.sewed;
-        if (!bridge)
+        if (!bridge) {
           throw new SewedError({
             code: "Startup",
             message: "Sewed preload is missing. Load this renderer with window.webContents.load.",
           });
-        if (bridge.pathOf === undefined)
+        }
+        if (bridge.pathOf === undefined) {
           throw new SewedError({
             code: "Native",
             message: "This desktop runtime does not expose native paths for dropped files",
           });
+        }
         const path = bridge.pathOf(file);
-        if (path === "")
+        if (path === "") {
           throw new SewedError({ code: "Protocol", message: "File has no native path" });
+        }
         return path;
       },
       catch: (cause) =>
@@ -160,11 +183,12 @@ const connect = (entry: Entry) =>
   Effect.gen(function* () {
     const page = window;
     const bridge = page.sewed;
-    if (!bridge)
+    if (!bridge) {
       return yield* new SewedError({
         code: "Startup",
         message: "Sewed preload is missing. Load this renderer with window.webContents.load.",
       });
+    }
     const reply = yield* Effect.tryPromise({
       try: () => bridge.hello(),
       catch: (cause) =>
@@ -181,21 +205,13 @@ const connect = (entry: Entry) =>
         bridge.disconnect(hello.session);
       }),
     );
-    yield* BindingContract.validate(
+    yield* validate(
       entry.bindings.map((binding) => binding.key),
       hello.bindings.map(({ key }) => key),
       "Renderer bindings do not match the entry contract",
     );
     if (bridge.kind === "connection") {
-      const toClosedError = (reason: unknown): SewedError =>
-        reason instanceof SewedError
-          ? reason
-          : new SewedError({
-              code: "Closed",
-              message: reason instanceof Error ? reason.message : "Binding connection closed",
-              ...(reason === undefined ? {} : { cause: reason }),
-            });
-      const bindings: Bound[] = hello.bindings.map(({ key, ownerId }) =>
+      const bindings: Array<Bound> = hello.bindings.map(({ key, ownerId }) =>
         makeBound(
           Context.Service<Context.Service.Identifier<Bound["slot"]>, ConnectionFactory>(key),
           ownerId,
@@ -210,7 +226,7 @@ const connect = (entry: Entry) =>
                     subscribe: (receive, onClose) =>
                       raw.subscribe(receive, (reason) => onClose(toClosedError(reason))),
                     ...(raw.binaryHeadroom === undefined
-                      ? {}
+                      ? null
                       : { binaryHeadroom: raw.binaryHeadroom }),
                   };
                 },
@@ -239,8 +255,9 @@ const connect = (entry: Entry) =>
         value === null ||
         !("type" in value) ||
         value.type !== "sewed:port"
-      )
+      ) {
         return;
+      }
       const opening =
         event.source === page && isPortTransfer(value) && value.session === hello.session
           ? openings.get(value.connection)
@@ -252,14 +269,17 @@ const connect = (entry: Entry) =>
         event.ports.length !== 1 ||
         !port
       ) {
-        for (const transferred of event.ports) transferred.close();
-        if (opening !== undefined && opening.port === undefined)
+        for (const transferred of event.ports) {
+          transferred.close();
+        }
+        if (opening !== undefined && opening.port === undefined) {
           Deferred.doneUnsafe(
             opening.ready,
             Effect.fail(
               new SewedError({ code: "Protocol", message: "Invalid binding port transfer" }),
             ),
           );
+        }
         return;
       }
       opening.port = port;
@@ -282,7 +302,7 @@ const connect = (entry: Entry) =>
         }
       }),
     );
-    const bindings: Bound[] = hello.bindings.map(({ key, ownerId }) =>
+    const bindings: Array<Bound> = hello.bindings.map(({ key, ownerId }) =>
       makeBound(
         Context.Service<Context.Service.Identifier<Bound["slot"]>, ConnectionFactory>(key),
         ownerId,
@@ -295,19 +315,39 @@ const connect = (entry: Entry) =>
             const receivers = new Set<(cause: SewedError) => void>();
             let failure: SewedError | undefined;
             let disposed = false;
-            let unsubscribe = () => {};
+            let unsubscribe = ignore;
             const fail = (cause: SewedError) => {
-              if (failure !== undefined) return;
+              if (failure !== undefined) {
+                return;
+              }
               failure = cause;
               Deferred.doneUnsafe(ready, Effect.fail(cause));
-              for (const receive of receivers) receive(cause);
+              for (const receive of receivers) {
+                receive(cause);
+              }
             };
+            const onMessageError = (event: MessageEvent<unknown>) =>
+              fail(
+                new SewedError({
+                  code: "Protocol",
+                  message: "Owner message could not be cloned",
+                  cause: event,
+                }),
+              );
+            const onPortClose = () =>
+              fail(new SewedError({ code: "Closed", message: "Owner disconnected" }));
+
             const close = () => {
-              if (disposed) return;
+              if (disposed) {
+                return;
+              }
               disposed = true;
-              if (openings.get(id) === opening) openings.delete(id);
-              if (failure === undefined)
+              if (openings.get(id) === opening) {
+                openings.delete(id);
+              }
+              if (failure === undefined) {
                 fail(new SewedError({ code: "Closed", message: "Binding port is closed" }));
+              }
               unsubscribe();
               opening.port?.close();
               bridge.close(hello.session, id);
@@ -316,16 +356,23 @@ const connect = (entry: Entry) =>
             unsubscribe = bridge.subscribe(id, (value) => {
               try {
                 const packet = decodePacket(value);
-                if (packet.connection === id)
+                if (packet.connection === id) {
                   fail(new SewedError({ code: "Closed", message: packet.error }));
-              } catch (cause) {
+                }
+              } catch (error) {
                 fail(
-                  new SewedError({ code: "Protocol", message: "Invalid preload packet", cause }),
+                  new SewedError({
+                    code: "Protocol",
+                    message: "Invalid preload packet",
+                    cause: error,
+                  }),
                 );
               }
             });
             const port = yield* Effect.gen(function* () {
-              if (failure !== undefined) return yield* failure;
+              if (failure !== undefined) {
+                return yield* failure;
+              }
               const opened = yield* Effect.tryPromise({
                 try: () => bridge.open(hello.session, key, id),
                 catch: (cause) =>
@@ -345,10 +392,14 @@ const connect = (entry: Entry) =>
                 failure === undefined ? Deferred.await(ready) : Effect.fail(failure),
               );
             }).pipe(Effect.onError(() => Effect.sync(close)));
-            if (openings.get(id) === opening) openings.delete(id);
+            if (openings.get(id) === opening) {
+              openings.delete(id);
+            }
             return {
               send: (message) => {
-                if (failure !== undefined) throw failure;
+                if (failure !== undefined) {
+                  throw failure;
+                }
                 port.postMessage(message);
               },
               close,
@@ -360,40 +411,30 @@ const connect = (entry: Entry) =>
                 const onMessage = (event: MessageEvent<unknown>) => {
                   try {
                     receive(event.data);
-                  } catch (cause) {
+                  } catch (error) {
                     fail(
                       new SewedError({
                         code: "Protocol",
                         message: "Owner message could not be handled",
-                        cause,
+                        cause: error,
                       }),
                     );
                   }
                 };
-                const onMessageError = (event: MessageEvent<unknown>) =>
-                  fail(
-                    new SewedError({
-                      code: "Protocol",
-                      message: "Owner message could not be cloned",
-                      cause: event,
-                    }),
-                  );
-                const onPortClose = () =>
-                  fail(new SewedError({ code: "Closed", message: "Owner disconnected" }));
                 receivers.add(onClose);
                 try {
                   port.addEventListener("message", onMessage);
                   port.addEventListener("messageerror", onMessageError);
                   port.addEventListener("close", onPortClose);
                   port.start();
-                } catch (cause) {
+                } catch (error_) {
                   port.removeEventListener("message", onMessage);
                   port.removeEventListener("messageerror", onMessageError);
                   port.removeEventListener("close", onPortClose);
                   const error = new SewedError({
                     code: "Protocol",
                     message: "Owner port could not start",
-                    cause,
+                    cause: error_,
                   });
                   fail(error);
                   receivers.delete(onClose);
@@ -429,12 +470,17 @@ const makeBrowserScheduler = (): {
   let head = 0;
   let phase: "Idle" | "Scheduled" | "Closed" = "Idle";
   channel.port1.onmessage = () => {
-    if (phase !== "Scheduled") return;
+    if (phase !== "Scheduled") {
+      return;
+    }
     // Reentrant scheduling posts a new turn, never extending the current flush.
     phase = "Idle";
     const end = queue.length;
     while (head < end) {
-      const task = queue[head]!;
+      const task = queue[head];
+      if (!task) {
+        throw new Error("Missing scheduled renderer task");
+      }
       queue[head++] = undefined;
       task();
     }
@@ -444,10 +490,14 @@ const makeBrowserScheduler = (): {
     }
   };
   const scheduler = new Scheduler.MixedScheduler("async", (task) => {
-    if (phase === "Closed") return () => {};
+    if (phase === "Closed") {
+      return () => {};
+    }
     let cancelled = false;
     queue.push(() => {
-      if (!cancelled) task();
+      if (!cancelled) {
+        task();
+      }
     });
     if (phase === "Idle") {
       phase = "Scheduled";
@@ -490,17 +540,20 @@ export const run = <E>(
           return Effect.sync(() => window.removeEventListener("pagehide", unload));
         });
       }).pipe(
-        Tracing.instrument,
+        instrument,
         Effect.provideService(ClientContext, runtime),
         Effect.provideService(OwnerContext, { id: hello.runtimeId }),
       );
       if (hello.tracing) {
-        const diagnostics = RendererDiagnostics.forward(bridge, hello.session);
-        const stopBlockingMonitor = Tracing.startRendererBlockingMonitor(diagnostics.emit, {
-          runtime: "renderer",
-          threadId: 0,
-          runtimeId: hello.runtimeId,
-        });
+        const diagnostics = forward(bridge, hello.session);
+        const stopBlockingMonitor = startRendererBlockingMonitor(
+          (event) => diagnostics.emit(event),
+          {
+            runtime: "renderer",
+            threadId: 0,
+            runtimeId: hello.runtimeId,
+          },
+        );
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             stopBlockingMonitor();
@@ -508,7 +561,9 @@ export const run = <E>(
           }),
         );
         yield* program.pipe(Effect.provideService(Sink, diagnostics));
-      } else yield* program;
+      } else {
+        yield* program;
+      }
     }),
   ).pipe(Effect.provideService(RendererContext, rendererIdentity));
 

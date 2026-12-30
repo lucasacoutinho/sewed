@@ -16,12 +16,16 @@ import {
   toBuildArch,
   toBuildPlatform,
   toNodePlatform,
-  type BuildArch,
-  type BuildPlatform,
-  type DesktopBuildConfig,
-  type DesktopBuildResult,
-  type ElectronFileRule,
-  type ReleaseChannel,
+} from "./Config.ts";
+import type {
+  BuildArch,
+  BuildPlatform,
+  DesktopBuildConfig,
+  DesktopBuildResult,
+  ElectronPlatformTarget,
+  JsonObject,
+  JsonValue,
+  ReleaseChannel,
 } from "./Config.ts";
 import {
   assertDeclaredAssetsExist,
@@ -45,21 +49,27 @@ export interface ElectronBuildOptions {
   readonly electronBuilderBin?: string;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const defaultTargetsFor = (platform: BuildPlatform, arch: BuildArch) => {
-  if (platform === "win") return [{ target: "nsis", arch: [arch] }];
-  if (platform === "mac")
+  if (platform === "win") {
+    return [{ target: "nsis", arch: [arch] }];
+  }
+  if (platform === "mac") {
     return [
       { target: "dmg", arch: [arch] },
       { target: "zip", arch: [arch] },
     ];
+  }
   return [
     { target: "AppImage", arch: [arch] },
     { target: "deb", arch: [arch] },
   ];
 };
+
+const jsonTarget = (entry: string | ElectronPlatformTarget) =>
+  typeof entry === "string" ? entry : { ...entry };
 
 const createElectronBuilderConfig = (
   config: DesktopBuildConfig,
@@ -71,7 +81,7 @@ const createElectronBuilderConfig = (
     readonly signExecutable?: boolean;
   } = {},
   staged?: { readonly dir: string; readonly cwd: string },
-): Record<string, unknown> => {
+): { [key: string]: JsonValue | undefined } => {
   const arch = options.arch ?? toBuildArch();
   const electron = config.electron ?? {};
   const extraConfig = electron.extraConfig ?? {};
@@ -82,7 +92,7 @@ const createElectronBuilderConfig = (
 
   const mainEntry = normalizeEntryPath(config.entry.main, "entry.main");
   const rawExtraMetadata = extraConfig["extraMetadata"];
-  const existingExtraMetadata: Record<string, unknown> = isRecord(rawExtraMetadata)
+  const existingExtraMetadata: { [key: string]: JsonValue | undefined } = isRecord(rawExtraMetadata)
     ? { ...rawExtraMetadata }
     : {};
   if (typeof existingExtraMetadata["main"] === "string") {
@@ -101,22 +111,25 @@ const createElectronBuilderConfig = (
     (config.version !== undefined && config.version.trim().length > 0
       ? config.version.trim()
       : undefined);
-  const extraMetadata: Record<string, unknown> = {
+  const extraMetadata: JsonObject = {
     ...existingExtraMetadata,
     main: mainEntry,
-    ...(resolvedVersion === undefined ? {} : { version: resolvedVersion }),
+    ...(resolvedVersion === undefined ? null : { version: resolvedVersion }),
   };
 
   const assets = collectEntryAssets(config.entry);
   const assetRoot = assets.length ? resolveElectronAssetRoot(config.entry) : ".";
-  const assetFileRules: ElectronFileRule[] = [];
-  if (staged) assertDeclaredAssetsExist("electron", staged.cwd, assets);
+  const assetFileRules: Array<JsonObject> = [];
+  if (staged) {
+    assertDeclaredAssetsExist("electron", staged.cwd, assets);
+  }
   let includesStaged = false;
   for (const asset of assets) {
     validateNonAotAsset("electron", asset);
     const destination = posix.join(assetRoot, asset.output);
-    if (destination === mainEntry)
+    if (destination === mainEntry) {
       throw new Error(`Entry asset conflicts with entry.main: ${destination}`);
+    }
     // electron-builder filters directories by filename. Stage renamed files before it walks them.
     if (posix.basename(asset.source) !== posix.basename(destination)) {
       if (!staged) {
@@ -141,7 +154,9 @@ const createElectronBuilderConfig = (
   }
 
   const rawExtraFiles = extraConfig["files"];
-  const baseFiles = electron.files ?? (Array.isArray(rawExtraFiles) ? rawExtraFiles : undefined);
+  const baseFiles: ReadonlyArray<JsonValue> | undefined =
+    electron.files?.map((rule) => (typeof rule === "string" ? rule : { ...rule })) ??
+    (Array.isArray(rawExtraFiles) ? rawExtraFiles : undefined);
   const files =
     assetFileRules.length > 0 ? [...(baseFiles ?? ["**/*"]), ...assetFileRules] : baseFiles;
 
@@ -149,8 +164,8 @@ const createElectronBuilderConfig = (
   const updaterCacheDirName =
     config.updater?.updaterCacheDirName ?? config.publish?.updaterCacheDirName;
   const updateOptions = {
-    ...(channel === undefined || channel === "stable" ? {} : { channel }),
-    ...(updaterCacheDirName === undefined ? {} : { updaterCacheDirName }),
+    ...(channel === undefined || channel === "stable" ? null : { channel }),
+    ...(updaterCacheDirName === undefined ? null : { updaterCacheDirName }),
   };
   const publish =
     config.publish === undefined || config.updater?.enabled === false
@@ -161,7 +176,7 @@ const createElectronBuilderConfig = (
             owner: config.publish.owner,
             repo: config.publish.repo,
             releaseType: config.publish.releaseType ?? "release",
-            ...(config.publish.host === undefined ? {} : { host: config.publish.host }),
+            ...(config.publish.host === undefined ? null : { host: config.publish.host }),
             ...updateOptions,
           }
         : {
@@ -181,49 +196,51 @@ const createElectronBuilderConfig = (
     ...(electron.electronUpdaterCompatibility === undefined
       ? { electronUpdaterCompatibility: ">=6.0.0" }
       : { electronUpdaterCompatibility: electron.electronUpdaterCompatibility }),
-    ...(electron.asar === undefined ? {} : { asar: electron.asar }),
-    ...(publish === undefined ? {} : { publish }),
+    ...(electron.asar === undefined ? null : { asar: electron.asar }),
+    ...(publish === undefined ? null : { publish }),
     directories: {
       output: outputDir,
-      ...(electron.buildResources === undefined ? {} : { buildResources: electron.buildResources }),
+      ...(electron.buildResources === undefined
+        ? null
+        : { buildResources: electron.buildResources }),
     },
     ...(config.extraResources === undefined
-      ? {}
+      ? null
       : {
           extraResources: config.extraResources.map((spec) => ({
             from: spec.from,
             to: spec.to,
-            ...(spec.filter === undefined ? {} : { filter: [...spec.filter] }),
+            ...(spec.filter === undefined ? null : { filter: [...spec.filter] }),
           })),
         }),
     mac: {
-      ...(macIcon === undefined ? {} : { icon: macIcon }),
-      ...(electron.mac?.category === undefined ? {} : { category: electron.mac.category }),
-      target: electron.mac?.target ?? defaultTargetsFor("mac", arch),
+      ...(macIcon === undefined ? null : { icon: macIcon }),
+      ...(electron.mac?.category === undefined ? null : { category: electron.mac.category }),
+      target: electron.mac?.target?.map(jsonTarget) ?? defaultTargetsFor("mac", arch),
     },
     linux: {
-      ...(linuxIcon === undefined ? {} : { icon: linuxIcon }),
-      ...(electron.linux?.category === undefined ? {} : { category: electron.linux.category }),
+      ...(linuxIcon === undefined ? null : { icon: linuxIcon }),
+      ...(electron.linux?.category === undefined ? null : { category: electron.linux.category }),
       ...(electron.linux?.maintainer === undefined
-        ? {}
+        ? null
         : { maintainer: electron.linux.maintainer }),
       ...(electron.linux?.executableName === undefined
-        ? {}
+        ? null
         : { executableName: electron.linux.executableName }),
       ...(electron.linux?.syncDesktopName === undefined
-        ? {}
+        ? null
         : { syncDesktopName: electron.linux.syncDesktopName }),
-      target: electron.linux?.target ?? defaultTargetsFor("linux", arch),
+      target: electron.linux?.target?.map(jsonTarget) ?? defaultTargetsFor("linux", arch),
     },
-    ...(electron.deb === undefined ? {} : { deb: electron.deb }),
+    ...(electron.deb === undefined ? null : { deb: electron.deb }),
     win: {
-      ...(winIcon === undefined ? {} : { icon: winIcon }),
-      ...(signExecutable === undefined ? {} : { signExecutable }),
-      target: electron.win?.target ?? defaultTargetsFor("win", arch),
+      ...(winIcon === undefined ? null : { icon: winIcon }),
+      ...(signExecutable === undefined ? null : { signExecutable }),
+      target: electron.win?.target?.map(jsonTarget) ?? defaultTargetsFor("win", arch),
     },
-    ...(electron.nsis === undefined ? {} : { nsis: electron.nsis }),
+    ...(electron.nsis === undefined ? null : { nsis: electron.nsis }),
     ...extraConfig,
-    ...(files === undefined ? {} : { files }),
+    ...(files === undefined ? null : { files }),
     extraMetadata,
   };
 };
@@ -241,11 +258,15 @@ export const generateElectronBuilderConfig = (
     readonly channel?: ReleaseChannel;
     readonly signExecutable?: boolean;
   } = {},
-): Record<string, unknown> => createElectronBuilderConfig(config, options);
+): JsonObject => createElectronBuilderConfig(config, options);
 
 const unpackedDirName = (platform: BuildPlatform, arch: BuildArch): string => {
-  if (platform === "win") return arch === "arm64" ? "win-arm64-unpacked" : "win-unpacked";
-  if (platform === "linux") return arch === "arm64" ? "linux-arm64-unpacked" : "linux-unpacked";
+  if (platform === "win") {
+    return arch === "arm64" ? "win-arm64-unpacked" : "win-unpacked";
+  }
+  if (platform === "linux") {
+    return arch === "arm64" ? "linux-arm64-unpacked" : "linux-unpacked";
+  }
   return arch === "arm64" ? "mac-arm64" : "mac";
 };
 
@@ -267,7 +288,7 @@ const writeAfterPackScript = (params: {
     updateYml: params.updateYml,
     receiptPath,
     ...(params.existingAfterPack === undefined
-      ? {}
+      ? null
       : { existingAfterPack: params.existingAfterPack }),
   };
   const script = `"use strict";
@@ -325,15 +346,21 @@ interface AfterPackReceipt {
 }
 
 const readAfterPackReceipt = (receiptPath: string): AfterPackReceipt | undefined => {
-  if (!existsSync(receiptPath)) return undefined;
+  if (!existsSync(receiptPath)) {
+    return undefined;
+  }
   const parsed: unknown = JSON.parse(readFileSync(receiptPath, "utf8"));
-  if (!isRecord(parsed)) return undefined;
+  if (!isRecord(parsed)) {
+    return undefined;
+  }
   return {
-    ...(typeof parsed["appOutDir"] === "string" ? { appOutDir: parsed["appOutDir"] } : {}),
-    ...(typeof parsed["resourcesDir"] === "string" ? { resourcesDir: parsed["resourcesDir"] } : {}),
+    ...(typeof parsed["appOutDir"] === "string" ? { appOutDir: parsed["appOutDir"] } : null),
+    ...(typeof parsed["resourcesDir"] === "string"
+      ? { resourcesDir: parsed["resourcesDir"] }
+      : null),
     ...(typeof parsed["updateConfigPath"] === "string"
       ? { updateConfigPath: parsed["updateConfigPath"] }
-      : {}),
+      : null),
   };
 };
 
@@ -384,8 +411,10 @@ export const buildElectron = async (
         platform,
         arch,
         version,
-        ...(channel === undefined ? {} : { channel }),
-        ...(options.signExecutable === undefined ? {} : { signExecutable: options.signExecutable }),
+        ...(channel === undefined ? null : { channel }),
+        ...(options.signExecutable === undefined
+          ? null
+          : { signExecutable: options.signExecutable }),
       },
       { cwd, dir: join(staging, "entry-assets") },
     );
@@ -416,7 +445,7 @@ export const buildElectron = async (
         productName: config.productName,
         updateYml,
         ...(priorAfterPack === undefined
-          ? {}
+          ? null
           : { existingAfterPack: resolve(cwd, priorAfterPack) }),
       });
       generated["afterPack"] = prepared.scriptPath;
@@ -445,7 +474,7 @@ export const buildElectron = async (
       packageName: "electron-builder",
       binName: "electron-builder",
       ...(options.electronBuilderBin === undefined
-        ? {}
+        ? null
         : { explicitBin: options.electronBuilderBin }),
       args,
     });
@@ -462,7 +491,9 @@ export const buildElectron = async (
           : `exited with code ${result.status ?? 1}`;
       throw new Error(`electron-builder ${detail}`);
     }
-    if (receiptPath !== undefined) receipt = readAfterPackReceipt(receiptPath);
+    if (receiptPath !== undefined) {
+      receipt = readAfterPackReceipt(receiptPath);
+    }
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
@@ -495,6 +526,6 @@ export const buildElectron = async (
     version,
     appOutDir,
     resourcesDir,
-    ...(updateConfigPath === undefined ? {} : { updateConfigPath }),
+    ...(updateConfigPath === undefined ? null : { updateConfigPath }),
   };
 };

@@ -40,7 +40,7 @@ const Text = Schema.String.check(Schema.isMinLength(1));
 export const FileFilter = Schema.Struct({
   name: Text,
   extensions: Schema.NonEmptyArray(
-    Text.check(Schema.isPattern(/^(?:\*|[^.*?/\\\s\u0000-\u001f\u007f]+)$/)),
+    Text.check(Schema.isPattern(/^(?:\*|(?:(?![.*?/\\\s\u007f])[\u0020-\uffff])+)$/)),
   ),
 });
 export type FileFilter = typeof FileFilter.Type;

@@ -5,11 +5,11 @@ export interface DocLink {
 
 export interface DocGroup {
   readonly label: string;
-  readonly items: readonly DocLink[];
+  readonly items: ReadonlyArray<DocLink>;
 }
 
 /** Every guide in `docs/` appears exactly once; `scripts/sync-docs.mjs` checks the two agree. */
-export const docsGroups: readonly DocGroup[] = [
+export const docsGroups: ReadonlyArray<DocGroup> = [
   {
     label: "Get started",
     items: [

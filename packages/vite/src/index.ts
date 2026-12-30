@@ -4,17 +4,10 @@ import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Plugin, ViteDevServer } from "vite";
 import { launchManagedProcess, stopManagedProcess } from "./internal/process.js";
-import {
-  RestartCoordinator,
-  type RestartCoordinatorOptions,
-} from "./internal/restart-coordinator.js";
-import {
-  emitProject,
-  isWithin,
-  resolveProject,
-  type EmittedProject,
-  type ProjectInfo,
-} from "./internal/tsc.js";
+import { RestartCoordinator } from "./internal/restart-coordinator.js";
+import type { RestartCoordinatorOptions } from "./internal/restart-coordinator.js";
+import { emitProject, isWithin, resolveProject } from "./internal/tsc.js";
+import type { EmittedProject, ProjectInfo } from "./internal/tsc.js";
 import type { SewedViteEvent } from "./events.js";
 
 export type { SewedViteEvent };
@@ -28,9 +21,9 @@ export interface SewedViteOptions {
   readonly tsconfig?: string;
   readonly cwd?: string;
   readonly electronPath?: string;
-  readonly electronArgs?: readonly string[];
+  readonly electronArgs?: ReadonlyArray<string>;
   readonly electrobunPath?: string;
-  readonly electrobunArgs?: readonly string[];
+  readonly electrobunArgs?: ReadonlyArray<string>;
   readonly env?: Readonly<Record<string, string>>;
   readonly debounceMs?: number;
   readonly onEvent?: (event: SewedViteEvent) => void;
@@ -81,8 +74,12 @@ export function sewed(options: SewedViteOptions): Plugin {
       addWatchTarget(resolve(activeProjectDir, tsconfig));
 
       watcherListener = (_event: string, changedPath: string): void => {
-        if (isWithin(developmentDir, resolve(activeProjectDir, changedPath))) return;
-        if (!isWatchedPath(activeProjectDir, changedPath, watchTargets)) return;
+        if (isWithin(developmentDir, resolve(activeProjectDir, changedPath))) {
+          return;
+        }
+        if (!isWatchedPath(activeProjectDir, changedPath, watchTargets)) {
+          return;
+        }
         coordinator?.request();
       };
       nextServer.watcher.on("all", watcherListener);
@@ -92,14 +89,19 @@ export function sewed(options: SewedViteOptions): Plugin {
       nextServer.httpServer?.once("close", serverCloseListener);
 
       return () => {
-        if (listenListener !== undefined) return;
+        if (listenListener !== undefined) {
+          return;
+        }
         listenListener = () => {
           listenListener = undefined;
           void start().catch((error: unknown) => reportStartupFailure(error));
         };
         const httpServer = nextServer.httpServer;
-        if (httpServer === null || httpServer.listening) listenListener();
-        else httpServer.once("listening", listenListener);
+        if (httpServer === null || httpServer.listening) {
+          listenListener();
+        } else {
+          httpServer.once("listening", listenListener);
+        }
       };
     },
 
@@ -111,8 +113,12 @@ export function sewed(options: SewedViteOptions): Plugin {
   return plugin;
 
   async function start(): Promise<void> {
-    if (startPromise !== undefined) return startPromise;
-    if (shutdownPromise !== undefined) return shutdownPromise;
+    if (startPromise !== undefined) {
+      return startPromise;
+    }
+    if (shutdownPromise !== undefined) {
+      return shutdownPromise;
+    }
     const activeServer = server;
     const activeProjectDir = projectDir;
     if (activeServer === undefined || activeProjectDir === undefined) {
@@ -133,7 +139,7 @@ export function sewed(options: SewedViteOptions): Plugin {
         return;
       }
       const coordinatorOptions: RestartCoordinatorOptions<EmittedProject> = {
-        ...(options.debounceMs === undefined ? {} : { debounceMs: options.debounceMs }),
+        ...(options.debounceMs === undefined ? null : { debounceMs: options.debounceMs }),
         build: async (generation, signal) => {
           const project = await resolveProject({
             projectDir: activeProjectDir,
@@ -141,7 +147,9 @@ export function sewed(options: SewedViteOptions): Plugin {
             main: options.main,
             signal,
             onConfigPaths: (paths) => {
-              for (const path of paths) addWatchTarget(path);
+              for (const path of paths) {
+                addWatchTarget(path);
+              }
             },
           });
           updateWatchTargets(activeServer, project);
@@ -159,7 +167,7 @@ export function sewed(options: SewedViteOptions): Plugin {
             const electrobun = resolveElectrobun({
               cwd: activeProjectDir,
               ...(options.electrobunPath === undefined
-                ? {}
+                ? null
                 : { electrobunPath: options.electrobunPath }),
             });
             const isJs = /\.[cm]?js$/i.test(electrobun);
@@ -173,7 +181,7 @@ export function sewed(options: SewedViteOptions): Plugin {
           }
           const electron = resolveElectron({
             cwd: activeProjectDir,
-            ...(options.electronPath === undefined ? {} : { electronPath: options.electronPath }),
+            ...(options.electronPath === undefined ? null : { electronPath: options.electronPath }),
           });
           return launchManagedProcess({
             command: electron,
@@ -188,7 +196,9 @@ export function sewed(options: SewedViteOptions): Plugin {
           await rm(artifact.stageDir, { recursive: true, force: true });
         },
         onEvent: (event) => {
-          if (event.type === "build-failed") activeServer.config.logger.error(event.error);
+          if (event.type === "build-failed") {
+            activeServer.config.logger.error(event.error);
+          }
           options.onEvent?.(event);
         },
         onProcessExit: () => {
@@ -209,7 +219,9 @@ export function sewed(options: SewedViteOptions): Plugin {
   }
 
   async function shutdown(): Promise<void> {
-    if (shutdownPromise !== undefined) return shutdownPromise;
+    if (shutdownPromise !== undefined) {
+      return shutdownPromise;
+    }
     shutdownPromise = (async () => {
       const activeServer = server;
       if (
@@ -225,7 +237,9 @@ export function sewed(options: SewedViteOptions): Plugin {
         watcherListener = undefined;
       }
       try {
-        if (coordinator !== undefined) await coordinator.shutdown();
+        if (coordinator !== undefined) {
+          await coordinator.shutdown();
+        }
         if (sessionDir !== undefined) {
           await rm(sessionDir, { recursive: true, force: true });
           sessionDir = undefined;
@@ -250,10 +264,18 @@ export function sewed(options: SewedViteOptions): Plugin {
 
   function updateWatchTargets(activeServer: ViteDevServer, project: ProjectInfo): void {
     watchTargets.clear();
-    for (const path of project.configPaths) watchTargets.add(path);
-    for (const path of project.includeRoots) watchTargets.add(path);
-    for (const path of project.files) watchTargets.add(path);
-    for (const path of project.watchFiles) watchTargets.add(path);
+    for (const path of project.configPaths) {
+      watchTargets.add(path);
+    }
+    for (const path of project.includeRoots) {
+      watchTargets.add(path);
+    }
+    for (const path of project.files) {
+      watchTargets.add(path);
+    }
+    for (const path of project.watchFiles) {
+      watchTargets.add(path);
+    }
     watchTargets.add(join(project.projectDir, "package.json"));
     activeServer.watcher.add([...watchTargets]);
   }
@@ -265,7 +287,9 @@ export function sewed(options: SewedViteOptions): Plugin {
 
   function reportStartupFailure(error: unknown): void {
     const activeServer = server;
-    if (activeServer !== undefined) activeServer.config.logger.error(errorMessage(error));
+    if (activeServer !== undefined) {
+      activeServer.config.logger.error(errorMessage(error));
+    }
     void shutdown()
       .then(async () => {
         if (
@@ -281,13 +305,16 @@ export function sewed(options: SewedViteOptions): Plugin {
 
   function reportShutdownFailure(error: unknown): void {
     const activeServer = server;
-    if (activeServer !== undefined) activeServer.config.logger.error(errorMessage(error));
+    if (activeServer !== undefined) {
+      activeServer.config.logger.error(errorMessage(error));
+    }
   }
 }
 
 function validateOptions(options: SewedViteOptions): void {
-  if (options.main.trim() === "")
+  if (options.main.trim() === "") {
     throw new Error("@sewed/vite requires a non-empty main TypeScript source path");
+  }
   if (options.tsconfig !== undefined && options.tsconfig.trim() === "") {
     throw new Error("@sewed/vite tsconfig must be a non-empty path when provided");
   }
@@ -314,8 +341,9 @@ export function resolveElectron(options?: {
 }): string {
   const projectDir = resolve(options?.cwd ?? process.cwd());
   const electronPath = options?.electronPath;
-  if (electronPath !== undefined)
+  if (electronPath !== undefined) {
     return isAbsolute(electronPath) ? electronPath : resolve(projectDir, electronPath);
+  }
   const require = createRequire(join(projectDir, "package.json"));
   let value: unknown;
   try {
@@ -342,8 +370,9 @@ export function resolveElectrobun(options?: {
 }): string {
   const projectDir = resolve(options?.cwd ?? process.cwd());
   const electrobunPath = options?.electrobunPath;
-  if (electrobunPath !== undefined)
+  if (electrobunPath !== undefined) {
     return isAbsolute(electrobunPath) ? electrobunPath : resolve(projectDir, electrobunPath);
+  }
   const require = createRequire(join(projectDir, "package.json"));
   let manifestPath: string;
   try {
@@ -385,13 +414,17 @@ export function resolveElectrobun(options?: {
 
 function rendererUrl(server: ViteDevServer): string {
   const configured = server.resolvedUrls?.local[0];
-  if (configured !== undefined) return configured;
+  if (configured !== undefined) {
+    return configured;
+  }
   const httpServer = server.httpServer;
-  if (httpServer === null)
+  if (httpServer === null) {
     throw new Error("Vite did not expose an HTTP server for Electron development");
+  }
   const address = httpServer.address();
-  if (address === null || typeof address === "string")
+  if (address === null || typeof address === "string") {
     throw new Error("Vite did not bind a TCP port for Electron development");
+  }
   const protocol = server.config.server.https ? "https" : "http";
   const host =
     address.address === "::" || address.address === "0.0.0.0" ? "127.0.0.1" : address.address;
@@ -406,7 +439,9 @@ function isWatchedPath(
 ): boolean {
   const absolutePath = isAbsolute(changedPath) ? changedPath : resolve(projectDir, changedPath);
   for (const target of targets) {
-    if (isWithin(target, absolutePath)) return true;
+    if (isWithin(target, absolutePath)) {
+      return true;
+    }
   }
   return false;
 }

@@ -1,10 +1,10 @@
 import { Effect } from "effect";
 import type { Cause, Scope } from "effect";
-import type { SewedError } from "@sewed/core";
-import type { ClientContext, RendererContext } from "@sewed/core";
-import type * as Connection from "./Connection.ts";
-import * as Resource from "./Resource.ts";
-import * as Store from "./Store.ts";
+import type { SewedError, ClientContext, RendererContext } from "@sewed/core";
+import type { Source } from "./Connection.ts";
+import { make as resourceMake } from "./Resource.ts";
+import type { Store } from "./Resource.ts";
+import { make as storeMake } from "./Store.ts";
 
 export type Services = ClientContext | RendererContext;
 export type ActionServices = Services | Scope.Scope;
@@ -16,7 +16,7 @@ export type State<A, E> =
   | { readonly status: "interrupted" };
 
 interface Run<A, E> {
-  readonly resource: Resource.Store<A, E>;
+  readonly resource: Store<A, E>;
   unsubscribe: () => void;
 }
 
@@ -36,20 +36,24 @@ export const invocation = <A, E>(
  * first, then scope — on a replacement, a cancel, an unmount or a lost runtime. This module only
  * starts runs and names their states.
  */
-export const make = <A, E>(source: Connection.Source<Services>) => {
-  const owner = Resource.make<A, E, Services>(source);
+export const make = <A, E>(source: Source<Services>) => {
+  const owner = resourceMake<A, E, Services>(source);
   let active = false;
   let run: Run<A, E> | undefined;
 
   const publish = (state: State<A, E>): void => {
     const { status } = store.getSnapshot();
     // `running` and `interrupted` carry nothing, so repeating one would only wake listeners.
-    if (status === state.status && (status === "running" || status === "interrupted")) return;
+    if (status === state.status && (status === "running" || status === "interrupted")) {
+      return;
+    }
     store.publish(state);
   };
 
   const reflect = (current: Run<A, E>): void => {
-    if (!active || run !== current) return;
+    if (!active || run !== current) {
+      return;
+    }
     const state = current.resource.getSnapshot();
     switch (state.status) {
       case "loading":
@@ -69,7 +73,7 @@ export const make = <A, E>(source: Connection.Source<Services>) => {
     return status === "loading" || status === "releasing";
   };
 
-  const store = Store.make<State<A, E>>({ status: "idle" }, () => {
+  const store = storeMake<State<A, E>>({ status: "idle" }, () => {
     active = true;
     return () => {
       active = false;
@@ -81,7 +85,9 @@ export const make = <A, E>(source: Connection.Source<Services>) => {
   return {
     ...store,
     run: (factory: () => Effect.Effect<A, E, ActionServices>, mode: "latest" | "exhaust") => {
-      if (!active || (mode === "exhaust" && busy())) return;
+      if (!active || (mode === "exhaust" && busy())) {
+        return;
+      }
       const previous = run;
       const failedBefore = previous?.resource.getSnapshot().status === "failure";
       const current: Run<A, E> = { resource: owner.createStore(factory), unsubscribe: () => {} };
@@ -91,14 +97,20 @@ export const make = <A, E>(source: Connection.Source<Services>) => {
       previous?.unsubscribe();
       // A finalizer that failed on an earlier run leaves the owner refusing new work, and a new
       // run clears that. A failure that arrives while closing the run this one replaces stands.
-      if (failedBefore && current.resource.getSnapshot().status === "failure")
+      if (failedBefore && current.resource.getSnapshot().status === "failure") {
         current.resource.reload();
+      }
       reflect(current);
     },
     cancel: () => {
-      if (!active) return;
-      if (run === undefined) publish({ status: "interrupted" });
-      else run.resource.release();
+      if (!active) {
+        return;
+      }
+      if (run === undefined) {
+        publish({ status: "interrupted" });
+      } else {
+        run.resource.release();
+      }
     },
   };
 };

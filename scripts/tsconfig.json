@@ -1,0 +1,22 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "rootDirs": ["test/fixtures", "../.artifacts/guides"],
+    "paths": {
+      "@sewed/core": ["../packages/sewed/src/index.ts"],
+      "@sewed/core/main": ["../packages/sewed/src/main.ts"],
+      "@sewed/core/testing": ["../packages/sewed/src/Testing.ts"],
+      "@sewed/core/worker": ["../packages/sewed/src/WorkerApi.ts"],
+      "effect": ["../packages/sewed/node_modules/effect/dist/index.d.ts"],
+      "effect/rpc": ["../packages/sewed/node_modules/effect/dist/rpc/index.d.ts"]
+    }
+  },
+  "include": ["benchmark/*.ts", "benchmark/*.mjs", "test/fixtures/**/*.ts"]
+}

@@ -3,12 +3,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { Cause, Effect, Schema } from "effect";
 import { SewedError } from "../src/SewedError.ts";
-import * as ShellPolicy from "../src/internal/ShellPolicy.ts";
-import * as StandardSchemes from "../src/internal/StandardSchemes.ts";
-import * as Shell from "../src/Shell.ts";
+import { compile, operations as shellPolicyOperations } from "../src/internal/ShellPolicy.ts";
+import type { Core } from "../src/internal/ShellPolicy.ts";
+import { register as standardSchemesRegister } from "../src/internal/StandardSchemes.ts";
+import { Policy } from "../src/Shell.ts";
 
-test("the shell policy accepts one exact mailto address and rejects lists and bare names", () => {
-  const decode = Schema.decodeUnknownExit(Shell.Policy);
+void test("the shell policy accepts one exact mailto address and rejects lists and bare names", () => {
+  const decode = Schema.decodeUnknownExit(Policy);
   assert.equal(decode([{ kind: "mailto", address: "support@jobwright.io" }])._tag, "Success");
   assert.equal(decode([{ kind: "mailto", address: "support" }])._tag, "Failure");
   assert.equal(
@@ -18,8 +19,8 @@ test("the shell policy accepts one exact mailto address and rejects lists and ba
   assert.equal(decode([{ kind: "mailto", address: "a@b@example.com" }])._tag, "Failure");
 });
 
-test("a mailto rule allows one exact recipient with a subject or body and nothing else", () => {
-  const allows = ShellPolicy.compile([
+void test("a mailto rule allows one exact recipient with a subject or body and nothing else", () => {
+  const allows = compile([
     { kind: "mailto", address: "support@jobwright.io" },
     { kind: "origin", origin: "https://jobwright.io" },
   ]);
@@ -35,16 +36,17 @@ test("a mailto rule allows one exact recipient with a subject or body and nothin
   assert.equal(allows(new URL("https://example.com/")), false);
 });
 
-test("a match pattern grants every http and https URL, ports and IP literals included, and nothing else", () => {
-  const allows = ShellPolicy.compile(["*://*/*"]);
+void test("a match pattern grants every http and https URL, ports and IP literals included, and nothing else", () => {
+  const allows = compile(["*://*/*"]);
   for (const url of [
     "https://jobs.example/listing?id=1",
     "http://example.com/",
     "https://example.com:8443/x",
     "http://127.0.0.1:4100/",
     "https://[::1]/",
-  ])
+  ]) {
     assert.equal(allows(new URL(url)), true, url);
+  }
   for (const url of [
     "javascript:alert(1)",
     "file:///etc/passwd",
@@ -58,11 +60,12 @@ test("a match pattern grants every http and https URL, ports and IP literals inc
     // `blob:`/`filesystem:`, neither of which is `http:` or `https:`.
     "blob:https://example.com/x",
     "filesystem:https://example.com/x",
-  ])
+  ]) {
     assert.equal(allows(new URL(url)), false, url);
+  }
 });
 
-test("the shell refuses a pattern that grants a scheme the OS should not get", () => {
+void test("the shell refuses a pattern that grants a scheme the OS should not get", () => {
   for (const pattern of [
     "<all_urls>",
     "javascript://x/*",
@@ -75,21 +78,22 @@ test("the shell refuses a pattern that grants a scheme the OS should not get", (
     // No colon at all must not be sliced with `indexOf(":")` returning -1; it is refused directly.
     "https",
     "httpsX",
-  ])
-    assert.throws(() => ShellPolicy.compile([pattern]), TypeError, pattern);
-  assert.doesNotThrow(() => ShellPolicy.compile(["https://*.example.com/*"]));
+  ]) {
+    assert.throws(() => compile([pattern]), TypeError, pattern);
+  }
+  assert.doesNotThrow(() => compile(["https://*.example.com/*"]));
 });
 
-test("a pattern on a registered standard scheme compiles and matches", () => {
-  StandardSchemes.register(["sewed-shell-standard"]);
-  const allows = ShellPolicy.compile(["sewed-shell-standard://app/*"]);
+void test("a pattern on a registered standard scheme compiles and matches", () => {
+  standardSchemesRegister(["sewed-shell-standard"]);
+  const allows = compile(["sewed-shell-standard://app/*"]);
   assert.equal(allows(new URL("sewed-shell-standard://app/settings")), true);
   assert.equal(allows(new URL("sewed-shell-standard://other/")), false);
 });
 
-test("openExternal refuses a URL carrying credentials whatever the rule", async () => {
-  const calls: string[] = [];
-  const core: ShellPolicy.Core<never> = {
+void test("openExternal refuses a URL carrying credentials whatever the rule", async () => {
+  const calls: Array<string> = [];
+  const core: Core<never> = {
     openExternal: (href) =>
       Effect.sync(() => {
         calls.push(href);
@@ -100,7 +104,7 @@ test("openExternal refuses a URL carrying credentials whatever the rule", async 
     beep: Effect.void,
   };
   const { operations } = await Effect.runPromise(
-    ShellPolicy.operations(
+    shellPolicyOperations(
       { policy: ["*://*/*", { kind: "origin", origin: "https://example.com" }] },
       core,
     ),
@@ -118,9 +122,9 @@ test("openExternal refuses a URL carrying credentials whatever the rule", async 
   assert.deepEqual(calls, []);
 });
 
-test("path roots contain their children, including the filesystem root, without sibling prefixes", async () => {
-  const opened: string[] = [];
-  const core: ShellPolicy.Core<never> = {
+void test("path roots contain their children, including the filesystem root, without sibling prefixes", async () => {
+  const opened: Array<string> = [];
+  const core: Core<never> = {
     openExternal: () => Effect.void,
     openPath: (target) =>
       Effect.sync(() => {
@@ -133,7 +137,7 @@ test("path roots contain their children, including the filesystem root, without 
   };
   const filesystemRoot = path.parse(process.cwd()).root;
   const rootOperations = await Effect.runPromise(
-    ShellPolicy.operations({ policy: [], paths: [filesystemRoot] }, core),
+    shellPolicyOperations({ policy: [], paths: [filesystemRoot] }, core),
   );
   const child = path.join(filesystemRoot, "sewed-shell-policy-child");
   await Effect.runPromise(rootOperations.operations.openPath(child));
@@ -142,7 +146,7 @@ test("path roots contain their children, including the filesystem root, without 
   const root = path.join(filesystemRoot, "sewed-shell-policy-root");
   const sibling = `${root}-sibling`;
   const scopedOperations = await Effect.runPromise(
-    ShellPolicy.operations({ policy: [], paths: [root] }, core),
+    shellPolicyOperations({ policy: [], paths: [root] }, core),
   );
   const exit = await Effect.runPromiseExit(
     scopedOperations.operations.openPath(path.join(sibling, "file.txt")),

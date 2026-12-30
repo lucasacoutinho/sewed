@@ -1,5 +1,6 @@
 import { Effect } from "effect";
-import { SewedError, type SewedErrorReason } from "../SewedError.ts";
+import { SewedError } from "../SewedError.ts";
+import type { SewedErrorReason } from "../SewedError.ts";
 
 /**
  * Shared by session and web contents modules to build `Protocol` errors without circular imports.
@@ -12,8 +13,8 @@ export const protocolError = (
   new SewedError({
     code: "Protocol",
     message,
-    ...(cause === undefined ? {} : { cause }),
-    ...(reason === undefined ? {} : { reason }),
+    ...(cause === undefined ? null : { cause }),
+    ...(reason === undefined ? null : { reason }),
   });
 
 /** Wraps `run`, mapping anything it throws to a `Protocol` `SewedError` unless it already is one. */

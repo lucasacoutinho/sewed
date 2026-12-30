@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import * as Decision from "./Decision.ts";
-import * as UrlRule from "./UrlRule.ts";
+import { definePolicy, Pass } from "./Decision.ts";
+import { Origin, Document, compile as urlRuleCompile } from "./UrlRule.ts";
 
 export const Name = Schema.Literals([
   "notifications",
@@ -30,7 +30,10 @@ const mediaTypes = Schema.optionalKey(Schema.NonEmptyArray(MediaType));
  * would look like it does something and never fire.
  */
 const mediaTypesNarrowsMedia = Schema.makeFilter(
-  (rule: { readonly permissions: readonly Name[]; readonly mediaTypes?: readonly MediaType[] }) => {
+  (rule: {
+    readonly permissions: ReadonlyArray<Name>;
+    readonly mediaTypes?: ReadonlyArray<MediaType>;
+  }) => {
     if (rule.mediaTypes !== undefined && !rule.permissions.includes("media")) {
       return {
         path: ["mediaTypes"],
@@ -40,8 +43,8 @@ const mediaTypesNarrowsMedia = Schema.makeFilter(
   },
 );
 export const Rule = Schema.Union([
-  Schema.Struct({ ...UrlRule.Origin.fields, permissions, mediaTypes }),
-  Schema.Struct({ ...UrlRule.Document.fields, permissions, mediaTypes }),
+  Schema.Struct({ ...Origin.fields, permissions, mediaTypes }),
+  Schema.Struct({ ...Document.fields, permissions, mediaTypes }),
 ]).check(mediaTypesNarrowsMedia);
 export const Rules = Schema.Array(Rule);
 export type Rules = typeof Rules.Type;
@@ -61,20 +64,20 @@ export type Rules = typeof Rules.Type;
  * it never blocks a permission the rule already names outside `media`. A rule with no `mediaTypes`
  * grants any media request, exactly as it did before this field existed.
  */
-export const Policy = Decision.definePolicy({
+export const Policy = definePolicy({
   rules: Rules,
   compile: (rules) => {
     const compiled = rules.map((rule) => ({
       kind: rule.kind,
       permissions: new Set<string>(rule.permissions),
       mediaTypes: rule.mediaTypes === undefined ? undefined : new Set<MediaType>(rule.mediaTypes),
-      matches: UrlRule.compile(rule),
+      matches: urlRuleCompile(rule),
     }));
     return (event: {
       readonly name: string;
       readonly origin: string | null;
       readonly document: string | null;
-      readonly mediaTypes: readonly MediaType[];
+      readonly mediaTypes: ReadonlyArray<MediaType>;
     }) => {
       const origin = event.origin === null ? null : URL.parse(event.origin);
       const document = event.document === null ? null : URL.parse(event.document);
@@ -89,7 +92,7 @@ export const Policy = Decision.definePolicy({
             : document !== null && rule.matches(document)),
       )
         ? "allow"
-        : Decision.Pass;
+        : Pass;
     };
   },
 });

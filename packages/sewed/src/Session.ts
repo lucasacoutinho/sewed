@@ -3,8 +3,8 @@ import { session } from "electron";
 import { Effect } from "effect";
 import { MainContext } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
-import * as Native from "./internal/Session.ts";
-import type { Handle } from "./internal/Session.ts";
+import { fromNative, partitionKey, decodePartition } from "./internal/Session.ts";
+import type { Partition as NativePartition, Handle } from "./internal/Session.ts";
 
 export type { Handle, Partition } from "./internal/Session.ts";
 export type { Handle as Cookies } from "./internal/Cookies.ts";
@@ -15,7 +15,7 @@ const acquire = (run: () => Electron.Session): Effect.Effect<Handle, SewedError,
   Effect.andThen(
     MainContext,
     Effect.try({
-      try: () => Native.fromNative(run()),
+      try: () => fromNative(run()),
       catch: (cause) =>
         new SewedError({ code: "Native", message: "Could not acquire browser session", cause }),
     }),
@@ -26,9 +26,9 @@ const acquire = (run: () => Electron.Session): Effect.Effect<Handle, SewedError,
  * policy door lives on the returned handle.
  */
 export const fromPartition = (
-  partition: Native.Partition,
+  partition: NativePartition,
 ): Effect.Effect<Handle, SewedError, MainContext> =>
-  acquire(() => session.fromPartition(Native.partitionKey(Native.decodePartition(partition))));
+  acquire(() => session.fromPartition(partitionKey(decodePartition(partition))));
 
 /**
  * A persistent session stored at an absolute directory of the application's choosing, instead of
@@ -41,10 +41,12 @@ export const fromPath = (
   Effect.andThen(
     Effect.try({
       try: () => {
-        if (typeof directory !== "string" || !isAbsolute(directory))
+        if (typeof directory !== "string" || !isAbsolute(directory)) {
           throw new SewedError({ code: "Protocol", message: "Session path must be absolute" });
-        if (options.cache !== undefined && typeof options.cache !== "boolean")
+        }
+        if (options.cache !== undefined && typeof options.cache !== "boolean") {
           throw new SewedError({ code: "Protocol", message: "Invalid session cache flag" });
+        }
         return directory;
       },
       catch: (cause) =>

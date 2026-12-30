@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Cause, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
+import type { Scope } from "effect";
+import { Cause, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding, Capability, SewedError } from "../lib/index.js";
 import { makeOwner } from "../lib/Binding.js";
 import { scopedConnection, server } from "../lib/Runtime.js";
-import * as Testing from "../lib/Testing.js";
-import { decodeClient, decodeServer, pair, type Connection } from "../lib/internal/Transport.js";
+import { main } from "../lib/Testing.js";
+import { decodeClient, decodeServer, pair } from "../lib/internal/Transport.js";
+import type { Connection } from "../lib/internal/Transport.js";
 import { waitUntil } from "./wait.ts";
 
 /**
@@ -34,15 +36,17 @@ const handlers = protocol.toLayer({
 });
 
 const failureOf = (exit: Exit.Exit<unknown, unknown>): SewedError | undefined => {
-  if (Exit.isSuccess(exit)) return undefined;
+  if (Exit.isSuccess(exit)) {
+    return undefined;
+  }
   const error: unknown = Cause.squash(exit.cause);
   return error instanceof SewedError ? error : undefined;
 };
 
 interface Tap {
   /** Every packet's tag, in the order it crossed the wire, both directions. */
-  readonly frames: string[];
-  readonly live: Connection[];
+  readonly frames: Array<string>;
+  readonly live: Array<Connection>;
   /** While true the owner's packets are recorded but withheld from the client. */
   hold: boolean;
   /**
@@ -64,9 +68,9 @@ interface Tap {
  */
 const tapped = () =>
   Effect.gen(function* () {
-    const frames: string[] = [];
-    const live: Connection[] = [];
-    const held: (() => void)[] = [];
+    const frames: Array<string> = [];
+    const live: Array<Connection> = [];
+    const held: Array<() => void> = [];
     const tap: Tap = {
       frames,
       live,
@@ -75,7 +79,9 @@ const tapped = () =>
       closeAfterSend: undefined,
       throwOnSend: undefined,
       release: () => {
-        for (const deliver of held.splice(0)) deliver();
+        for (const deliver of held.splice(0)) {
+          deliver();
+        }
       },
     };
     const services = yield* Layer.build(handlers);
@@ -118,8 +124,11 @@ const tapped = () =>
             subscribe: (receive, close) =>
               client.subscribe((message) => {
                 frames.push(decodeServer(message)._tag);
-                if (tap.hold) held.push(() => receive(message));
-                else receive(message);
+                if (tap.hold) {
+                  held.push(() => receive(message));
+                } else {
+                  receive(message);
+                }
               }, close),
             close: () => client.close(),
           };
@@ -144,7 +153,7 @@ const overTap = <A, E>(use: (tap: Tap) => Effect.Effect<A, E, typeof Service | S
                 Capability.client(Service),
                 Binding.layer([Binding.to(Service.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
@@ -152,7 +161,7 @@ const overTap = <A, E>(use: (tap: Tap) => Effect.Effect<A, E, typeof Service | S
     ),
   );
 
-test("an ordinary request whose connection dies as it is being sent answers Closed, reason transport/closed-before-send", async () => {
+void test("an ordinary request whose connection dies as it is being sent answers Closed, reason transport/closed-before-send", async () => {
   const exit = await overTap((tap) =>
     Effect.gen(function* () {
       const service = yield* Service;
@@ -166,7 +175,7 @@ test("an ordinary request whose connection dies as it is being sent answers Clos
   assert.equal(error?.reason, "transport/closed-before-send");
 });
 
-test("a native send throw fails the unsent call Closed and an earlier sent call Unknown", async () => {
+void test("a native send throw fails the unsent call Closed and an earlier sent call Unknown", async () => {
   const exit = await overTap((tap) =>
     Effect.gen(function* () {
       const service = yield* Service;
@@ -192,7 +201,7 @@ test("a native send throw fails the unsent call Closed and an earlier sent call 
   assert.equal(exit.value.connections, 2);
 });
 
-test("an ordinary request that was sent, whose answer is withheld, answers Unknown once the connection is lost", async () => {
+void test("an ordinary request that was sent, whose answer is withheld, answers Unknown once the connection is lost", async () => {
   const exit = await overTap((tap) =>
     Effect.gen(function* () {
       const service = yield* Service;
@@ -220,12 +229,12 @@ test("an ordinary request that was sent, whose answer is withheld, answers Unkno
   assert.equal(error?.reason, "transport/lost-after-send");
 });
 
-test("a stream in flight when the connection is lost answers Unknown", async () => {
+void test("a stream in flight when the connection is lost answers Unknown", async () => {
   const exit = await overTap((tap) =>
     Effect.gen(function* () {
       const service = yield* Service;
       tap.hold = true;
-      const seen: number[] = [];
+      const seen: Array<number> = [];
       const call = yield* service.counting({ count: 1000 }).pipe(
         Stream.runForEach((value) => Effect.sync(() => seen.push(value))),
         Effect.forkScoped,
@@ -248,7 +257,7 @@ test("a stream in flight when the connection is lost answers Unknown", async () 
   assert.deepEqual(seen, []);
 });
 
-test("after the loss the shared client is evicted, and the next call reconnects over a fresh connection", async () => {
+void test("after the loss the shared client is evicted, and the next call reconnects over a fresh connection", async () => {
   const exit = await overTap((tap) =>
     Effect.gen(function* () {
       const service = yield* Service;
@@ -265,7 +274,7 @@ test("after the loss the shared client is evicted, and the next call reconnects 
   assert.ok(Exit.isSuccess(exit), `the test program itself failed: ${String(exit)}`);
 });
 
-test("a first request on a fresh shared client, lost right after its bytes left in the same turn, still answers typed Closed", async () => {
+void test("a first request on a fresh shared client, lost right after its bytes left in the same turn, still answers typed Closed", async () => {
   // Reproduces the final review's T1 sequence exactly: nothing has used this shared client
   // before, so `RpcClient.make`'s own run fiber has not registered a `write` callback yet when
   // the connection dies — still inside the same synchronous `connection.send` call the request's
@@ -290,7 +299,7 @@ test("a first request on a fresh shared client, lost right after its bytes left 
   assert.equal(live, 2, "the next call reconnected over a fresh connection");
 });
 
-test("a follow-up call made inside the failed caller's own continuation reconnects instead of finding the dead client", async () => {
+void test("a follow-up call made inside the failed caller's own continuation reconnects instead of finding the dead client", async () => {
   // Reproduces the final review's T2 sequence: `write`'s resume can run the suspended caller's
   // own continuation inline, nested in `fail`'s own call stack — so a follow-up call that
   // continuation makes runs before `fail` returns. Before `onFailure` ran ahead of the delivery

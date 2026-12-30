@@ -13,10 +13,16 @@
  * registry's own call happens inside Electron's callback, where a throw cannot be caught.
  */
 export const discriminantOf = (answer: unknown): string | undefined => {
-  if (typeof answer === "string") return answer;
-  if (typeof answer !== "object" || answer === null) return undefined;
+  if (typeof answer === "string") {
+    return answer;
+  }
+  if (typeof answer !== "object" || answer === null) {
+    return undefined;
+  }
   try {
-    if (!("kind" in answer)) return undefined;
+    if (!("kind" in answer)) {
+      return undefined;
+    }
     const { kind } = answer;
     return typeof kind === "string" ? kind : undefined;
   } catch {

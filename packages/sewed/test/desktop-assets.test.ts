@@ -9,7 +9,7 @@ import { App } from "../src/desktop.ts";
 import { desktop } from "../src/Testing.ts";
 import { assetUrl, electronRoots } from "../src/internal/DesktopPaths.ts";
 
-test("desktop assets resolve from an app directory, a main file and an explicit dist directory", async (t) => {
+void test("desktop assets resolve from an app directory, a main file and an explicit dist directory", async (t) => {
   const parent = mkdtempSync(join(tmpdir(), "sewed-assets-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const root = join(parent, "project");

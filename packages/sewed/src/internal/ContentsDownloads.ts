@@ -1,15 +1,16 @@
-import type * as Download from "../Download.ts";
-import type { Decision, Offer } from "../Download.ts";
-import type * as Dialog from "../Dialog.ts";
-import { adopt, type AdoptableItem } from "./DownloadItem.ts";
-import * as Decidables from "../Decidables.ts";
-import * as DecisionRegistry from "./DecisionRegistry.ts";
+import type { Handle, Decision, Offer } from "../Download.ts";
+import type { SaveOptions } from "../Dialog.ts";
+import { adopt } from "./DownloadItem.ts";
+import type { AdoptableItem } from "./DownloadItem.ts";
+import { WebContents } from "../Decidables.ts";
+import { hook as decisionRegistryHook } from "./DecisionRegistry.ts";
+import type { Hook } from "./DecisionRegistry.ts";
 
 interface Item extends AdoptableItem {
   getURL(): string;
   getFilename(): string;
   getMimeType(): string;
-  getURLChain(): string[];
+  getURLChain(): Array<string>;
   hasUserGesture(): boolean;
   getContentDisposition(): string;
   setSavePath(path: string): void;
@@ -24,8 +25,8 @@ type Listener = (
 
 /** The structural subset of a native session the download dispatch listens on. */
 export interface SessionLike {
-  on(event: "will-download", listener: Listener): unknown;
-  off(event: "will-download", listener: Listener): unknown;
+  on(event: "will-download", listener: Listener): void;
+  off(event: "will-download", listener: Listener): void;
 }
 
 /**
@@ -43,7 +44,7 @@ export interface Governor {
 }
 
 /** Receives each download a contents' governor accepted. */
-export type Observer = (handle: Download.Handle) => void;
+export type Observer = (handle: Handle) => void;
 
 /**
  * What one session's single native listener dispatches to, keyed by contents id. Governing and
@@ -53,27 +54,27 @@ export type Observer = (handle: Download.Handle) => void;
  * and keyed by id alone a second subscriber replaced the first and took its governance with it.
  */
 interface Registry {
-  readonly governors: Map<number, Governor[]>;
-  readonly observers: Map<number, Observer[]>;
+  readonly governors: Map<number, Array<Governor>>;
+  readonly observers: Map<number, Array<Observer>>;
   readonly listener: Listener;
 }
 
 const registries = new WeakMap<SessionLike, Registry>();
 
 /** Copies validated save dialog options into Electron's mutable shape. */
-const saveDialogOptions = (dialog: Dialog.SaveOptions): Electron.SaveDialogOptions => ({
-  ...(dialog.title === undefined ? {} : { title: dialog.title }),
-  ...(dialog.defaultPath === undefined ? {} : { defaultPath: dialog.defaultPath }),
-  ...(dialog.buttonLabel === undefined ? {} : { buttonLabel: dialog.buttonLabel }),
+const saveDialogOptions = (dialog: SaveOptions): Electron.SaveDialogOptions => ({
+  ...(dialog.title === undefined ? null : { title: dialog.title }),
+  ...(dialog.defaultPath === undefined ? null : { defaultPath: dialog.defaultPath }),
+  ...(dialog.buttonLabel === undefined ? null : { buttonLabel: dialog.buttonLabel }),
   ...(dialog.filters === undefined
-    ? {}
+    ? null
     : {
         filters: dialog.filters.map((filter) => ({
           name: filter.name,
           extensions: [...filter.extensions],
         })),
       }),
-  ...(dialog.properties === undefined ? {} : { properties: [...dialog.properties] }),
+  ...(dialog.properties === undefined ? null : { properties: [...dialog.properties] }),
 });
 
 const offerOf = (item: Item, sourceId: string): Offer => ({
@@ -89,17 +90,23 @@ const offerOf = (item: Item, sourceId: string): Offer => ({
 
 const registryOf = (session: SessionLike): Registry => {
   const existing = registries.get(session);
-  if (existing !== undefined) return existing;
-  const governors = new Map<number, Governor[]>();
-  const observers = new Map<number, Observer[]>();
+  if (existing !== undefined) {
+    return existing;
+  }
+  const governors = new Map<number, Array<Governor>>();
+  const observers = new Map<number, Array<Observer>>();
   const listener: Listener = (event, item, contents) => {
     // One download is one decision and one denial, however many subscribers a contents has: the
     // registration that engaged the listener is the one asked, and governance passes to the next
     // when it ends. In production every registration for one contents resolves the same decidable
     // against the same registry, so which one is asked changes nothing but who publishes.
-    if (contents === null || contents === undefined) return;
+    if (contents === null || contents === undefined) {
+      return;
+    }
     const [governing] = governors.get(contents.id) ?? [];
-    if (governing === undefined) return;
+    if (governing === undefined) {
+      return;
+    }
     const decision =
       governing.decide === undefined
         ? undefined
@@ -110,9 +117,11 @@ const registryOf = (session: SessionLike): Registry => {
       return;
     }
     try {
-      if (decision.kind === "save") item.setSavePath(decision.path);
-      else if (decision.dialog !== undefined)
+      if (decision.kind === "save") {
+        item.setSavePath(decision.path);
+      } else if (decision.dialog !== undefined) {
         item.setSaveDialogOptions(saveDialogOptions(decision.dialog));
+      }
     } catch {
       event.preventDefault();
       governing.onBlocked(item.getURL());
@@ -123,9 +132,13 @@ const registryOf = (session: SessionLike): Registry => {
     // is not adopted. Snapshotted, because an observer that ends its own subscription would
     // otherwise splice the list this walks.
     const receivers = [...(observers.get(contents.id) ?? [])];
-    if (receivers.length === 0) return;
+    if (receivers.length === 0) {
+      return;
+    }
     const handle = adopt(item);
-    for (const receive of receivers) receive(handle);
+    for (const receive of receivers) {
+      receive(handle);
+    }
   };
   const registry: Registry = { governors, observers, listener };
   registries.set(session, registry);
@@ -140,21 +153,28 @@ const registryOf = (session: SessionLike): Registry => {
  */
 const register = <T>(
   session: SessionLike,
-  select: (registry: Registry) => Map<number, T[]>,
+  select: (registry: Registry) => Map<number, Array<T>>,
   contentsId: number,
   value: T,
 ): (() => void) => {
   const registry = registryOf(session);
   const registrations = select(registry);
   const registered = registrations.get(contentsId);
-  if (registered === undefined) registrations.set(contentsId, [value]);
-  else registered.push(value);
+  if (registered === undefined) {
+    registrations.set(contentsId, [value]);
+  } else {
+    registered.push(value);
+  }
   return () => {
     const remaining = registrations.get(contentsId);
     const index = remaining?.indexOf(value) ?? -1;
-    if (remaining === undefined || index === -1) return;
+    if (remaining === undefined || index === -1) {
+      return;
+    }
     remaining.splice(index, 1);
-    if (remaining.length === 0) registrations.delete(contentsId);
+    if (remaining.length === 0) {
+      registrations.delete(contentsId);
+    }
     if (registry.governors.size === 0 && registry.observers.size === 0) {
       session.off("will-download", registry.listener);
       registries.delete(session);
@@ -180,13 +200,9 @@ export const observe = (
  * Keeps the native download dispatch installed while this decidable has at least one decider. The
  * governor is built at the moment the first decider attaches, after the owner registry exists.
  */
-export const hook = (
-  session: SessionLike,
-  contentsId: number,
-  governor: () => Governor,
-): DecisionRegistry.Hook => {
+export const hook = (session: SessionLike, contentsId: number, governor: () => Governor): Hook => {
   let uninstall: (() => void) | undefined;
-  return DecisionRegistry.hook(Decidables.WebContents.Download, {
+  return decisionRegistryHook(WebContents.Download, {
     attach: () => {
       uninstall = install(session, contentsId, governor());
     },

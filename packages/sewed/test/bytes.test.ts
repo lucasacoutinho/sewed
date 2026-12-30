@@ -1,9 +1,9 @@
+import { Predicate, Schema } from "effect";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { MessageChannel } from "node:worker_threads";
-import { Schema } from "effect";
-import * as Binary from "../lib/Binary.js";
+import { Bytes } from "../lib/Binary.js";
 import { decodeBinary, encodeBinary } from "../lib/internal/BinaryWire.js";
 import { here, isBytes } from "../lib/internal/Bytes.js";
 import { decodeClient } from "../lib/internal/Transport.js";
@@ -20,9 +20,13 @@ const requestPart = (message: unknown) => {
  * consumer actually meets is the one a test environment installs over the global — vitest's jsdom
  * hands its own `TextEncoder`, whose output fails `instanceof Uint8Array` in exactly this way.
  */
-const otherRealm = (expression: string): unknown => runInNewContext(expression);
+const otherRealm = (expression: string) => {
+  const view: unknown = runInNewContext(expression);
+  assert.ok(ArrayBuffer.isView(view));
+  return view;
+};
 
-test("isBytes recognizes bytes by what they are, from any realm", () => {
+void test("isBytes recognizes bytes by what they are, from any realm", () => {
   assert.equal(isBytes(new Uint8Array([1, 2, 3, 4])), true);
   assert.equal(isBytes(Buffer.from([1, 2, 3, 4])), true, "a Node Buffer is a Uint8Array");
   assert.equal(isBytes(otherRealm("new Uint8Array([1,2,3,4])")), true);
@@ -34,7 +38,7 @@ test("isBytes recognizes bytes by what they are, from any realm", () => {
   assert.equal(isBytes(otherRealm("new Uint8Array([1,2,3,4,5,6]).subarray(2,5)")), true);
 });
 
-test("isBytes refuses what only looks like bytes", () => {
+void test("isBytes refuses what only looks like bytes", () => {
   assert.equal(isBytes(otherRealm("new Uint8ClampedArray([1,2,3,4])")), false);
   assert.equal(isBytes(otherRealm("new DataView(new ArrayBuffer(4))")), false);
   assert.equal(isBytes(new Uint8ClampedArray([1, 2, 3, 4])), false);
@@ -60,12 +64,12 @@ test("isBytes refuses what only looks like bytes", () => {
   assert.equal(isBytes(new ArrayBuffer(4)), false, "a buffer is not a view over one");
 });
 
-test("here re-views another realm's bytes without copying them", () => {
+void test("here re-views another realm's bytes without copying them", () => {
   const foreign = otherRealm("new Uint8Array([1,2,3,4])");
   assert.ok(isBytes(foreign));
-  assert.equal(foreign instanceof Uint8Array, false, "the premise: the input is not from here");
+  assert.equal(Predicate.isUint8Array(foreign), false, "the premise: the input is not from here");
   const viewed = here(foreign);
-  assert.equal(viewed instanceof Uint8Array, true);
+  assert.equal(Predicate.isUint8Array(viewed), true);
   assert.deepEqual([...viewed], [1, 2, 3, 4]);
   viewed[0] = 99;
   assert.equal(foreign[0], 99, "the view shares the input's memory");
@@ -73,7 +77,7 @@ test("here re-views another realm's bytes without copying them", () => {
   assert.equal(viewed[1], 77, "and the input shares the view's");
 });
 
-test("here keeps a sub-view's window and returns this realm's bytes unchanged", () => {
+void test("here keeps a sub-view's window and returns this realm's bytes unchanged", () => {
   const foreign = otherRealm("new Uint8Array([1,2,3,4,5,6,7,8]).subarray(2,6)");
   assert.ok(isBytes(foreign));
   const viewed = here(foreign);
@@ -86,13 +90,13 @@ test("here keeps a sub-view's window and returns this realm's bytes unchanged", 
   assert.equal(here(ownSub), ownSub);
 });
 
-test("Binary.Bytes accepts another realm's bytes and re-views them", () => {
+void test("Binary.Bytes accepts another realm's bytes and re-views them", () => {
   const foreign = otherRealm("new Uint8Array([1,2,3,4])");
-  const decoded = Schema.decodeUnknownSync(Binary.Bytes)(foreign);
-  assert.equal(decoded instanceof Uint8Array, true);
+  const decoded = Schema.decodeUnknownSync(Bytes)(foreign);
+  assert.equal(Predicate.isUint8Array(decoded), true);
   assert.deepEqual([...decoded], [1, 2, 3, 4]);
-  const encoded = Schema.encodeUnknownSync(Binary.Bytes)(foreign);
-  assert.equal(encoded instanceof Uint8Array, true);
+  const encoded = Schema.encodeUnknownSync(Bytes)(foreign);
+  assert.equal(Predicate.isUint8Array(encoded), true);
   assert.deepEqual([...encoded], [1, 2, 3, 4]);
 });
 
@@ -104,28 +108,26 @@ test("Binary.Bytes accepts another realm's bytes and re-views them", () => {
  * that. A type annotation on the export cannot change a runtime annotation, but nothing says so
  * except this.
  */
-test("the structural codec hands a byte field on as bytes, from either realm", () => {
-  const codec = Schema.toCodecJson(
-    Schema.Struct({ command: Schema.String, content: Binary.Bytes }),
-  );
+void test("the structural codec hands a byte field on as bytes, from either realm", () => {
+  const codec = Schema.toCodecJson(Schema.Struct({ command: Schema.String, content: Bytes }));
   const encoded = Schema.encodeUnknownSync(codec)({
     command: "store",
     content: otherRealm("new Uint8Array([1,2,3,4])"),
   });
   assert.ok(typeof encoded === "object" && encoded !== null && "content" in encoded);
   assert.equal(typeof encoded.content, "object", "a byte field is not lowered to base64 text");
-  assert.ok(encoded.content instanceof Uint8Array);
-  assert.deepEqual([...encoded.content], [1, 2, 3, 4]);
+  assert.ok(Predicate.isUint8Array(encoded.content));
+  assert.deepEqual(Array.from(encoded.content), [1, 2, 3, 4]);
   const decoded = Schema.decodeUnknownSync(codec)({
     command: "store",
     content: new Uint8Array([9, 8]),
   });
-  assert.equal(decoded.content instanceof Uint8Array, true);
+  assert.equal(Predicate.isUint8Array(decoded.content), true);
   assert.deepEqual([...decoded.content], [9, 8]);
 });
 
-test("a byte field this realm made costs the ordinary path no allocation", () => {
-  const codec = Schema.toCodecJson(Schema.Struct({ content: Binary.Bytes }));
+void test("a byte field this realm made costs the ordinary path no allocation", () => {
+  const codec = Schema.toCodecJson(Schema.Struct({ content: Bytes }));
   const own = new Uint8Array([1, 2, 3, 4]);
   const encoded = Schema.encodeUnknownSync(codec)({ content: own });
   assert.ok(typeof encoded === "object" && encoded !== null && "content" in encoded);
@@ -133,12 +135,12 @@ test("a byte field this realm made costs the ordinary path no allocation", () =>
   assert.equal(Schema.decodeUnknownSync(codec)({ content: own }).content, own);
 });
 
-test("Binary.Bytes still refuses what is not bytes", () => {
-  assert.throws(() => Schema.decodeUnknownSync(Binary.Bytes)("1234"));
+void test("Binary.Bytes still refuses what is not bytes", () => {
+  assert.throws(() => Schema.decodeUnknownSync(Bytes)("1234"));
   assert.throws(() =>
-    Schema.decodeUnknownSync(Binary.Bytes)(otherRealm("new DataView(new ArrayBuffer(4))")),
+    Schema.decodeUnknownSync(Bytes)(otherRealm("new DataView(new ArrayBuffer(4))")),
   );
-  assert.throws(() => Schema.decodeUnknownSync(Binary.Bytes)({ byteLength: 4 }));
+  assert.throws(() => Schema.decodeUnknownSync(Bytes)({ byteLength: 4 }));
 });
 
 /**
@@ -149,9 +151,9 @@ test("Binary.Bytes still refuses what is not bytes", () => {
  */
 const packedField = "de0001a56279746573c40401020304";
 
-test("a Binary.Bytes field the schema encoded reaches MessagePack as bin", () => {
+void test("a Binary.Bytes field the schema encoded reaches MessagePack as bin", () => {
   const foreign = otherRealm("new Uint8Array([1,2,3,4])");
-  const field = Schema.encodeUnknownSync(Binary.Bytes)(foreign);
+  const field = Schema.encodeUnknownSync(Bytes)(foreign);
   const packet = encodeBinary({ bytes: field });
   assert.equal(Buffer.from(packet).toString("hex"), packedField);
   assert.deepEqual(
@@ -165,7 +167,7 @@ test("a Binary.Bytes field the schema encoded reaches MessagePack as bin", () =>
   assert.deepEqual([...decoded.bytes], [1, 2, 3, 4]);
 });
 
-test("a packet another realm holds is still a packet this transport reads", () => {
+void test("a packet another realm holds is still a packet this transport reads", () => {
   const packet = encodeBinary({
     _tag: "RequestPart",
     id: "1",
@@ -178,7 +180,7 @@ test("a packet another realm holds is still a packet this transport reads", () =
   });
   assert.ok(isBytes(foreignPacket));
   assert.equal(
-    foreignPacket instanceof Uint8Array,
+    Predicate.isUint8Array(foreignPacket),
     false,
     "the premise: the packet is not from here",
   );
@@ -187,22 +189,22 @@ test("a packet another realm holds is still a packet this transport reads", () =
   assert.deepEqual([...decoded.bytes], [1, 2, 3, 4]);
 });
 
-test("a RequestPart whose bytes came from another realm decodes to bytes from this one", () => {
+void test("a RequestPart whose bytes came from another realm decodes to bytes from this one", () => {
   const foreign = otherRealm("new Uint8Array([1,2,3,4])");
   const part = requestPart(
     encodeBinary({
       _tag: "RequestPart",
       id: "1",
       tag: "ingest",
-      bytes: Schema.encodeUnknownSync(Binary.Bytes)(foreign),
+      bytes: Schema.encodeUnknownSync(Bytes)(foreign),
       final: true,
     }),
   );
-  assert.equal(part.bytes instanceof Uint8Array, true);
+  assert.equal(Predicate.isUint8Array(part.bytes), true);
   assert.deepEqual([...part.bytes], [1, 2, 3, 4]);
 });
 
-test("small bulk frames received through a native port retain only their packet's storage", async () => {
+void test("small bulk frames received through a native port retain only their packet's storage", async () => {
   const packet = encodeBinary({
     _tag: "RequestPart",
     id: 1,
@@ -214,7 +216,9 @@ test("small bulk frames received through a native port retain only their packet'
   oversized.set(packet);
   const { port1, port2 } = new MessageChannel();
   try {
-    const received = new Promise<unknown>((resolve) => port2.once("message", resolve));
+    const received = new Promise<unknown>((resolve) => {
+      port2.once("message", resolve);
+    });
     port1.postMessage(oversized);
     const part = requestPart(await received);
     assert.equal(part.bytes.byteLength, 16 * 1024);
@@ -226,7 +230,7 @@ test("small bulk frames received through a native port retain only their packet'
   }
 });
 
-test("binary decoding snapshots shared backing storage and preserves tight ordinary packets", () => {
+void test("binary decoding snapshots shared backing storage and preserves tight ordinary packets", () => {
   const packet = encodeBinary({
     _tag: "RequestPart",
     id: 1,
@@ -241,5 +245,5 @@ test("binary decoding snapshots shared backing storage and preserves tight ordin
   const decoded = requestPart(shared);
   shared.fill(0);
   assert.deepEqual([...decoded.bytes], [1, 2, 3]);
-  assert.equal(decoded.bytes.buffer instanceof ArrayBuffer, true);
+  assert.equal(Object.getPrototypeOf(decoded.bytes.buffer) === ArrayBuffer.prototype, true);
 });

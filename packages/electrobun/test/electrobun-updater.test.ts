@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Layer } from "effect";
-import {
-  DesktopBridge,
-  DesktopHost,
-  NativeTheme,
-  Updater,
-  type DesktopContext,
-} from "@sewed/core/desktop";
-import * as Electrobun from "../src/index.ts";
+import type { Scope } from "effect";
+import { DesktopBridge, DesktopHost, NativeTheme, Updater } from "@sewed/core/desktop";
+import type { DesktopContext } from "@sewed/core/desktop";
+import { makeDriver } from "../src/index.ts";
 import type { ElectrobunModule } from "../src/RuntimeTypes.ts";
 
 const makeUpdaterModule = (options: {
@@ -23,14 +19,15 @@ const makeUpdaterModule = (options: {
   let applyCount = 0;
   let updateReady = false;
 
-  const module = {
+  const module: ElectrobunModule = {
     BrowserWindow: class {
       id = 1;
       title = "";
       webview = {
         id: 1,
+        windowId: 1,
+        url: null,
         on: () => {},
-        off: () => {},
         loadURL: () => {},
         loadHTML: () => {},
         executeJavascript: () => {},
@@ -38,12 +35,18 @@ const makeUpdaterModule = (options: {
         stopFindInPage: () => {},
         openDevTools: () => {},
         closeDevTools: () => {},
-        toggleDevTools: () => {},
         setNavigationRules: () => {},
+        setPageZoom: () => {},
+        getPageZoom: () => 1,
+        remove: () => {},
       };
       on = () => {};
-      off = () => {};
       show = () => {};
+      showInactive = () => {};
+      hide = () => {};
+      isVisible = () => true;
+      activate = () => {};
+      requestClose = () => {};
       minimize = () => {};
       unminimize = () => {};
       isMinimized = () => false;
@@ -55,19 +58,29 @@ const makeUpdaterModule = (options: {
       setAlwaysOnTop = () => {};
       isAlwaysOnTop = () => false;
       setPosition = () => {};
+      center = () => {};
       setSize = () => {};
       setFrame = () => {};
       getFrame = () => ({ x: 0, y: 0, width: 800, height: 600 });
-      getPosition = () => ({ x: 0, y: 0 });
-      getSize = () => ({ width: 800, height: 600 });
+      setPageZoom = () => {};
+      getPageZoom = () => 1;
       setTitle = () => {};
-      focus = () => {};
       close = () => {};
+    },
+    Tray: class {
+      id = 1;
+      visible = true;
+      setTitle = () => {};
+      setImage = () => {};
+      setMenu = () => {};
+      setVisible = () => {};
+      getBounds = () => ({ x: 0, y: 0, width: 16, height: 16 });
+      on = () => {};
+      remove = () => {};
     },
     BuildConfig: {
       getSync: () => ({
         isPackaged: options.isPackaged ?? true,
-        channel: "stable",
       }),
     },
     Updater: {
@@ -174,7 +187,7 @@ const makeUpdaterModule = (options: {
         clearStorageData: () => {},
       }),
     },
-  } as unknown as ElectrobunModule;
+  };
 
   return {
     module,
@@ -184,12 +197,12 @@ const makeUpdaterModule = (options: {
 
 const runWithDriver = <A, E>(
   module: ElectrobunModule,
-  effect: Effect.Effect<A, E, DesktopContext | import("effect").Scope.Scope>,
+  effect: Effect.Effect<A, E, DesktopContext | Scope.Scope>,
 ) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const { driver } = yield* Electrobun.makeDriver(module, {
+        const { driver } = yield* makeDriver(module, {
           appInfo: { name: "demo", version: "1.0.0" },
         });
         return yield* effect.pipe(
@@ -201,7 +214,7 @@ const runWithDriver = <A, E>(
     ),
   );
 
-test("ElectrobunDriver Updater checks, downloads, runs onBeforeInstall, and applies updates", async () => {
+void test("ElectrobunDriver Updater checks, downloads, runs onBeforeInstall, and applies updates", async () => {
   const fake = makeUpdaterModule({
     isPackaged: true,
     version: "1.0.0",
@@ -242,7 +255,7 @@ test("ElectrobunDriver Updater checks, downloads, runs onBeforeInstall, and appl
   );
 });
 
-test("ElectrobunDriver Updater reports unsupported when unpacked and handles download failures", async () => {
+void test("ElectrobunDriver Updater reports unsupported when unpacked and handles download failures", async () => {
   const devFake = makeUpdaterModule({ isPackaged: false });
 
   await runWithDriver(
@@ -282,7 +295,7 @@ test("ElectrobunDriver Updater reports unsupported when unpacked and handles dow
   );
 });
 
-test("ElectrobunDriver supports portable NativeTheme state and setSource", async () => {
+void test("ElectrobunDriver supports portable NativeTheme state and setSource", async () => {
   const fake = makeUpdaterModule({ isPackaged: false });
 
   await runWithDriver(

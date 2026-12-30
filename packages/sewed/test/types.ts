@@ -19,7 +19,7 @@ import {
   WorkerContext,
 } from "../lib/index.js";
 import { App, BrowserWindow, Screen, Session, Worker } from "../lib/main.js";
-import * as WorkerDefinition from "../lib/WorkerApi.js";
+import { define as workerDefinitionDefine, threadId } from "../lib/WorkerApi.js";
 
 const Protocol = RpcGroup.make(
   Rpc.make("count", { payload: { n: Schema.Finite }, success: Schema.Finite }),
@@ -57,7 +57,7 @@ const missingUnrelated: Effect.Effect<number, unknown, MainContext | Scope.Scope
   withLayerRequirements;
 void missingUnrelated;
 
-const definition = WorkerDefinition.define(
+const definition = workerDefinitionDefine(
   Protocol,
   Protocol.toLayer({ count: ({ n }) => Effect.succeed(n) }),
 );
@@ -73,9 +73,7 @@ void defaultSession;
 Effect.gen(function* () {
   const session = yield* namedSession;
   // @ts-expect-error setPermissions is gone; permission checks are now Decidables.Session.Permission.
-  Session.setPermissions(session, [
-    { kind: "origin", origin: "https://example.com", permissions: ["notifications"] },
-  ]);
+  void Session.setPermissions;
   const permission: Effect.Effect<void, SewedError, MainContext | Scope.Scope> = session.decide(
     Decidables.Session.Permission,
     Decision.sync(() => "allow"),
@@ -98,7 +96,7 @@ Effect.gen(function* () {
   // @ts-expect-error Clearing requires an explicit storage selection.
   session.clearStorage({ kind: "session", storages: [] });
   // @ts-expect-error Session.clearStorage is gone; it is a method on the handle.
-  Session.clearStorage(session, { kind: "session", storages: ["cookies"] });
+  void Session.clearStorage;
   const window = yield* BrowserWindow.make({ session });
   const navigation: Effect.Effect<void, SewedError, MainContext | Scope.Scope> =
     window.webContents.decide(
@@ -121,7 +119,7 @@ Effect.gen(function* () {
     Decision.sync(() => "allow"),
   );
   // @ts-expect-error setNavigationPolicy is gone; navigation is now a decidable.
-  window.webContents.setNavigationPolicy([{ kind: "origin", origin: "https://example.com" }]);
+  void window.webContents.setNavigationPolicy;
 });
 
 // Navigation.Rules is the public schema replacing both removed navigation schemas, merging the
@@ -135,7 +133,7 @@ const encodedRules: typeof Navigation.Rules.Encoded = [
   "https://*.example.com/*",
 ];
 const mergedRules: Navigation.Rules = Schema.decodeSync(Navigation.Rules)(encodedRules);
-const compiledRules: readonly ((url: URL) => boolean)[] = Navigation.compile(mergedRules);
+const compiledRules: ReadonlyArray<(url: URL) => boolean> = Navigation.compile(mergedRules);
 void compiledRules;
 // @ts-expect-error WebContents.NavigationPolicy is gone; Navigation.Rules replaces both schemas.
 void WebContents.NavigationPolicy;
@@ -193,7 +191,7 @@ const sessionHandlers = Protocol.toLayer({
   count: () => Effect.as(namedSession, 1).pipe(Effect.orDie),
 });
 // @ts-expect-error A worker cannot acquire a native browser session.
-WorkerDefinition.define(Protocol, sessionHandlers);
+workerDefinitionDefine(Protocol, sessionHandlers);
 // @ts-expect-error Native partition strings do not select storage policy.
 Session.fromPartition("persist:account");
 // @ts-expect-error Partition persistence is an explicit kind.
@@ -215,13 +213,16 @@ Effect.gen(function* () {
   // Cookie access is a method on the handle now, not a free function taking it.
   void session.cookies.get({});
   // @ts-expect-error Native objects stay behind the session handle.
-  session.native;
+  void session.native;
 });
 
 const appActivations: Stream.Stream<App.Activation, SewedError, MainContext> = App.activations;
 const appQuit: Effect.Effect<void, SewedError, MainContext> = App.quit;
-const screenDisplays: Effect.Effect<readonly ScreenData.Display[], SewedError, MainContext> =
-  Screen.displays;
+const screenDisplays: Effect.Effect<
+  ReadonlyArray<ScreenData.Display>,
+  SewedError,
+  MainContext
+> = Screen.displays;
 const screenPrimary: Effect.Effect<ScreenData.Display, SewedError, MainContext> = Screen.primary;
 const screenCursor: Effect.Effect<ScreenData.Point, SewedError, MainContext> = Screen.cursor;
 const screenNearest: Effect.Effect<ScreenData.Display, SewedError, MainContext> = Screen.nearest({
@@ -251,7 +252,7 @@ const screenHandlers = Protocol.toLayer({
   count: () => Effect.map(Screen.primary, (display) => display.id).pipe(Effect.orDie),
 });
 // @ts-expect-error A worker definition cannot acquire native screen capabilities.
-WorkerDefinition.define(Protocol, screenHandlers);
+workerDefinitionDefine(Protocol, screenHandlers);
 void appActivations;
 void appQuit;
 // @ts-expect-error Application events retain their main runtime requirement.
@@ -273,10 +274,10 @@ const pathWithoutRenderer: Effect.Effect<string, SewedError> = Renderer.pathOf(d
 void pathWithoutRenderer;
 const quitHandlers = Protocol.toLayer({ count: () => Effect.as(App.quit, 1).pipe(Effect.orDie) });
 // @ts-expect-error A worker cannot consume the native quit capability directly.
-WorkerDefinition.define(Protocol, quitHandlers);
+workerDefinitionDefine(Protocol, quitHandlers);
 
 const WorkerDependency = Binding.slot("worker-dependency", Protocol);
-const clientAwareDefinition = WorkerDefinition.define(
+const clientAwareDefinition = workerDefinitionDefine(
   Protocol,
   Protocol.toLayer(
     Effect.gen(function* () {
@@ -296,7 +297,7 @@ const clientRequiredHandlers = Protocol.toLayer(
   }),
 );
 // @ts-expect-error Two-argument worker definitions only accept WorkerContext requirements.
-WorkerDefinition.define(Protocol, clientRequiredHandlers);
+workerDefinitionDefine(Protocol, clientRequiredHandlers);
 
 Renderer.run(
   entry,
@@ -314,8 +315,8 @@ Renderer.run(entry, BrowserWindow.make().pipe(Effect.provide(bindingLayer)));
 // @ts-expect-error Worker definitions are inert descriptors, not Layers.
 Effect.void.pipe(Effect.provide(definition));
 // @ts-expect-error Unprovided handler services cannot be hidden in a worker definition.
-WorkerDefinition.define(Protocol, Protocol.toLayer({ count: () => Effect.as(MainContext, 1) }));
-WorkerDefinition.define(
+workerDefinitionDefine(Protocol, Protocol.toLayer({ count: () => Effect.as(MainContext, 1) }));
+workerDefinitionDefine(
   Protocol,
   // @ts-expect-error Binding.layer cannot satisfy MainContext in a worker definition.
   Protocol.toLayer({
@@ -326,17 +327,17 @@ const mainDependentHandlers = Protocol.toLayer({
   count: () => Effect.as(MainContext, 1),
 });
 // @ts-expect-error MainContext cannot be laundered through the binding-aware overload.
-WorkerDefinition.define(Protocol, mainDependentHandlers, { bindings: [] });
+workerDefinitionDefine(Protocol, mainDependentHandlers, { bindings: [] });
 const rendererDependentHandlers = Protocol.toLayer({
   count: () => Effect.as(RendererContext, 1),
 });
 // @ts-expect-error RendererContext cannot be provided to a worker definition.
-WorkerDefinition.define(Protocol, rendererDependentHandlers, { bindings: [] });
+workerDefinitionDefine(Protocol, rendererDependentHandlers, { bindings: [] });
 const unrelatedDependentHandlers = Protocol.toLayer({
   count: () => Effect.as(Unrelated, 1),
 });
 // @ts-expect-error Unrelated services cannot be provided to a worker definition.
-WorkerDefinition.define(Protocol, unrelatedDependentHandlers, { bindings: [] });
+workerDefinitionDefine(Protocol, unrelatedDependentHandlers, { bindings: [] });
 
 const typedCall = Effect.flatMap(Counter(), (client) => client.count({ n: 1 }));
 const correct: Effect.Effect<number, unknown, ClientContext | Scope.Scope> = typedCall;
@@ -361,9 +362,9 @@ Effect.gen(function* () {
 // @ts-expect-error Runtime identity is not constructible from application code.
 Layer.succeed(MainContext, {});
 // @ts-expect-error Worker capabilities cannot run through the renderer entry.
-Renderer.run(entry, WorkerDefinition.threadId);
+Renderer.run(entry, threadId);
 const rendererOnly: Effect.Effect<void, never, RendererContext> = Effect.asVoid(RendererContext);
-const workerOnly: Effect.Effect<number, never, WorkerContext> = WorkerDefinition.threadId;
+const workerOnly: Effect.Effect<number, never, WorkerContext> = threadId;
 void rendererOnly;
 void workerOnly;
 
@@ -379,7 +380,7 @@ const middlewareDependentHandlers = Protocol.toLayer(
   }),
 );
 // @ts-expect-error Unprovided middleware requirements cannot be laundered through bindings.
-WorkerDefinition.define(Protocol, middlewareDependentHandlers, {
+workerDefinitionDefine(Protocol, middlewareDependentHandlers, {
   bindings: [MiddlewareBinding],
 });
 
@@ -415,7 +416,7 @@ Effect.gen(function* () {
   Renderer.run(entry, popup);
   const menuHandlers = Protocol.toLayer({ count: () => Effect.as(popup, 1).pipe(Effect.orDie) });
   // @ts-expect-error Worker handlers cannot acquire native menu access.
-  WorkerDefinition.define(Protocol, menuHandlers);
+  workerDefinitionDefine(Protocol, menuHandlers);
   // @ts-expect-error Popup menus must contain at least one item.
   window.menu.popup({ items: [] });
   // @ts-expect-error Submenus must contain at least one item.
@@ -461,7 +462,7 @@ Effect.gen(function* () {
     count: () => Effect.map(message, (result) => result.response).pipe(Effect.orDie),
   });
   // @ts-expect-error Worker handlers cannot acquire a native dialog capability.
-  WorkerDefinition.define(Protocol, dialogHandlers);
+  workerDefinitionDefine(Protocol, dialogHandlers);
   const open: Effect.Effect<Dialog.OpenResult, SewedError, MainContext> = window.dialog.open({
     mode: "file",
     multiple: true,
@@ -483,7 +484,7 @@ Effect.gen(function* () {
   Renderer.run(entry, save);
   const pickerHandlers = Protocol.toLayer({ count: () => Effect.as(open, 1).pipe(Effect.orDie) });
   // @ts-expect-error Native file pickers cannot run in worker handlers.
-  WorkerDefinition.define(Protocol, pickerHandlers);
+  workerDefinitionDefine(Protocol, pickerHandlers);
   // @ts-expect-error File and directory selection require an explicit single mode.
   window.dialog.open({});
   // @ts-expect-error File filters do not apply to directory selection.
@@ -502,12 +503,14 @@ Effect.gen(function* () {
       return first;
     }
     // @ts-expect-error A canceled picker has no selected paths.
-    return result.paths;
+    return void result.paths;
   });
   Effect.map(save, (result) => {
-    if (result.kind === "selected") return result.path;
+    if (result.kind === "selected") {
+      return result.path;
+    }
     // @ts-expect-error A canceled save dialog has no destination.
-    return result.path;
+    return void result.path;
   });
   const visibility: Stream.Stream<boolean, never, MainContext> = window.state.pipe(
     Stream.map((state) => state.visible),
@@ -527,7 +530,7 @@ Effect.gen(function* () {
     count: () => Effect.as(window.setFullScreen(true), 1).pipe(Effect.orDie),
   });
   // @ts-expect-error Worker handlers cannot execute native fullscreen operations directly.
-  WorkerDefinition.define(Protocol, geometryHandlers);
+  workerDefinitionDefine(Protocol, geometryHandlers);
   // @ts-expect-error Bounds coordinates are numbers.
   window.setBounds({ x: "left" });
   // @ts-expect-error A renderer cannot execute a native window visibility operation directly.
@@ -536,16 +539,14 @@ Effect.gen(function* () {
     count: () => Effect.as(window.focus, 1).pipe(Effect.orDie),
   });
   // @ts-expect-error A worker cannot execute a native window focus operation directly.
-  WorkerDefinition.define(Protocol, nativeHandlers);
+  workerDefinitionDefine(Protocol, nativeHandlers);
   // @ts-expect-error Native window state retains its main runtime requirement.
-  const stream: import("effect/Stream").Stream<unknown> = window.state;
+  const stream: Stream.Stream<unknown> = window.state;
   void stream;
-  const contents: import("effect/Stream").Stream<WebContents.State, never, MainContext> =
-    window.webContents.state;
+  const contents: Stream.Stream<WebContents.State, never, MainContext> = window.webContents.state;
   void contents;
   // @ts-expect-error Web contents state cannot be observed without the main capability.
-  const misplacedContents: import("effect/Stream").Stream<WebContents.State> =
-    window.webContents.state;
+  const misplacedContents: Stream.Stream<WebContents.State> = window.webContents.state;
   void misplacedContents;
 });
 
@@ -553,9 +554,9 @@ const Controls = Binding.slot("window-controls", WindowControls.protocol);
 Effect.gen(function* () {
   const controls = yield* Binding.deferred(Controls);
   // @ts-expect-error Window controls do not implicitly grant menu access.
-  controls.popup({ items: [{ kind: "command", id: "a", label: "A" }] });
+  void controls.popup;
   // @ts-expect-error Window controls do not grant native dialog access.
-  controls.message({ message: "Continue?", buttons: ["OK"] });
+  void controls.message;
   // @ts-expect-error Bound geometry calls retain their payload types.
   controls.setBounds({ width: "wide" });
   // @ts-expect-error Bound fullscreen calls require an explicit boolean.
@@ -574,7 +575,7 @@ const Displays = Binding.slot("displays", DisplayInfo);
 Effect.gen(function* () {
   const display = yield* Binding.deferred(Displays);
   // @ts-expect-error The application did not expose cursor access in this protocol.
-  display.cursor();
+  void display.cursor;
   yield* display.primary();
   yield* Stream.runDrain(display.changes());
 });
@@ -618,18 +619,15 @@ const applicationMenu: Effect.Effect<App.Menu, SewedError, MainContext | Scope.S
 const misplacedMenu: Effect.Effect<App.Menu, SewedError, Scope.Scope> =
   App.menu(applicationOptions);
 void misplacedMenu;
-const menuSelections: Stream.Stream<Menu.Selection, SewedError> = Effect.runSync(
-  Effect.succeed(undefined as unknown as App.Menu),
-).selections;
-const replaced: Effect.Effect<void, SewedError> = Effect.runSync(
-  Effect.succeed(undefined as unknown as App.Menu),
-).replace(applicationOptions);
+declare const menu: App.Menu;
+const menuSelections: Stream.Stream<Menu.Selection, SewedError> = menu.selections;
+const replaced: Effect.Effect<void, SewedError> = menu.replace(applicationOptions);
 // @ts-expect-error `menu` is no longer an App.run option; acquire the menu with App.menu.
 App.run(Effect.void, { menu: applicationOptions });
 // @ts-expect-error App.setMenu is gone; the menu handle's `replace` is the operation.
-App.setMenu(applicationOptions);
+void App.setMenu;
 // @ts-expect-error App.menuSelections is gone; the menu handle's `selections` is the stream.
-App.menuSelections;
+void App.menuSelections;
 // @ts-expect-error a role item at the top level needs a submenu role, as before.
 App.menu({ items: [{ kind: "role", role: "undo" }] });
 // @ts-expect-error An application menu requires a nonempty menu bar.
@@ -652,7 +650,7 @@ const unsupportedRole: Menu.ApplicationItem = { kind: "role", role: "shareMenu" 
 void unsupportedRole;
 // The seven roles Jobwright's application menu needs are leaf roles, like every Electron role
 // but `shareMenu`.
-const jobwrightRoles: readonly Menu.ApplicationItem[] = [
+const jobwrightRoles: ReadonlyArray<Menu.ApplicationItem> = [
   { kind: "role", role: "services" },
   { kind: "role", role: "hide" },
   { kind: "role", role: "hideOthers" },

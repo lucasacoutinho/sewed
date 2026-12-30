@@ -45,7 +45,7 @@ export interface Handle {
  * Useful in automated tests, CI gates, and agent health checks.
  */
 export const checkHealth = (snapshot: Snapshot, budget: HealthBudget = {}): HealthReport => {
-  const violations: string[] = [];
+  const violations: Array<string> = [];
   if (budget.maxRendererBlockingMs !== undefined) {
     for (const event of snapshot.health.blocking) {
       if (event.runtime === "renderer" && event.durationMs > budget.maxRendererBlockingMs) {
@@ -98,7 +98,9 @@ export const assertHealthy = (
   budget: HealthBudget = {},
 ): Effect.Effect<void, SewedError> => {
   const report = checkHealth(snapshot, budget);
-  if (report.ok) return Effect.void;
+  if (report.ok) {
+    return Effect.void;
+  }
   return Effect.fail(
     new SewedError({
       code: "Limit",
@@ -121,12 +123,12 @@ export const make = (
     }
     const collector = yield* Diagnostics.make({ capacity, tracing: true });
     yield* Diagnostics.runtimeHealth({
-      ...(options.intervalMs === undefined ? {} : { intervalMs: options.intervalMs }),
+      ...(options.intervalMs === undefined ? null : { intervalMs: options.intervalMs }),
       ...(options.blockingThresholdMs === undefined
-        ? {}
+        ? null
         : { blockingThresholdMs: options.blockingThresholdMs }),
       ...(options.memoryIntervalMs === undefined
-        ? {}
+        ? null
         : { memoryIntervalMs: options.memoryIntervalMs }),
     }).pipe(Effect.provide(collector.layer));
     const traces = traceStore(capacity);
@@ -159,7 +161,7 @@ export const make = (
           resourceDropped: diagnostics.resourceDropped,
           now: capturedAt,
           ...(options.stuckRequestMs === undefined
-            ? {}
+            ? null
             : { stuckRequestMs: options.stuckRequestMs }),
         }),
       };

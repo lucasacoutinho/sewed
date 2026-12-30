@@ -60,7 +60,9 @@ export class RestartCoordinator<Artifact> {
     if (this.shutdownPromise !== undefined || this.disposed) {
       throw new Error("The Sewed Vite development coordinator has already shut down");
     }
-    if (this.startup !== undefined) return this.startup;
+    if (this.startup !== undefined) {
+      return this.startup;
+    }
     this.desiredRevision = Math.max(this.desiredRevision, 1);
     this.startup = this.runLoop(true);
     try {
@@ -78,21 +80,29 @@ export class RestartCoordinator<Artifact> {
   }
 
   public request(): void {
-    if (this.disposed || this.fatalError !== undefined) return;
+    if (this.disposed || this.fatalError !== undefined) {
+      return;
+    }
     this.desiredRevision += 1;
     this.activeBuild?.abort();
-    if (this.startup !== undefined) return;
+    if (this.startup !== undefined) {
+      return;
+    }
     this.scheduleLoop();
   }
 
   public async shutdown(): Promise<void> {
-    if (this.shutdownPromise !== undefined) return this.shutdownPromise;
+    if (this.shutdownPromise !== undefined) {
+      return this.shutdownPromise;
+    }
     this.shutdownPromise = this.shutdownInternal();
     return this.shutdownPromise;
   }
 
   private scheduleLoop(): void {
-    if (this.timer !== undefined || this.loop !== undefined || this.disposed) return;
+    if (this.timer !== undefined || this.loop !== undefined || this.disposed) {
+      return;
+    }
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.loop = this.runLoop(false)
@@ -103,8 +113,9 @@ export class RestartCoordinator<Artifact> {
             !this.disposed &&
             this.fatalError === undefined &&
             this.desiredRevision !== this.handledRevision
-          )
+          ) {
             this.scheduleLoop();
+          }
         });
     }, this.debounceMs);
   }
@@ -124,18 +135,24 @@ export class RestartCoordinator<Artifact> {
       this.emit({ type: "building", generation });
       const result = await this.build(generation);
       if (this.disposed) {
-        if (result.type === "success") await this.discardArtifact(result.artifact);
+        if (result.type === "success") {
+          await this.discardArtifact(result.artifact);
+        }
         return;
       }
       if (result.type === "aborted" || revision !== this.desiredRevision) {
-        if (result.type === "success") await this.discardArtifact(result.artifact);
+        if (result.type === "success") {
+          await this.discardArtifact(result.artifact);
+        }
         continue;
       }
       if (result.type === "failed") {
         this.handledRevision = revision;
         const message = errorMessage(result.error);
         this.emit({ type: "build-failed", generation, error: message });
-        if (startup) return;
+        if (startup) {
+          return;
+        }
         continue;
       }
 
@@ -155,7 +172,9 @@ export class RestartCoordinator<Artifact> {
             generation,
             error: errorMessage(error),
           });
-          if (startup) throw error;
+          if (startup) {
+            throw error;
+          }
           return;
         }
         if (this.running === previous) {
@@ -169,7 +188,9 @@ export class RestartCoordinator<Artifact> {
           });
           previous.cleanup = this.discardArtifact(previous.artifact);
         }
-        if (previous.cleanup !== undefined) await previous.cleanup;
+        if (previous.cleanup !== undefined) {
+          await previous.cleanup;
+        }
         if (this.fatalError !== undefined) {
           await this.discardArtifact(result.artifact);
           return;
@@ -188,7 +209,9 @@ export class RestartCoordinator<Artifact> {
         this.handledRevision = revision;
         const message = errorMessage(error);
         this.emit({ type: "build-failed", generation, error: message });
-        if (startup) throw new Error(message);
+        if (startup) {
+          throw new Error(message, { cause: error });
+        }
         continue;
       }
 
@@ -202,7 +225,9 @@ export class RestartCoordinator<Artifact> {
       this.monitor(next, generation);
       this.emit({ type: "started", generation, pid: next.pid });
       this.handledRevision = revision;
-      if (startup) return;
+      if (startup) {
+        return;
+      }
     }
   }
 
@@ -214,16 +239,22 @@ export class RestartCoordinator<Artifact> {
     } catch (error) {
       return controller.signal.aborted ? { type: "aborted" } : { type: "failed", error };
     } finally {
-      if (this.activeBuild === controller) this.activeBuild = undefined;
+      if (this.activeBuild === controller) {
+        this.activeBuild = undefined;
+      }
     }
   }
 
   private monitor(processHandle: ManagedProcess, generation: number): void {
     void processHandle.exit.then(
       (exit) => {
-        if (this.disposed || this.running?.process !== processHandle) return;
+        if (this.disposed || this.running?.process !== processHandle) {
+          return;
+        }
         const previous = this.running;
-        if (previous.stopping) return;
+        if (previous.stopping) {
+          return;
+        }
         this.running = undefined;
         this.emit({
           type: "stopped",
@@ -242,8 +273,9 @@ export class RestartCoordinator<Artifact> {
         }
       },
       (error: unknown) => {
-        if (this.disposed || this.running?.process !== processHandle || this.running.stopping)
+        if (this.disposed || this.running?.process !== processHandle || this.running.stopping) {
           return;
+        }
         this.handleError(error);
       },
     );
@@ -257,7 +289,9 @@ export class RestartCoordinator<Artifact> {
     }
     this.activeBuild?.abort();
     const loop = this.loop;
-    if (loop !== undefined) await loop;
+    if (loop !== undefined) {
+      await loop;
+    }
     const startup = this.startup;
     if (startup !== undefined) {
       try {
@@ -287,7 +321,9 @@ export class RestartCoordinator<Artifact> {
         });
         previous.cleanup = this.discardArtifact(previous.artifact);
       }
-      if (previous.cleanup !== undefined) await previous.cleanup;
+      if (previous.cleanup !== undefined) {
+        await previous.cleanup;
+      }
     }
     await Promise.all(this.cleanups);
   }
@@ -302,7 +338,9 @@ export class RestartCoordinator<Artifact> {
   }
 
   private handleError(error: unknown): void {
-    if (this.fatalError === undefined) this.fatalError = error;
+    if (this.fatalError === undefined) {
+      this.fatalError = error;
+    }
     try {
       this.options.onError?.(error);
     } catch {

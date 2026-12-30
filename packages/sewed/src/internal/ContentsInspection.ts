@@ -9,7 +9,7 @@ import {
   ZoomMode,
 } from "../WebContents.ts";
 import type { FrameInfo, Printer, SharedWorker, WebRtc } from "../WebContents.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
+import { handleIdOf } from "./ContentsRegistry.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
 import type { Control } from "./WebContentsCore.ts";
 
@@ -37,6 +37,14 @@ const frameInfo = (frame: Electron.WebFrameMain): FrameInfo => ({
   visibilityState: frame.visibilityState,
 });
 
+const absolute = (path: string, what: string) =>
+  decoded(`Invalid ${what}`, () => {
+    if (!isAbsolute(decodeString(path))) {
+      throw protocolError(`${what} must be absolute`);
+    }
+    return path;
+  });
+
 /**
  * What a web contents can tell about itself beyond its page: its frames, its workers and
  * printers, its WebRTC network settings, and the folders DevTools may edit. Reads copy plain data
@@ -47,11 +55,6 @@ export const make = (
   control: Pick<Control, "operation" | "asynchronous">,
 ) => {
   const { operation, asynchronous } = control;
-  const absolute = (path: string, what: string) =>
-    decoded(`Invalid ${what}`, () => {
-      if (!isAbsolute(decodeString(path))) throw protocolError(`${what} must be absolute`);
-      return path;
-    });
   return {
     /** Every frame of the page right now, the main frame first. */
     frameTree: operation((): ReadonlyArray<FrameInfo> => {
@@ -69,7 +72,7 @@ export const make = (
     /** The Sewed id of the owner of the web contents hosting this one, for a hosted page. */
     hostId: operation((): string | null => {
       const host = native.hostWebContents;
-      return host === null ? null : (ContentsRegistry.handleIdOf(host.id) ?? null);
+      return host === null ? null : (handleIdOf(host.id) ?? null);
     }),
     /** The native id of the web contents DevTools is shown in, while it is open. */
     devToolsContentsId: operation((): number | null =>
@@ -96,21 +99,25 @@ export const make = (
         let address: FrameAddress;
         try {
           address = decodeFrameAddress(identity);
-        } catch (cause) {
-          throw protocolError("Invalid frame", cause);
+        } catch (error) {
+          throw protocolError("Invalid frame", error);
         }
         const main = native.mainFrame;
         const found = [main, ...main.framesInSubtree].find(
           (frame) => frame.processId === address.processId && frame.routingId === address.routingId,
         );
-        if (found === undefined) throw protocolError("The page has no such frame");
+        if (found === undefined) {
+          throw protocolError("The page has no such frame");
+        }
         return found;
       };
       return {
         info: operation((): FrameInfo => frameInfo(find())),
         /** Reloads the frame alone; `Native` when Chromium refuses. */
         reload: operation(() => {
-          if (!find().reload()) throw new Error("The frame could not be reloaded");
+          if (!find().reload()) {
+            throw new Error("The frame could not be reloaded");
+          }
         }),
         collectJavaScriptCallStack: asynchronous(
           "Could not collect the call stack",

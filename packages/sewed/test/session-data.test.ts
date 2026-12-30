@@ -2,23 +2,34 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { test } from "node:test";
-import type { Session } from "electron";
 import { Effect, Fiber, Stream } from "effect";
 import type { Scope } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
+import { Session as DecidablesSession } from "../src/Decidables.ts";
+import { async as decisionAsync } from "../src/Decision.ts";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import type { SewedError } from "../src/SewedError.ts";
-import type * as SessionStorage from "../src/SessionStorage.ts";
-import * as Testing from "../src/Testing.ts";
-import * as Native from "../src/internal/Session.ts";
-import * as SessionData from "../src/internal/SessionData.ts";
+import type { FileSystemAccess } from "../src/SessionStorage.ts";
+import { main } from "../src/Testing.ts";
+import { fromNative } from "../src/internal/Session.ts";
+import {
+  clearData as sessionDataClearData,
+  sharedDictionaryUsage,
+  sharedDictionaries,
+  clearSharedDictionaries,
+  setSpellCheckerDictionaryDownloadUrl,
+  allowNtlmCredentialsForDomains,
+  setCodeCachePath as sessionDataSetCodeCachePath,
+  spellCheckerDictionaries,
+  extensionEvents,
+  extensions as sessionDataExtensions,
+} from "../src/internal/SessionData.ts";
+import { sessionDouble } from "./electron-doubles.ts";
 
 const extension = { id: "abc", name: "Helper", version: "1.2.3", url: "chrome-extension://abc/" };
 
 /** A structural session: the library reads these members, and each command records its call. */
 const fakeSession = () => {
-  const calls: unknown[][] = [];
+  const calls: Array<Array<unknown>> = [];
   const extensions = Object.assign(new EventEmitter(), {
     getAllExtensions: () => [{ ...extension, manifest: {}, path: "/ext" }],
   });
@@ -64,20 +75,19 @@ const fakeSession = () => {
     allowNTLMCredentialsForDomains: (domains: string) => calls.push(["ntlm", domains]),
     setCodeCachePath: (path: string) => calls.push(["codeCache", path]),
   });
-  // Test-only bridge: the library reads these members structurally.
-  return { emitter, extensions, calls, handle: Native.fromNative(emitter as unknown as Session) };
+  return { emitter, extensions, calls, handle: fromNative(sessionDouble(emitter)) };
 };
 
 const run = <A, E>(effect: Effect.Effect<A, E, MainContext>) =>
-  Effect.runPromise(Effect.provide(effect, Testing.main));
+  Effect.runPromise(Effect.provide(effect, main));
 const refused = async (effect: Effect.Effect<unknown, SewedError, MainContext>) =>
   (await run(Effect.flip(effect))).code;
 
-test("clearData passes decoded options and refuses contradictory ones", async () => {
+void test("clearData passes decoded options and refuses contradictory ones", async () => {
   const fake = fakeSession();
-  await run(SessionData.clearData(fake.handle));
+  await run(sessionDataClearData(fake.handle));
   await run(
-    SessionData.clearData(fake.handle, {
+    sessionDataClearData(fake.handle, {
       dataTypes: ["cookies", "cache"],
       origins: ["https://a.example"],
       originMatchingMode: "origin-in-all-contexts",
@@ -96,27 +106,25 @@ test("clearData passes decoded options and refuses contradictory ones", async ()
   ]);
   assert.equal(
     await refused(
-      SessionData.clearData(fake.handle, {
+      sessionDataClearData(fake.handle, {
         origins: ["https://a.example"],
         excludeOrigins: ["https://b.example"],
       }),
     ),
     "Protocol",
   );
-  const invalid = SessionData.clearData(fake.handle, {
+  const invalid = sessionDataClearData(fake.handle, {
     // @ts-expect-error not a data type
     dataTypes: ["history"],
   });
   assert.equal(await refused(invalid), "Protocol");
 });
 
-test("shared dictionaries are read as plain data and cleared by key or all at once", async () => {
+void test("shared dictionaries are read as plain data and cleared by key or all at once", async () => {
   const fake = fakeSession();
   const key = { frameOrigin: "https://a.example", topFrameSite: "https://a.example" };
-  assert.deepEqual(await run(SessionData.sharedDictionaryUsage(fake.handle)), [
-    { ...key, totalSizeBytes: 9 },
-  ]);
-  const [dictionary] = await run(SessionData.sharedDictionaries(fake.handle, key));
+  assert.deepEqual(await run(sharedDictionaryUsage(fake.handle)), [{ ...key, totalSizeBytes: 9 }]);
+  const [dictionary] = await run(sharedDictionaries(fake.handle, key));
   assert.deepEqual(dictionary, {
     id: "d1",
     dictionaryUrl: "https://a.example/dict",
@@ -129,27 +137,23 @@ test("shared dictionaries are read as plain data and cleared by key or all at on
     lastFetchTime: 2000,
     lastUsedTime: 3000,
   });
-  await run(SessionData.clearSharedDictionaries(fake.handle));
-  await run(SessionData.clearSharedDictionaries(fake.handle, key));
+  await run(clearSharedDictionaries(fake.handle));
+  await run(clearSharedDictionaries(fake.handle, key));
   assert.deepEqual(fake.calls.slice(1), [
     ["clearSharedDictionaryCache"],
     ["clearSharedDictionaryCacheForIsolationKey", key],
   ]);
   assert.equal(
-    await refused(
-      SessionData.sharedDictionaries(fake.handle, { frameOrigin: "", topFrameSite: "x" }),
-    ),
+    await refused(sharedDictionaries(fake.handle, { frameOrigin: "", topFrameSite: "x" })),
     "Protocol",
   );
 });
 
-test("session settings validate their input", async () => {
+void test("session settings validate their input", async () => {
   const fake = fakeSession();
-  await run(
-    SessionData.setSpellCheckerDictionaryDownloadUrl(fake.handle, "https://d.example/dict/"),
-  );
-  await run(SessionData.allowNtlmCredentialsForDomains(fake.handle, ["*.example.com", "intranet"]));
-  await run(SessionData.setCodeCachePath(fake.handle, "/var/cache/app"));
+  await run(setSpellCheckerDictionaryDownloadUrl(fake.handle, "https://d.example/dict/"));
+  await run(allowNtlmCredentialsForDomains(fake.handle, ["*.example.com", "intranet"]));
+  await run(sessionDataSetCodeCachePath(fake.handle, "/var/cache/app"));
   assert.deepEqual(fake.calls, [
     ["dictionaryUrl", "https://d.example/dict/"],
     ["ntlm", "*.example.com,intranet"],
@@ -158,38 +162,37 @@ test("session settings validate their input", async () => {
   ]);
   const { handle } = fake;
   assert.equal(
-    await refused(
-      SessionData.setSpellCheckerDictionaryDownloadUrl(handle, "https://d.example/dict"),
-    ),
+    await refused(setSpellCheckerDictionaryDownloadUrl(handle, "https://d.example/dict")),
     "Protocol",
   );
   assert.equal(
-    await refused(SessionData.setSpellCheckerDictionaryDownloadUrl(handle, "not a url")),
+    await refused(setSpellCheckerDictionaryDownloadUrl(handle, "not a url")),
     "Protocol",
   );
-  assert.equal(await refused(SessionData.allowNtlmCredentialsForDomains(handle, [])), "Protocol");
+  assert.equal(await refused(allowNtlmCredentialsForDomains(handle, [])), "Protocol");
   assert.equal(
-    await refused(SessionData.allowNtlmCredentialsForDomains(handle, ["a.example,b.example"])),
+    await refused(allowNtlmCredentialsForDomains(handle, ["a.example,b.example"])),
     "Protocol",
   );
-  assert.equal(await refused(SessionData.setCodeCachePath(handle, "cache")), "Protocol");
+  assert.equal(await refused(sessionDataSetCodeCachePath(handle, "cache")), "Protocol");
 });
 
-test("dictionary and extension events are observed while a stream runs", async () => {
+void test("dictionary and extension events are observed while a stream runs", async () => {
   const fake = fakeSession();
   const [dictionaries, extensions, listed] = await run(
     Effect.gen(function* () {
       const first = yield* Effect.forkChild(
-        Stream.runCollect(Stream.take(SessionData.spellCheckerDictionaries(fake.handle), 2)),
+        Stream.runCollect(Stream.take(spellCheckerDictionaries(fake.handle), 2)),
       );
       const second = yield* Effect.forkChild(
-        Stream.runCollect(Stream.take(SessionData.extensionEvents(fake.handle), 2)),
+        Stream.runCollect(Stream.take(extensionEvents(fake.handle), 2)),
       );
       while (
         fake.emitter.listenerCount("spellcheck-dictionary-initialized") === 0 ||
         fake.extensions.listenerCount("extension-ready") === 0
-      )
+      ) {
         yield* Effect.yieldNow;
+      }
       fake.emitter.emit("spellcheck-dictionary-download-begin", {}, "pt-BR");
       fake.emitter.emit("spellcheck-dictionary-download-failure", {}, "pt-BR");
       fake.extensions.emit("extension-loaded", {}, extension);
@@ -197,7 +200,7 @@ test("dictionary and extension events are observed while a stream runs", async (
       return [
         [...(yield* Fiber.join(first))],
         [...(yield* Fiber.join(second))],
-        yield* SessionData.extensions(fake.handle),
+        yield* sessionDataExtensions(fake.handle),
       ] as const;
     }),
   );
@@ -212,9 +215,9 @@ test("dictionary and extension events are observed while a stream runs", async (
   assert.deepEqual(listed, [extension]);
 });
 
-test("a restricted path is asked of the session's decider, and denied without a sound answer", async () => {
+void test("a restricted path is asked of the session's decider, and denied without a sound answer", async () => {
   const fake = fakeSession();
-  const seen: SessionStorage.FileSystemAccess[] = [];
+  const seen: Array<FileSystemAccess> = [];
   const ask = (install: Effect.Effect<void, SewedError, MainContext | Scope.Scope>) =>
     Effect.runPromise(
       Effect.scoped(
@@ -240,13 +243,13 @@ test("a restricted path is asked of the session's decider, and denied without a 
           );
           return { answer, prevented: state.prevented };
         }),
-      ).pipe(Effect.provide(Testing.main)),
+      ).pipe(Effect.provide(main)),
     );
   assert.equal(fake.emitter.listenerCount("file-system-access-restricted"), 0);
   const allowed = await ask(
     fake.handle.decide(
-      Decidables.Session.FileSystemAccess,
-      Decision.async((event) => {
+      DecidablesSession.FileSystemAccess,
+      decisionAsync((event) => {
         seen.push(event);
         return Effect.succeed("allow" as const);
       }),
@@ -258,8 +261,8 @@ test("a restricted path is asked of the session's decider, and denied without a 
   assert.equal(seen[0]?.isDirectory, true);
   const broken = await ask(
     fake.handle.decide(
-      Decidables.Session.FileSystemAccess,
-      Decision.async(() => Effect.die(new Error("restricted path decider boom"))),
+      DecidablesSession.FileSystemAccess,
+      decisionAsync(() => Effect.die(new Error("restricted path decider boom"))),
     ),
   );
   assert.equal(broken.answer, "deny");

@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 
 export interface ProcessExit {
   readonly code: number | null;
@@ -28,7 +29,7 @@ interface CommandOptions {
 
 export function runCommand(
   command: string,
-  args: readonly string[],
+  args: ReadonlyArray<string>,
   options: CommandOptions,
 ): Promise<CommandResult> {
   const child = spawn(command, [...args], {
@@ -59,22 +60,33 @@ export function runCommand(
       "Active";
     const abort = () => {
       const pid = child.pid;
-      if (state !== "Active" || pid === undefined) return;
+      if (state !== "Active" || pid === undefined) {
+        return;
+      }
       void terminateProcessTree(pid, "SIGTERM");
       state = {
         pid,
         force: setTimeout(() => {
-          if (typeof state !== "string") void terminateProcessTree(pid, "SIGKILL");
+          if (typeof state !== "string") {
+            void terminateProcessTree(pid, "SIGKILL");
+          }
         }, 500),
       };
     };
     const start = () => {
-      if (options.signal?.aborted) abort();
-      else options.signal?.addEventListener("abort", abort, { once: true });
+      if (options.signal?.aborted) {
+        abort();
+      } else {
+        options.signal?.addEventListener("abort", abort, { once: true });
+      }
     };
-    if (options.signal) child.once("spawn", start);
+    if (options.signal) {
+      child.once("spawn", start);
+    }
     const finish = async (result: CommandResult): Promise<void> => {
-      if (state === "Settled") return;
+      if (state === "Settled") {
+        return;
+      }
       const prior = state;
       state = "Settled";
       child.off("spawn", start);
@@ -105,7 +117,7 @@ export type ManagedShutdownMode = "ipc" | "signal";
 
 export async function launchManagedProcess(options: {
   readonly command: string;
-  readonly args: readonly string[];
+  readonly args: ReadonlyArray<string>;
   readonly cwd: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly shutdown?: ManagedShutdownMode;
@@ -130,7 +142,9 @@ export async function launchManagedProcess(options: {
       gone = true;
     }),
     requestShutdown: () => {
-      if (gone) return;
+      if (gone) {
+        return;
+      }
       if (shutdown === "signal") {
         // taskkill needs /F to stop a console process without a window.
         void terminateProcessTree(pid, process.platform === "win32" ? "SIGKILL" : "SIGTERM");
@@ -138,7 +152,9 @@ export async function launchManagedProcess(options: {
       }
       if (child.connected) {
         child.send("sewed:shutdown", (error) => {
-          if (error !== null && !gone) void terminateProcessTree(pid, "SIGTERM");
+          if (error !== null && !gone) {
+            void terminateProcessTree(pid, "SIGTERM");
+          }
         });
       } else {
         void terminateProcessTree(pid, "SIGTERM");
@@ -149,8 +165,8 @@ export async function launchManagedProcess(options: {
 
 export async function stopManagedProcess(
   processHandle: ManagedProcess,
-  gracefulMs = 5_000,
-  forceMs = 1_000,
+  gracefulMs = 5000,
+  forceMs = 1000,
 ): Promise<ProcessExit> {
   processHandle.requestShutdown();
   const gracefulExit = await waitForProcessTreeStop(
@@ -158,7 +174,9 @@ export async function stopManagedProcess(
     processHandle.exit,
     gracefulMs,
   );
-  if (gracefulExit !== undefined) return gracefulExit;
+  if (gracefulExit !== undefined) {
+    return gracefulExit;
+  }
 
   await terminateProcessTree(processHandle.pid, "SIGKILL");
   const forcedExit = await waitForProcessTreeStop(processHandle.pid, processHandle.exit, forceMs);
@@ -205,8 +223,12 @@ async function waitForManagedExit(
       onGone?.();
       return exit;
     }
-    if (probe.state === "denied" && Date.now() >= deniedUntil) throw probe.error;
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    if (probe.state === "denied" && Date.now() >= deniedUntil) {
+      throw probe.error;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 20);
+    });
   }
 }
 
@@ -229,13 +251,19 @@ async function waitForProcessTreeStop(
   );
   const deadline = Date.now() + timeoutMs;
   while (true) {
-    if (outcome?.type === "failed") throw outcome.error;
+    if (outcome?.type === "failed") {
+      throw outcome.error;
+    }
     const probe = probeProcessTree(pid);
-    if (outcome?.type === "exited" && probe.state === "gone") return outcome.value;
+    if (outcome?.type === "exited" && probe.state === "gone") {
+      return outcome.value;
+    }
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
       // A tree that still refuses the query is reported before anything is escalated against it.
-      if (probe.state === "denied") throw probe.error;
+      if (probe.state === "denied") {
+        throw probe.error;
+      }
       return undefined;
     }
     await new Promise<void>((resolve) => {
@@ -258,13 +286,22 @@ type Liveness =
  */
 function probeProcessTree(pid: number): Liveness {
   try {
-    if (process.platform === "win32") process.kill(pid, 0);
-    else process.kill(-pid, 0);
+    if (process.platform === "win32") {
+      process.kill(pid, 0);
+    } else {
+      process.kill(-pid, 0);
+    }
     return { state: "alive" };
   } catch (error) {
-    if (!(error instanceof Error) || !("code" in error)) throw error;
-    if (error.code === "ESRCH") return { state: "gone" };
-    if (error.code === "EPERM") return { state: "denied", error };
+    if (!(error instanceof Error) || !("code" in error)) {
+      throw error;
+    }
+    if (error.code === "ESRCH") {
+      return { state: "gone" };
+    }
+    if (error.code === "EPERM") {
+      return { state: "denied", error };
+    }
     throw error;
   }
 }

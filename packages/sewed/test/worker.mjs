@@ -1,11 +1,11 @@
 import { Effect, Schedule, Stream } from "effect";
-import * as Worker from "../lib/WorkerApi.js";
+import { define as workerDefine, threadId } from "../lib/WorkerApi.js";
 import { Protocol, Rejected } from "./protocol.mjs";
 
 let alive = false;
 let active = 0;
 let released = 0;
-export default Worker.define(Protocol, (implement) =>
+export default workerDefine(Protocol, (implement) =>
   implement(
     Effect.gen(function* () {
       yield* Effect.acquireRelease(
@@ -18,7 +18,7 @@ export default Worker.define(Protocol, (implement) =>
           }),
       );
       return {
-        info: () => Effect.map(Worker.threadId, (thread) => ({ thread, alive, active, released })),
+        info: () => Effect.map(threadId, (thread) => ({ thread, alive, active, released })),
         wait: ({ milliseconds }) =>
           Effect.acquireUseRelease(
             Effect.sync(() => {

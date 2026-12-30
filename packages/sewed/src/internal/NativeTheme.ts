@@ -1,17 +1,23 @@
 import { nativeTheme } from "electron";
-import { Effect, Layer, Queue, Schema, Stream } from "effect";
-import * as Capability from "../Capability.ts";
-import * as NativeTheme from "../NativeTheme.ts";
+import type { Layer } from "effect";
+import { Effect, Queue, Schema, Stream } from "effect";
+import { fromHandlers } from "../Capability.ts";
+import {
+  Source as NativeThemeSource,
+  capability as nativeThemeCapability,
+} from "../NativeTheme.ts";
+import type { State as NativeThemeState, Options as NativeThemeOptions } from "../NativeTheme.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as NativeThemePolicy from "./NativeThemePolicy.ts";
+import { operations as nativeThemePolicyOperations } from "./NativeThemePolicy.ts";
+import type { Core } from "./NativeThemePolicy.ts";
 
 export { Source, State, capability, protocol } from "../NativeTheme.ts";
 export type { Options } from "../NativeTheme.ts";
 
-const decodeSource = Schema.decodeUnknownSync(NativeTheme.Source);
+const decodeSource = Schema.decodeUnknownSync(NativeThemeSource);
 
-const read = (): NativeTheme.State => ({
+const read = (): NativeThemeState => ({
   source: nativeTheme.themeSource,
   shouldUseDarkColors: nativeTheme.shouldUseDarkColors,
   shouldUseHighContrastColors: nativeTheme.shouldUseHighContrastColors,
@@ -20,13 +26,13 @@ const read = (): NativeTheme.State => ({
   prefersReducedTransparency: nativeTheme.prefersReducedTransparency,
   ...(process.platform === "darwin"
     ? { shouldDifferentiateWithoutColor: nativeTheme.shouldDifferentiateWithoutColor }
-    : {}),
+    : null),
   ...(process.platform === "darwin" || process.platform === "win32"
     ? {
         shouldUseDarkColorsForSystemIntegratedUI:
           nativeTheme.shouldUseDarkColorsForSystemIntegratedUI,
       }
-    : {}),
+    : null),
 });
 
 const operation = <A>(run: () => A): Effect.Effect<A, SewedError, MainContext> =>
@@ -41,14 +47,14 @@ const operation = <A>(run: () => A): Effect.Effect<A, SewedError, MainContext> =
     }),
   );
 
-export const current: Effect.Effect<NativeTheme.State, SewedError, MainContext> = operation(read);
+export const current: Effect.Effect<NativeThemeState, SewedError, MainContext> = operation(read);
 
 // Electron only emits "updated" when a derived flag changes, so source changes that keep the same
 // colors would go unobserved; every observer also republishes after an explicit setSource.
 const observers = new Set<() => void>();
 
 export const setSource = (
-  source: NativeTheme.Source,
+  source: NativeThemeSource,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     Effect.try({
@@ -59,13 +65,15 @@ export const setSource = (
     (value) =>
       operation(() => {
         nativeTheme.themeSource = value;
-        for (const publish of observers) publish();
+        for (const publish of observers) {
+          publish();
+        }
       }),
   );
 
 /** Replays the current theme and follows native updates; slow observers skip superseded states. */
-export const state: Stream.Stream<NativeTheme.State, SewedError, MainContext> = Stream.callback<
-  NativeTheme.State,
+export const state: Stream.Stream<NativeThemeState, SewedError, MainContext> = Stream.callback<
+  NativeThemeState,
   SewedError,
   MainContext
 >(
@@ -76,7 +84,9 @@ export const state: Stream.Stream<NativeTheme.State, SewedError, MainContext> = 
       const publish = () => {
         const state = read();
         const key = JSON.stringify(state);
-        if (key === last) return;
+        if (key === last) {
+          return;
+        }
         last = key;
         Queue.offerUnsafe(queue, state);
       };
@@ -97,7 +107,7 @@ export const state: Stream.Stream<NativeTheme.State, SewedError, MainContext> = 
 );
 
 // Electron only ever sees a source the options allowed.
-const core: NativeThemePolicy.Core<MainContext> = { state, setSource };
+const core: Core<MainContext> = { state, setSource };
 
 /**
  * The theme capability for main. The options live in this Layer, not in a separate host, so
@@ -105,11 +115,11 @@ const core: NativeThemePolicy.Core<MainContext> = { state, setSource };
  * obeys.
  */
 export const native = (
-  options: NativeTheme.Options = {},
-): Layer.Layer<typeof NativeTheme.capability, SewedError, MainContext> =>
-  Capability.fromHandlers(NativeTheme.capability, (implement) =>
+  options: NativeThemeOptions = {},
+): Layer.Layer<typeof nativeThemeCapability, SewedError, MainContext> =>
+  fromHandlers(nativeThemeCapability, (implement) =>
     implement(
-      Effect.map(NativeThemePolicy.operations(options, core), (operations) => ({
+      Effect.map(nativeThemePolicyOperations(options, core), (operations) => ({
         state: () => operations.state,
         setSource: ({ source }) => operations.setSource(source),
       })),

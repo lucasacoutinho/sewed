@@ -1,5 +1,5 @@
-import * as Decidables from "../Decidables.ts";
-import type * as Registry from "./DecisionRegistry.ts";
+import { WebContents } from "../Decidables.ts";
+import type { Registry } from "./DecisionRegistry.ts";
 
 /**
  * Whether the BROWSER WINDOW's own `page-title-updated` should hold Electron's native title bar
@@ -16,5 +16,5 @@ import type * as Registry from "./DecisionRegistry.ts";
  * own `page-title-updated` can drive this function directly, in Node, with a plain
  * `DecisionRegistry`.
  */
-export const holdsTitle = (registry: Registry.Registry<"contents">, title: string): boolean =>
-  registry.resolveSync(Decidables.WebContents.TitleUpdate, { title }) === "keep";
+export const holdsTitle = (registry: Registry<"contents">, title: string): boolean =>
+  registry.resolveSync(WebContents.TitleUpdate, { title }) === "keep";

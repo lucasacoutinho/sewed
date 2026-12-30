@@ -1,25 +1,36 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { Session } from "electron";
 import { Deferred, Effect, Fiber, Stream } from "effect";
 import type { Scope } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
-import type * as Device from "../src/Device.ts";
+import { Session as DecidablesSession, WebContents } from "../src/Decidables.ts";
+import { async as decisionAsync } from "../src/Decision.ts";
+import type {
+  HidRequest,
+  UsbRequest,
+  Selection,
+  SerialPortRequest,
+  WebAuthnRequest,
+  Pairing,
+  Bluetooth,
+  BluetoothSelection,
+} from "../src/Device.ts";
 import type { MainContext } from "../src/RuntimeContext.ts";
-import * as Testing from "../src/Testing.ts";
-import * as ContentsBluetooth from "../src/internal/ContentsBluetooth.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
-import * as DeviceSelection from "../src/internal/DeviceSelection.ts";
-import * as Native from "../src/internal/Session.ts";
-import * as SessionDevices from "../src/internal/SessionDevices.ts";
+import { main } from "../src/Testing.ts";
+import { hook } from "../src/internal/ContentsBluetooth.ts";
+import {
+  make as registryMake,
+  decide as registryDecide,
+} from "../src/internal/DecisionRegistry.ts";
+import type { Registry } from "../src/internal/DecisionRegistry.ts";
+import { pairingResponse } from "../src/internal/DeviceSelection.ts";
+import { fromNative } from "../src/internal/Session.ts";
+import { deviceChanges, setUsbProtectedClasses } from "../src/internal/SessionDevices.ts";
+import { sessionDouble } from "./electron-doubles.ts";
 
-type PairingHandler = (
-  details: Record<string, unknown>,
-  callback: (response: unknown) => void,
-) => void;
-type ProtectedClassesHandler = (details: { protectedClasses: string[] }) => string[];
+type PairingDetails = Electron.BluetoothPairingHandlerHandlerDetails;
+type PairingHandler = (details: PairingDetails, callback: (response: unknown) => void) => void;
+type ProtectedClassesHandler = (details: { protectedClasses: Array<string> }) => Array<string>;
 
 const hidDevice = { deviceId: "hid-1", name: "Pad", vendorId: 1, productId: 2, collections: [] };
 const usbDevice = {
@@ -55,26 +66,25 @@ const fakeSession = () => {
       protectedClasses = handler ?? undefined;
     },
   });
-  const choose = (name: string, ...payload: unknown[]) => {
+  const choose = (name: string, ...payload: Array<unknown>) => {
     const state = { prevented: false };
-    const answer = new Promise<unknown[]>((resolve) => {
+    const answer = new Promise<Array<unknown>>((resolve) => {
       emitter.emit(
         name,
         { preventDefault: () => (state.prevented = true) },
         ...payload,
-        (...args: unknown[]) => resolve(args),
+        (...args: Array<unknown>) => resolve(args),
       );
     });
     return { state, answer };
   };
   return {
-    // Test-only bridge: the library reads these members structurally.
-    native: emitter as unknown as Session,
+    native: sessionDouble(emitter),
     emitter,
     choose,
     hasPairingHandler: () => pairing !== undefined,
     protectedClasses: () => protectedClasses,
-    pair: (details: Record<string, unknown>) =>
+    pair: (details: Omit<PairingDetails, "frame">) =>
       new Promise<unknown>((resolve) => {
         assert.ok(pairing !== undefined, "no pairing handler installed");
         pairing({ frame: null, ...details }, resolve);
@@ -82,8 +92,11 @@ const fakeSession = () => {
   };
 };
 
+const run = <A, E>(effect: Effect.Effect<A, E, MainContext>) =>
+  Effect.runPromise(Effect.provide(effect, main));
+
 const inMain = <A, E>(program: Effect.Effect<A, E, MainContext | Scope.Scope>) =>
-  Effect.scoped(program).pipe(Effect.provide(Testing.main));
+  Effect.scoped(program).pipe(Effect.provide(main));
 
 const chooserEvents = [
   "select-hid-device",
@@ -92,21 +105,21 @@ const chooserEvents = [
   "select-webauthn-account",
 ] as const;
 
-test("chooser listeners and the pairing handler exist only while a decider does", async () => {
+void test("chooser listeners and the pairing handler exist only while a decider does", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const counts = () => chooserEvents.map((name) => fake.emitter.listenerCount(name));
   assert.deepEqual(counts(), [0, 0, 0, 0], "nothing listens at acquisition");
   assert.equal(fake.hasPairingHandler(), false);
-  const cancel = Decision.async(() => Effect.succeed({ kind: "cancel" } as const));
+  const cancel = decisionAsync(() => Effect.succeed({ kind: "cancel" } as const));
   await Effect.runPromise(
     inMain(
       Effect.gen(function* () {
-        yield* handle.decide(Decidables.Session.HidDevice, cancel);
-        yield* handle.decide(Decidables.Session.UsbDevice, cancel);
-        yield* handle.decide(Decidables.Session.SerialPort, cancel);
-        yield* handle.decide(Decidables.Session.WebAuthnAccount, cancel);
-        yield* handle.decide(Decidables.Session.BluetoothPairing, cancel);
+        yield* handle.decide(DecidablesSession.HidDevice, cancel);
+        yield* handle.decide(DecidablesSession.UsbDevice, cancel);
+        yield* handle.decide(DecidablesSession.SerialPort, cancel);
+        yield* handle.decide(DecidablesSession.WebAuthnAccount, cancel);
+        yield* handle.decide(DecidablesSession.BluetoothPairing, cancel);
         assert.deepEqual(counts(), [1, 1, 1, 1]);
         // macOS pairs by itself: Electron has no handler to set there.
         assert.equal(fake.hasPairingHandler(), process.platform !== "darwin");
@@ -117,16 +130,16 @@ test("chooser listeners and the pairing handler exist only while a decider does"
   assert.equal(fake.hasPairingHandler(), false);
 });
 
-test("a HID decider sees the offered devices and its requester, and its choice reaches Electron", async () => {
+void test("a HID decider sees the offered devices and its requester, and its choice reaches Electron", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const seen: Device.HidRequest[] = [];
+  const handle = fromNative(fake.native);
+  const seen: Array<HidRequest> = [];
   const result = await Effect.runPromise(
     inMain(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.HidDevice,
-          Decision.async((event) => {
+          DecidablesSession.HidDevice,
+          decisionAsync((event) => {
             seen.push(event);
             return Effect.succeed({ kind: "select", id: "hid-1" } as const);
           }),
@@ -149,14 +162,14 @@ test("a HID decider sees the offered devices and its requester, and its choice r
   ]);
 });
 
-test("an id the request did not offer, a failing decider, and no answer all cancel", async () => {
+void test("an id the request did not offer, a failing decider, and no answer all cancel", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const ask = (decider: (event: Device.UsbRequest) => Effect.Effect<Device.Selection>) =>
+  const handle = fromNative(fake.native);
+  const ask = (decider: (event: UsbRequest) => Effect.Effect<Selection>) =>
     Effect.runPromise(
       inMain(
         Effect.gen(function* () {
-          yield* handle.decide(Decidables.Session.UsbDevice, Decision.async(decider));
+          yield* handle.decide(DecidablesSession.UsbDevice, decisionAsync(decider));
           return yield* Effect.promise(
             () => fake.choose("select-usb-device", { deviceList: [usbDevice], frame: null }).answer,
           );
@@ -171,18 +184,18 @@ test("an id the request did not offer, a failing decider, and no answer all canc
   ]);
 });
 
-test("a serial request names its web contents' document and cancels with an empty id", async () => {
+void test("a serial request names its web contents' document and cancels with an empty id", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const seen: Device.SerialPortRequest[] = [];
+  const handle = fromNative(fake.native);
+  const seen: Array<SerialPortRequest> = [];
   const contents = { getURL: () => "file:///app/index.html" };
   const answers = await Effect.runPromise(
     inMain(
       Effect.gen(function* () {
-        let next: Device.Selection = { kind: "cancel" };
+        let next: Selection = { kind: "cancel" };
         yield* handle.decide(
-          Decidables.Session.SerialPort,
-          Decision.async((event) => {
+          DecidablesSession.SerialPort,
+          decisionAsync((event) => {
             seen.push(event);
             return Effect.succeed(next);
           }),
@@ -204,10 +217,10 @@ test("a serial request names its web contents' document and cancels with an empt
   assert.deepEqual(seen[0]?.ports, [{ portId: "port-1", portName: "ttyUSB0", vendorId: "0403" }]);
 });
 
-test("a WebAuthn request carries its relying party, and a gone frame names nobody", async () => {
+void test("a WebAuthn request carries its relying party, and a gone frame names nobody", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const seen: Device.WebAuthnRequest[] = [];
+  const handle = fromNative(fake.native);
+  const seen: Array<WebAuthnRequest> = [];
   const disposed = {
     get url(): string {
       throw new Error("Render frame was disposed");
@@ -217,8 +230,8 @@ test("a WebAuthn request carries its relying party, and a gone frame names nobod
     inMain(
       Effect.gen(function* () {
         yield* handle.decide(
-          Decidables.Session.WebAuthnAccount,
-          Decision.async((event) => {
+          DecidablesSession.WebAuthnAccount,
+          decisionAsync((event) => {
             seen.push(event);
             return Effect.succeed({ kind: "select", id: "cred-2" } as const);
           }),
@@ -243,8 +256,8 @@ test("a WebAuthn request carries its relying party, and a gone frame names nobod
   });
 });
 
-test("a pairing answer of the wrong kind for its prompt cancels", () => {
-  const response = DeviceSelection.pairingResponse;
+void test("a pairing answer of the wrong kind for its prompt cancels", () => {
+  const response = pairingResponse;
   assert.deepEqual(response("confirm", { kind: "confirm" }), { confirmed: true });
   assert.deepEqual(response("confirmPin", { kind: "confirm" }), { confirmed: true });
   assert.deepEqual(response("providePin", { kind: "pin", pin: "0000" }), {
@@ -256,19 +269,19 @@ test("a pairing answer of the wrong kind for its prompt cancels", () => {
   assert.deepEqual(response("confirmPin", { kind: "cancel" }), { confirmed: false });
 });
 
-test(
+void test(
   "the pairing handler resolves the pairing decidable",
   { skip: process.platform === "darwin" },
   async () => {
     const fake = fakeSession();
-    const handle = Native.fromNative(fake.native);
-    const seen: Device.Pairing[] = [];
+    const handle = fromNative(fake.native);
+    const seen: Array<Pairing> = [];
     const answer = await Effect.runPromise(
       inMain(
         Effect.gen(function* () {
           yield* handle.decide(
-            Decidables.Session.BluetoothPairing,
-            Decision.async((event) => {
+            DecidablesSession.BluetoothPairing,
+            decisionAsync((event) => {
               seen.push(event);
               return Effect.succeed({ kind: "confirm" } as const);
             }),
@@ -286,15 +299,17 @@ test(
   },
 );
 
-test("device changes are observed while the stream runs", async () => {
+void test("device changes are observed while the stream runs", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const changes = await Effect.runPromise(
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(
-        Stream.runCollect(Stream.take(SessionDevices.deviceChanges(handle), 3)),
+        Stream.runCollect(Stream.take(deviceChanges(handle), 3)),
       );
-      while (fake.emitter.listenerCount("hid-device-added") === 0) yield* Effect.yieldNow;
+      while (fake.emitter.listenerCount("hid-device-added") === 0) {
+        yield* Effect.yieldNow;
+      }
       fake.emitter.emit("hid-device-added", {}, { device: hidDevice, frame: null });
       fake.emitter.emit("serial-port-removed", {}, port, {
         getURL: () => "https://example.com/",
@@ -308,7 +323,7 @@ test("device changes are observed while the stream runs", async () => {
         },
       );
       return yield* Fiber.join(fiber);
-    }).pipe(Effect.provide(Testing.main)),
+    }).pipe(Effect.provide(main)),
   );
   assert.deepEqual(
     [...changes].map((change) => [change.kind, change.change, change.origin]),
@@ -321,19 +336,17 @@ test("device changes are observed while the stream runs", async () => {
   assert.equal(fake.emitter.listenerCount("hid-device-added"), 0, "the observer released");
 });
 
-test("USB protected classes install a fixed list, and null restores Chromium's", async () => {
+void test("USB protected classes install a fixed list, and null restores Chromium's", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const run = <A, E>(effect: Effect.Effect<A, E, MainContext>) =>
-    Effect.runPromise(Effect.provide(effect, Testing.main));
-  await run(SessionDevices.setUsbProtectedClasses(handle, ["hid", "video"]));
+  const handle = fromNative(fake.native);
+  await run(setUsbProtectedClasses(handle, ["hid", "video"]));
   assert.deepEqual(fake.protectedClasses()?.({ protectedClasses: ["audio"] }), ["hid", "video"]);
-  await run(SessionDevices.setUsbProtectedClasses(handle, null));
+  await run(setUsbProtectedClasses(handle, null));
   assert.equal(fake.protectedClasses(), undefined);
   const refused = await run(
     Effect.flip(
       // @ts-expect-error not a USB class
-      SessionDevices.setUsbProtectedClasses(handle, ["printer"]),
+      setUsbProtectedClasses(handle, ["printer"]),
     ),
   );
   assert.equal(refused.code, "Protocol");
@@ -341,8 +354,8 @@ test("USB protected classes install a fixed list, and null restores Chromium's",
 
 const fakeContents = () => {
   const emitter = Object.assign(new EventEmitter(), { getURL: () => "https://example.com/" });
-  const report = (devices: ReadonlyArray<Device.Bluetooth>) => {
-    const state = { prevented: false, answers: [] as string[] };
+  const report = (devices: ReadonlyArray<Bluetooth>) => {
+    const state = { prevented: false, answers: [] as Array<string> };
     emitter.emit(
       "select-bluetooth-device",
       { preventDefault: () => (state.prevented = true) },
@@ -357,37 +370,43 @@ const fakeContents = () => {
 /** Waits for a condition a forked resolution brings about, without betting on a duration. */
 const until = (condition: () => boolean) =>
   Effect.promise(async () => {
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + 5000;
     while (!condition()) {
-      if (Date.now() > deadline) throw new Error("condition was not reached");
-      await new Promise<void>((resolve) => setTimeout(resolve, 2));
+      if (Date.now() > deadline) {
+        throw new Error("condition was not reached");
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 2);
+      });
     }
   });
 
-test("a Bluetooth scan asks again on each report, and a newer report supersedes an undecided one", async () => {
+void test("a Bluetooth scan asks again on each report, and a newer report supersedes an undecided one", async () => {
   const fake = fakeContents();
-  const registry: Registry.Registry<"contents"> = Registry.make({
+  const registry: Registry<"contents"> = registryMake({
     owner: "contents",
     hooks: [
-      ContentsBluetooth.hook(
+      hook(
         () => fake.emitter,
         () => registry,
       ),
     ],
   });
-  const decide = Registry.decide(registry, { isClosed: () => false });
-  const seen: number[] = [];
+  const decide = registryDecide(registry, { isClosed: () => false });
+  const seen: Array<number> = [];
   let interrupted = 0;
   await Effect.runPromise(
     inMain(
       Effect.gen(function* () {
         const never = yield* Deferred.make<void>();
         yield* decide(
-          Decidables.WebContents.BluetoothDevice,
-          Decision.async((event): Effect.Effect<Device.BluetoothSelection> => {
+          WebContents.BluetoothDevice,
+          decisionAsync((event): Effect.Effect<BluetoothSelection> => {
             seen.push(event.devices.length);
-            if (event.devices.length === 0) return Effect.succeed({ kind: "wait" } as const);
-            if (event.devices.length === 1)
+            if (event.devices.length === 0) {
+              return Effect.succeed({ kind: "wait" } as const);
+            }
+            if (event.devices.length === 1) {
               return Deferred.await(never).pipe(
                 Effect.as({ kind: "cancel" } as const),
                 Effect.onInterrupt(() =>
@@ -396,6 +415,7 @@ test("a Bluetooth scan asks again on each report, and a newer report supersedes 
                   }),
                 ),
               );
+            }
             return Effect.succeed({ kind: "select", id: "bt-2" } as const);
           }),
         );
@@ -421,24 +441,24 @@ test("a Bluetooth scan asks again on each report, and a newer report supersedes 
   assert.equal(fake.emitter.listenerCount("select-bluetooth-device"), 0);
 });
 
-test("a Bluetooth choice the report did not offer cancels with an empty id", async () => {
+void test("a Bluetooth choice the report did not offer cancels with an empty id", async () => {
   const fake = fakeContents();
-  const registry: Registry.Registry<"contents"> = Registry.make({
+  const registry: Registry<"contents"> = registryMake({
     owner: "contents",
     hooks: [
-      ContentsBluetooth.hook(
+      hook(
         () => fake.emitter,
         () => registry,
       ),
     ],
   });
-  const decide = Registry.decide(registry, { isClosed: () => false });
+  const decide = registryDecide(registry, { isClosed: () => false });
   await Effect.runPromise(
     inMain(
       Effect.gen(function* () {
         yield* decide(
-          Decidables.WebContents.BluetoothDevice,
-          Decision.async(() => Effect.succeed({ kind: "select", id: "bt-9" } as const)),
+          WebContents.BluetoothDevice,
+          decisionAsync(() => Effect.succeed({ kind: "select", id: "bt-9" } as const)),
         );
         const report = fake.report([{ deviceId: "bt-1", deviceName: "One" }]);
         yield* until(() => report.answers.length === 1);

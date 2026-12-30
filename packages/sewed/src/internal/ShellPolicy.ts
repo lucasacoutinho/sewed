@@ -2,12 +2,21 @@ import path from "node:path";
 import { Effect, Schema } from "effect";
 import type { Scope } from "effect";
 import type { Implementation } from "../Capability.ts";
-import * as Shell from "../Shell.ts";
+import { Policy, protocol as shellProtocol } from "../Shell.ts";
+import type { OpenResult, capability, Options } from "../Shell.ts";
 import { SewedError } from "../SewedError.ts";
-import * as UrlRule from "../UrlRule.ts";
-import * as WebRequest from "../WebRequest.ts";
-import * as StandardSchemes from "./StandardSchemes.ts";
+import { compile as urlRuleCompile } from "../UrlRule.ts";
+import { compilePattern } from "../WebRequest.ts";
+import { has } from "./StandardSchemes.ts";
 import { protocolError } from "./ProtocolError.ts";
+
+const withinRoot = (resolved: string, root: string): boolean => {
+  const relative = path.relative(root, resolved);
+  return (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  );
+};
 
 const recipientParameters = new Set(["to", "cc", "bcc"]);
 
@@ -39,31 +48,35 @@ const mailto = (address: string) => {
 const shellSchemes = new Set(["*", "http", "https"]);
 
 const pattern = (value: string): ((url: URL) => boolean) => {
-  if (value === "<all_urls>")
+  if (value === "<all_urls>") {
     throw new TypeError("A shell policy names its schemes; <all_urls> grants every one");
+  }
   const colon = value.indexOf(":");
-  if (colon < 0) throw new TypeError(`A shell pattern names a scheme before its colon: ${value}`);
+  if (colon < 0) {
+    throw new TypeError(`A shell pattern names a scheme before its colon: ${value}`);
+  }
   const scheme = value.slice(0, colon);
-  if (!shellSchemes.has(scheme) && !StandardSchemes.has(scheme))
+  if (!shellSchemes.has(scheme) && !has(scheme)) {
     throw new TypeError(
       `A shell pattern's scheme must be *, http, https, or registered standard: ${value}`,
     );
-  return WebRequest.compilePattern(value);
+  }
+  return compilePattern(value);
 };
 
 /** Compiles a decoded shell policy into one predicate over the URLs `openExternal` receives. */
-export const compile = (policy: Shell.Policy): ((url: URL) => boolean) => {
+export const compile = (policy: Policy): ((url: URL) => boolean) => {
   const rules = policy.map((rule) =>
     typeof rule === "string"
       ? pattern(rule)
       : rule.kind === "mailto"
         ? mailto(rule.address)
-        : UrlRule.compile(rule),
+        : urlRuleCompile(rule),
   );
   return (url) => rules.some((allows) => allows(url));
 };
 
-const decodePolicy = Schema.decodeUnknownSync(Shell.Policy);
+const decodePolicy = Schema.decodeUnknownSync(Policy);
 
 /**
  * The platform calls a shell capability makes once its policy has allowed them. `native` supplies
@@ -72,7 +85,7 @@ const decodePolicy = Schema.decodeUnknownSync(Shell.Policy);
  */
 export interface Core<R> {
   readonly openExternal: (href: string) => Effect.Effect<void, SewedError, R>;
-  readonly openPath: (target: string) => Effect.Effect<Shell.OpenResult, SewedError, R>;
+  readonly openPath: (target: string) => Effect.Effect<OpenResult, SewedError, R>;
   readonly showItemInFolder: (target: string) => Effect.Effect<void, SewedError, R>;
   readonly trashItem: (target: string) => Effect.Effect<void, SewedError, R>;
   readonly beep: Effect.Effect<void, SewedError, R>;
@@ -87,14 +100,14 @@ export type Operations<R> = Core<R>;
 
 /** Both native and recorded clients dispatch through the same policy-checked operations. */
 export const handlers = <R>(operations: Operations<R>) => {
-  const implementation: Implementation<typeof Shell.capability, R> = {
+  const implementation: Implementation<typeof capability, R> = {
     openExternal: ({ url }) => operations.openExternal(url),
     openPath: ({ path }) => operations.openPath(path),
     showItemInFolder: ({ path }) => operations.showItemInFolder(path),
     trashItem: ({ path }) => operations.trashItem(path),
     beep: () => operations.beep,
   };
-  return Shell.protocol.toLayer(Effect.succeed(implementation));
+  return shellProtocol.toLayer(Effect.succeed(implementation));
 };
 
 /**
@@ -123,7 +136,7 @@ export interface Granted<R> {
  * root fails here, while the Layer is building, rather than on the first call.
  */
 export const operations = <R>(
-  options: Shell.Options,
+  options: Options,
   core: Core<R>,
 ): Effect.Effect<Granted<R>, SewedError> =>
   Effect.gen(function* () {
@@ -131,8 +144,9 @@ export const operations = <R>(
       try: () => {
         const allows = compile(decodePolicy(options.policy));
         const roots = (options.paths ?? []).map((root) => {
-          if (!path.isAbsolute(root))
+          if (!path.isAbsolute(root)) {
             throw protocolError(`Shell path root must be absolute: ${root}`);
+          }
           return path.resolve(root);
         });
         return { allows, roots };
@@ -143,31 +157,27 @@ export const operations = <R>(
     // A path a scope has granted, counted rather than deleted on first release: two scopes
     // granting the same path leave it admitted until both have closed.
     const granted = new Map<string, number>();
-    const withinRoot = (resolved: string, root: string): boolean => {
-      const relative = path.relative(root, resolved);
-      return (
-        relative === "" ||
-        (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-      );
-    };
     const allowedUrl = (raw: string) =>
       Effect.suspend(() => {
         const url = URL.parse(raw);
-        if (url === null)
+        if (url === null) {
           return Effect.fail(protocolError(`URL is outside the shell policy: ${raw}`));
+        }
         // `shell.openExternal` hands the URL to the operating system, so credentials in it —
         // `https://trusted@evil.example/` reads as a login prompt for `trusted` — are refused
         // before any rule runs, whatever kind of rule would otherwise have allowed the URL.
-        if (url.username !== "" || url.password !== "")
+        if (url.username !== "" || url.password !== "") {
           return Effect.fail(protocolError(`URL carries credentials: ${raw}`));
+        }
         return settings.allows(url)
           ? Effect.succeed(url.href)
           : Effect.fail(protocolError(`URL is outside the shell policy: ${raw}`));
       });
     const allowedPath = (raw: string) =>
       Effect.suspend(() => {
-        if (!path.isAbsolute(raw))
+        if (!path.isAbsolute(raw)) {
           return Effect.fail(protocolError(`Shell path must be absolute: ${raw}`));
+        }
         const resolved = path.resolve(raw);
         const admitted =
           settings.roots.some((root) => withinRoot(resolved, root)) ||
@@ -178,8 +188,9 @@ export const operations = <R>(
       });
     const allow = (raw: string): Effect.Effect<void, SewedError, Scope.Scope> =>
       Effect.suspend(() => {
-        if (!path.isAbsolute(raw))
+        if (!path.isAbsolute(raw)) {
           return Effect.fail(protocolError(`Shell path must be absolute: ${raw}`));
+        }
         const resolved = path.resolve(raw);
         return Effect.acquireRelease(
           Effect.sync(() => {
@@ -188,9 +199,14 @@ export const operations = <R>(
           () =>
             Effect.sync(() => {
               const count = granted.get(resolved);
-              if (count === undefined) return;
-              if (count <= 1) granted.delete(resolved);
-              else granted.set(resolved, count - 1);
+              if (count === undefined) {
+                return;
+              }
+              if (count <= 1) {
+                granted.delete(resolved);
+              } else {
+                granted.set(resolved, count - 1);
+              }
             }),
         );
       });

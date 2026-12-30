@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect } from "effect";
-import * as DevTools from "@sewed/devtools";
-import * as Testing from "@sewed/core/testing";
+import { make as devToolsMake } from "@sewed/devtools";
+import { main } from "@sewed/core/testing";
 import { absent } from "./absent.mjs";
 
-test("headless DevTools traces without its optional Vite integration", async () => {
+void test("headless DevTools traces without its optional Vite integration", async () => {
   absent({
     packages: ["electron", "vite", "@sewed/vite", "react"],
     entries: ["@sewed/core", "@sewed/devtools"],
@@ -13,12 +13,12 @@ test("headless DevTools traces without its optional Vite integration", async () 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const tools = yield* DevTools.make({ capacity: 16 });
+        const tools = yield* devToolsMake({ capacity: 16 });
         yield* Effect.void.pipe(Effect.withSpan("minimal-consumer"), Effect.provide(tools.layer));
         const snapshot = yield* tools.snapshot;
         assert.equal(snapshot.capacity, 16);
         assert.ok(snapshot.spans.some((span) => span.name === "minimal-consumer"));
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });

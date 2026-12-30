@@ -2,15 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Effect, Stream } from "effect";
 import { Renderer, SewedError } from "@sewed/core";
-import * as Connection from "../src/internal/Connection.ts";
-import * as StreamOwner from "../src/internal/Stream.ts";
+import type { ActionServices } from "../src/internal/Action.ts";
+import { connect as connectionConnect } from "../src/internal/Connection.ts";
+import type { RuntimeStore } from "../src/internal/Connection.ts";
+import { make as streamOwnerMake } from "../src/internal/Stream.ts";
 import { emptyRuntime } from "./runtime.ts";
 
 const waitFor = async (predicate: () => boolean, description: string): Promise<void> => {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + 2000;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
-    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${description}`);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2);
+    });
   }
 };
 
@@ -35,15 +41,15 @@ const connected = async () => {
     configurable: true,
     writable: true,
   });
-  const runtime = Connection.connect(entry);
+  const runtime = connectionConnect(entry);
   await waitFor(() => runtime.getSnapshot().status === "ready", "connected renderer runtime");
   return runtime;
 };
 
 const storeFor = <A, E>(
-  runtime: Connection.RuntimeStore,
-  factory: () => Stream.Stream<A, E, import("../src/internal/Action.ts").ActionServices>,
-) => StreamOwner.make<A, E>(runtime, factory);
+  runtime: RuntimeStore,
+  factory: () => Stream.Stream<A, E, ActionServices>,
+) => streamOwnerMake<A, E>(runtime, factory);
 
 const hasClosed = (cause: Cause.Cause<unknown>): boolean =>
   cause.reasons.some(
@@ -53,7 +59,7 @@ const hasClosed = (cause: Cause.Cause<unknown>): boolean =>
       reason.error.code === "Closed",
   );
 
-test("stream stores stay inert until subscribed and release their scope on unsubscribe", async () => {
+void test("stream stores stay inert until subscribed and release their scope on unsubscribe", async () => {
   const runtime = await connected();
   let acquisitions = 0;
   let releases = 0;
@@ -82,12 +88,12 @@ test("stream stores stay inert until subscribed and release their scope on unsub
   runtime.close();
 });
 
-test("a synchronous unavailable watcher prevents stream factory acquisition", () => {
+void test("a synchronous unavailable watcher prevents stream factory acquisition", () => {
   const connectionCause = Cause.fail(new Error("renderer was already closed"));
   let factoryRuns = 0;
   let acquisitions = 0;
   let watcherUnsubscribes = 0;
-  const store = StreamOwner.make(
+  const store = streamOwnerMake(
     {
       runtime: emptyRuntime,
       getSnapshot: () => ({ status: "unavailable", cause: connectionCause }),
@@ -112,14 +118,16 @@ test("a synchronous unavailable watcher prevents stream factory acquisition", ()
   const unsubscribe = store.subscribe(() => undefined);
   const state = store.getSnapshot();
   assert.equal(state.status, "failure");
-  if (state.status === "failure") assert.equal(hasClosed(state.cause), true);
+  if (state.status === "failure") {
+    assert.equal(hasClosed(state.cause), true);
+  }
   assert.equal(factoryRuns, 0);
   assert.equal(acquisitions, 0);
   unsubscribe();
   assert.equal(watcherUnsubscribes, 1);
 });
 
-test("runtime closure interrupts a stream after a value and finalizes before Closed", async () => {
+void test("runtime closure interrupts a stream after a value and finalizes before Closed", async () => {
   const runtime = await connected();
   let releases = 0;
   const store = storeFor(runtime, () =>
@@ -143,13 +151,17 @@ test("runtime closure interrupts a stream after a value and finalizes before Clo
   const state = store.getSnapshot();
   assert.equal(releases, 1);
   assert.equal(state.status, "failure");
-  if (state.status === "failure") assert.equal(hasClosed(state.cause), true);
+  if (state.status === "failure") {
+    assert.equal(hasClosed(state.cause), true);
+  }
   unsubscribe();
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.equal(releases, 1);
 });
 
-test("runtime closure preserves a stream cleanup defect with Closed", async () => {
+void test("runtime closure preserves a stream cleanup defect with Closed", async () => {
   const runtime = await connected();
   const store = storeFor(runtime, () =>
     Stream.concat(

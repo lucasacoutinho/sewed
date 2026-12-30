@@ -1,13 +1,17 @@
 import { Effect } from "effect";
 import type { Scope } from "effect";
-import { MainContext, type SewedError, type Updater } from "@sewed/core";
-import { DesktopBridge, type UpdaterHandle } from "@sewed/core/desktop";
+import { MainContext } from "@sewed/core";
+import type { SewedError, Updater } from "@sewed/core";
+import { DesktopBridge } from "@sewed/core/desktop";
+import type { UpdaterHandle } from "@sewed/core/desktop";
 import type { ElectrobunModule } from "../RuntimeTypes.ts";
 
 const readLocalVersion = async (runtime: ElectrobunModule, fallback: string): Promise<string> => {
   try {
     const version = await runtime.Updater?.localInfo?.version();
-    if (typeof version === "string" && version.trim().length > 0) return version.trim();
+    if (typeof version === "string" && version.trim().length > 0) {
+      return version.trim();
+    }
   } catch {
     // Fall back to appInfo version when localInfo is absent.
   }
@@ -80,18 +84,20 @@ export const makeElectrobunUpdater = (
             typeof result.version === "string" && result.version.trim().length > 0
               ? result.version.trim()
               : undefined;
-          if (version !== undefined) latestVersion = version;
+          if (version !== undefined) {
+            latestVersion = version;
+          }
           if (result.updateReady) {
             emit({
               kind: "downloaded",
-              ...(version === undefined ? {} : { version }),
+              ...(version === undefined ? null : { version }),
             });
             return { available: true, startedDownload: true };
           }
           if (result.updateAvailable) {
             emit({
               kind: "available",
-              ...(version === undefined ? {} : { version }),
+              ...(version === undefined ? null : { version }),
             });
             return { available: true, startedDownload: false };
           }
@@ -103,7 +109,7 @@ export const makeElectrobunUpdater = (
           await updater.downloadUpdate();
           emit({
             kind: "downloaded",
-            ...(latestVersion === undefined ? {} : { version: latestVersion }),
+            ...(latestVersion === undefined ? null : { version: latestVersion }),
           });
         },
         install: async () => {

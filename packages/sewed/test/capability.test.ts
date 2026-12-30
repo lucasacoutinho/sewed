@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Schema, Stream } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
-import * as Binding from "../src/PublicBinding.ts";
-import * as Capability from "../src/internal/CapabilityServe.ts";
+import { to as bindingTo, layer as bindingLayer } from "../src/PublicBinding.ts";
+import {
+  define as capabilityDefine,
+  client as capabilityClient,
+  serve,
+  fromHandlers,
+} from "../src/internal/CapabilityServe.ts";
+import type { Implementation } from "../src/internal/CapabilityServe.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
+import { layer as testingLayer, main } from "../src/Testing.ts";
 
 const Protocol = RpcGroup.make(
   Rpc.make("double", { payload: { value: Schema.Finite }, success: Schema.Finite }),
@@ -34,16 +40,16 @@ const GuardedProtocol = RpcGroup.make(
   Rpc.make("secure", { payload: {}, success: Schema.Finite }).middleware(Auth),
 );
 
-describe("Capability", () => {
-  it("names its slot after the capability and keeps the protocol", () => {
-    const Calculator = Capability.define("calculator", Protocol);
+void describe("Capability", () => {
+  void it("names its slot after the capability and keeps the protocol", () => {
+    const Calculator = capabilityDefine("calculator", Protocol);
     assert.equal(Calculator.key, "sewed/binding/calculator");
     assert.equal(Calculator.slot.key, "sewed/binding/calculator");
     assert.equal(Calculator.protocol, Protocol);
   });
 
-  it("serves the capability to a client Layer over a binding", async () => {
-    const Calculator = Capability.define("calculator", Protocol);
+  void it("serves the capability to a client Layer over a binding", async () => {
+    const Calculator = capabilityDefine("calculator", Protocol);
     const handlers = Protocol.toLayer({ double: ({ value }) => Effect.succeed(value * 2) });
     const program = Effect.gen(function* () {
       const calculator = yield* Calculator;
@@ -55,8 +61,8 @@ describe("Capability", () => {
           Effect.provide(
             // Layer.provide, not provideMerge: the client Layer captures the client environment
             // when it is built, so a call needs nothing of it left in the composed environment.
-            Capability.client(Calculator).pipe(
-              Layer.provide(Testing.layer(Calculator.slot, handlers)),
+            capabilityClient(Calculator).pipe(
+              Layer.provide(testingLayer(Calculator.slot, handlers)),
             ),
           ),
         ),
@@ -65,27 +71,21 @@ describe("Capability", () => {
     assert.equal(result, 42);
   });
 
-  it("serves whichever layer provides the capability", async () => {
-    const Calculator = Capability.define("calculator", Protocol);
+  void it("serves whichever layer provides the capability", async () => {
+    const Calculator = capabilityDefine("calculator", Protocol);
     const handlers = Protocol.toLayer({ double: ({ value }) => Effect.succeed(value * 2) });
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const owner = yield* Capability.serve(Calculator);
-          const bound = Binding.to(Calculator.slot, owner);
+          const owner = yield* serve(Calculator);
+          const bound = bindingTo(Calculator.slot, owner);
           return yield* Effect.gen(function* () {
             const calculator = yield* Calculator;
             return yield* calculator.double({ value: 4 });
           }).pipe(
-            Effect.provide(
-              Layer.provideMerge(Capability.client(Calculator), Binding.layer([bound])),
-            ),
+            Effect.provide(Layer.provideMerge(capabilityClient(Calculator), bindingLayer([bound]))),
           );
-        }).pipe(
-          Effect.provide(
-            Layer.provideMerge(Capability.fromHandlers(Calculator, handlers), Testing.main),
-          ),
-        ),
+        }).pipe(Effect.provide(Layer.provideMerge(fromHandlers(Calculator, handlers), main))),
       ),
     );
     assert.equal(result, 8);
@@ -94,31 +94,29 @@ describe("Capability", () => {
   // `serve` must not care whether the operations it hosts are native or themselves a relay: this
   // capability's layer is a client reaching a first, real native owner over a binding, and `serve`
   // hosts that client, unmodified, for a second consumer to bind to.
-  it("serves a capability whose layer is itself a client, relaying the call", async () => {
-    const Relay = Capability.define("relay", Protocol);
+  void it("serves a capability whose layer is itself a client, relaying the call", async () => {
+    const Relay = capabilityDefine("relay", Protocol);
     const handlers = Protocol.toLayer({ double: ({ value }) => Effect.succeed(value * 2) });
-    const relayed = Capability.client(Relay).pipe(
-      Layer.provide(Testing.layer(Relay.slot, handlers)),
-    );
+    const relayed = capabilityClient(Relay).pipe(Layer.provide(testingLayer(Relay.slot, handlers)));
     const result = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const owner = yield* Capability.serve(Relay);
-          const bound = Binding.to(Relay.slot, owner);
+          const owner = yield* serve(Relay);
+          const bound = bindingTo(Relay.slot, owner);
           return yield* Effect.gen(function* () {
             const relay = yield* Relay;
             return yield* relay.double({ value: 4 });
           }).pipe(
-            Effect.provide(Layer.provideMerge(Capability.client(Relay), Binding.layer([bound]))),
+            Effect.provide(Layer.provideMerge(capabilityClient(Relay), bindingLayer([bound]))),
           );
-        }).pipe(Effect.provide(Layer.provideMerge(relayed, Testing.main))),
+        }).pipe(Effect.provide(Layer.provideMerge(relayed, main))),
       ),
     );
     assert.equal(result, 8);
   });
 
-  it("opens no connection until an operation runs", async () => {
-    const Calculator = Capability.define("calculator", Protocol);
+  void it("opens no connection until an operation runs", async () => {
+    const Calculator = capabilityDefine("calculator", Protocol);
     let connections = 0;
     const handlers = Protocol.toLayer({
       double: ({ value }) => Effect.sync(() => value * 2),
@@ -130,9 +128,9 @@ describe("Capability", () => {
           assert.equal(connections, 0);
         }).pipe(
           Effect.provide(
-            Capability.client(Calculator).pipe(
+            capabilityClient(Calculator).pipe(
               Layer.provide(
-                Testing.layer(Calculator.slot, handlers, {
+                testingLayer(Calculator.slot, handlers, {
                   onConnect: () => {
                     connections += 1;
                   },
@@ -145,8 +143,8 @@ describe("Capability", () => {
     );
   });
 
-  it("calls handlers in-process without copying the payload", async () => {
-    const Echo = Capability.define("echo", EchoProtocol);
+  void it("calls handlers in-process without copying the payload", async () => {
+    const Echo = capabilityDefine("echo", EchoProtocol);
     const marker = { instance: true };
     const handlers = EchoProtocol.toLayer({ echo: ({ value }) => Effect.succeed(value) });
     const value = await Effect.runPromise(
@@ -154,7 +152,7 @@ describe("Capability", () => {
         Effect.gen(function* () {
           const echo = yield* Echo;
           return yield* echo.echo({ value: marker });
-        }).pipe(Effect.provide(Capability.fromHandlers(Echo, handlers))),
+        }).pipe(Effect.provide(fromHandlers(Echo, handlers))),
       ),
     );
     assert.equal(
@@ -164,8 +162,8 @@ describe("Capability", () => {
     );
   });
 
-  it("keeps handler failures typed", async () => {
-    const Failing = Capability.define("failing", FailProtocol);
+  void it("keeps handler failures typed", async () => {
+    const Failing = capabilityDefine("failing", FailProtocol);
     const handlers = FailProtocol.toLayer({
       fail: () => Effect.fail(new SewedError({ code: "Protocol", message: "no" })),
     });
@@ -174,14 +172,14 @@ describe("Capability", () => {
         Effect.gen(function* () {
           const failing = yield* Failing;
           return yield* failing.fail({});
-        }).pipe(Effect.provide(Capability.fromHandlers(Failing, handlers))),
+        }).pipe(Effect.provide(fromHandlers(Failing, handlers))),
       ),
     );
     assert.equal(exit._tag, "Failure");
   });
 
-  it("streams in-process without copying the values", async () => {
-    const Ticks = Capability.define("ticks", TicksProtocol);
+  void it("streams in-process without copying the values", async () => {
+    const Ticks = capabilityDefine("ticks", TicksProtocol);
     const marker = { instance: true };
     const handlers = TicksProtocol.toLayer({ ticks: () => Stream.make(marker) });
     const values = await Effect.runPromise(
@@ -189,15 +187,15 @@ describe("Capability", () => {
         Effect.gen(function* () {
           const ticks = yield* Ticks;
           return yield* Stream.runCollect(ticks.ticks({}));
-        }).pipe(Effect.provide(Capability.fromHandlers(Ticks, handlers))),
+        }).pipe(Effect.provide(fromHandlers(Ticks, handlers))),
       ),
     );
     assert.equal(values.length, 1);
     assert.equal(values[0], marker, "a streamed value keeps its reference too");
   });
 
-  it("names the capability and the method when a handler is missing", async () => {
-    const Pair = Capability.define("pair", PairProtocol);
+  void it("names the capability and the method when a handler is missing", async () => {
+    const Pair = capabilityDefine("pair", PairProtocol);
     // The compiler rejects a handler Layer that implements fewer methods than the protocol, so
     // this check is for layers assembled at runtime, where it cannot see the gap.
     const handlers = LeftProtocol.toLayer({ left: () => Effect.succeed(1) });
@@ -210,7 +208,7 @@ describe("Capability", () => {
         }).pipe(
           Effect.provide(
             // @ts-expect-error Deliberately missing a handler to check runtime refusal.
-            Capability.fromHandlers(Pair, handlers),
+            fromHandlers(Pair, handlers),
           ),
         ),
       ),
@@ -219,8 +217,8 @@ describe("Capability", () => {
     assert.equal(error.message, "Capability sewed/binding/pair has no handler for right");
   });
 
-  it("awaits a deferred answer, as the server does", async () => {
-    const Later = Capability.define("later", LaterProtocol);
+  void it("awaits a deferred answer, as the server does", async () => {
+    const Later = capabilityDefine("later", LaterProtocol);
     const handlers = LaterProtocol.toLayer({
       later: () =>
         Effect.sync(() => {
@@ -234,7 +232,7 @@ describe("Capability", () => {
         Effect.gen(function* () {
           const later = yield* Later;
           return yield* later.later({});
-        }).pipe(Effect.provide(Capability.fromHandlers(Later, handlers))),
+        }).pipe(Effect.provide(fromHandlers(Later, handlers))),
       ),
     );
     assert.equal(value, 11);
@@ -242,8 +240,8 @@ describe("Capability", () => {
 
   // The handler resolves Greeting when it is called, so it can only come from the context the
   // handler Layer was built with — the caller never has it.
-  it("provides the handler Layer's own services to a native call", async () => {
-    const Echo = Capability.define("echo", EchoProtocol);
+  void it("provides the handler Layer's own services to a native call", async () => {
+    const Echo = capabilityDefine("echo", EchoProtocol);
     const handlers = EchoProtocol.toLayer({
       echo: ({ value }) =>
         Effect.map(Greeting, (greeting) => `${greeting.prefix}:${String(value)}`),
@@ -253,15 +251,15 @@ describe("Capability", () => {
         Effect.gen(function* () {
           const echo = yield* Echo;
           return yield* echo.echo({ value: "world" });
-        }).pipe(Effect.provide(Capability.fromHandlers(Echo, handlers))),
+        }).pipe(Effect.provide(fromHandlers(Echo, handlers))),
       ),
     );
     assert.equal(value, "hello:world");
   });
 
-  it("runs a reused local call with each caller's services and scope", async () => {
-    const Echo = Capability.define("scoped-echo", EchoProtocol);
-    const released: string[] = [];
+  void it("runs a reused local call with each caller's services and scope", async () => {
+    const Echo = capabilityDefine("scoped-echo", EchoProtocol);
+    const released: Array<string> = [];
     const handlers = EchoProtocol.toLayer({
       echo: () =>
         Effect.gen(function* () {
@@ -282,7 +280,7 @@ describe("Capability", () => {
         );
         assert.deepEqual(released.toSorted(), ["first", "second"]);
         return [...values, yield* Effect.scoped(call)];
-      }).pipe(Effect.provide(Capability.fromHandlers(Echo, handlers))),
+      }).pipe(Effect.provide(fromHandlers(Echo, handlers))),
     );
     assert.deepEqual(result, ["first", "second", "handler"]);
     assert.deepEqual(released.toSorted(), ["first", "handler", "second"]);
@@ -291,9 +289,9 @@ describe("Capability", () => {
   // RPC middleware is applied by the server that owns the transport, on a path a native call never
   // reaches. Rather than let one capability's two layers behave differently, such a protocol has no
   // capability at all, and the definition is where it says so.
-  it("refuses a protocol that declares RPC middleware, at definition", () => {
+  void it("refuses a protocol that declares RPC middleware, at definition", () => {
     assert.throws(
-      () => Capability.define("guarded", GuardedProtocol),
+      () => capabilityDefine("guarded", GuardedProtocol),
       (error: unknown) =>
         error instanceof SewedError &&
         error.code === "Protocol" &&
@@ -303,15 +301,15 @@ describe("Capability", () => {
     );
   });
 
-  it("does not refuse a protocol that declares no middleware", async () => {
-    const Echo = Capability.define("echo", EchoProtocol);
+  void it("does not refuse a protocol that declares no middleware", async () => {
+    const Echo = capabilityDefine("echo", EchoProtocol);
     const handlers = EchoProtocol.toLayer({ echo: ({ value }) => Effect.succeed(value) });
     const exit = await Effect.runPromiseExit(
       Effect.scoped(
         Effect.gen(function* () {
           yield* Echo;
           return "built";
-        }).pipe(Effect.provide(Capability.fromHandlers(Echo, handlers))),
+        }).pipe(Effect.provide(fromHandlers(Echo, handlers))),
       ),
     );
     assert.deepEqual(exit, Exit.succeed("built"));
@@ -320,9 +318,9 @@ describe("Capability", () => {
   // Nothing on the native path encodes, so nothing validates either: a handler that answers with
   // the wrong shape for its success schema hands that value straight to the caller. The schema
   // still governs what crosses a binding, where the server encodes the answer.
-  it("does not check a handler's answer against its success schema", async () => {
-    const Counter = Capability.define("counter", CountProtocol);
-    const implementation: Capability.Implementation<typeof Counter> = {
+  void it("does not check a handler's answer against its success schema", async () => {
+    const Counter = capabilityDefine("counter", CountProtocol);
+    const implementation: Implementation<typeof Counter> = {
       // @ts-expect-error Deliberately invalid success value to check in-process dispatch.
       count: () => Effect.succeed("twelve"),
     };
@@ -332,7 +330,7 @@ describe("Capability", () => {
         Effect.gen(function* () {
           const counter = yield* Counter;
           return yield* counter.count({});
-        }).pipe(Effect.provide(Capability.fromHandlers(Counter, handlers))),
+        }).pipe(Effect.provide(fromHandlers(Counter, handlers))),
       ),
     );
     assert.equal(value, "twelve");
@@ -340,15 +338,15 @@ describe("Capability", () => {
 
   // Effect's handler contract also lets a streaming handler answer with an Effect of a Queue. The
   // native path refuses that form rather than converting it, and says so on the stream.
-  it("refuses a streaming handler that answers with a queue", async () => {
-    const Ticks = Capability.define("ticks", TicksProtocol);
+  void it("refuses a streaming handler that answers with a queue", async () => {
+    const Ticks = capabilityDefine("ticks", TicksProtocol);
     const handlers = TicksProtocol.toLayer({ ticks: () => Queue.make<unknown>() });
     const error = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const ticks = yield* Ticks;
           return yield* Effect.flip(Stream.runCollect(ticks.ticks({})));
-        }).pipe(Effect.provide(Capability.fromHandlers(Ticks, handlers))),
+        }).pipe(Effect.provide(fromHandlers(Ticks, handlers))),
       ),
     );
     assert.equal(error.code, "Protocol");

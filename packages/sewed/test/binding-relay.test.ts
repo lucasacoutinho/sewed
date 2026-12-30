@@ -1,11 +1,11 @@
+import { Predicate, Deferred, Effect, Exit, Schema, Scope } from "effect";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { MessageChannel } from "node:worker_threads";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { Deferred, Effect, Exit, Schema, Scope } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Binary from "../lib/Binary.js";
+import { protocol as binaryProtocol } from "../lib/Binary.js";
 import { makeBound, slot, to } from "../lib/Binding.js";
 import { host } from "../lib/Host.js";
 import { MainContext, mainIdentity } from "../lib/RuntimeContext.js";
@@ -14,9 +14,12 @@ import { serveBindings } from "../lib/internal/WorkerBindings.js";
 import { encodeBinary } from "../lib/internal/BinaryWire.js";
 import { isBytes } from "../lib/internal/Bytes.js";
 import { serveConnections } from "../lib/internal/BindingRelay.js";
-import { decodeServer, encode, type Connection, type Wire } from "../lib/internal/Transport.js";
+import { decodeServer, encode } from "../lib/internal/Transport.js";
+import type { Connection, Wire } from "../lib/internal/Transport.js";
 
-test("a disconnected caller interrupts dependency connection acquisition before the parent scope closes", async () => {
+const undecodable = (envelope: object) => encodeBinary({ ...envelope, value: new Map([[1, 2]]) });
+
+void test("a disconnected caller interrupts dependency connection acquisition before the parent scope closes", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -59,7 +62,7 @@ test("a disconnected caller interrupts dependency connection acquisition before 
   );
 });
 
-test("validated messages arriving during connection setup retain their order", async () => {
+void test("validated messages arriving during connection setup retain their order", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -70,12 +73,14 @@ test("validated messages arriving during connection setup retain their order", a
         const started = yield* Deferred.make<void>();
         const ready = yield* Deferred.make<void>();
         const flushed = yield* Deferred.make<void>();
-        const messages: Wire[] = [];
+        const messages: Array<Wire> = [];
         let receive: ((message: unknown) => void) | undefined;
         const target: Connection = {
           send: (message) => {
             messages.push(message);
-            if (messages.length === 2) Deferred.doneUnsafe(flushed, Effect.void);
+            if (messages.length === 2) {
+              Deferred.doneUnsafe(flushed, Effect.void);
+            }
           },
           subscribe: () => () => {},
           close: () => {},
@@ -120,13 +125,13 @@ test("validated messages arriving during connection setup retain their order", a
  * `MainBridge.ts` carries the identical guard over an Electron `MessageChannelMain`, which no unit
  * test can build; it is the same one identifier, held by the compiler.
  */
-test("a relayed packet whose bytes another realm made is forwarded, not refused", async () => {
+void test("a relayed packet whose bytes another realm made is forwarded, not refused", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const dependency = slot(
           "relay-foreign-realm",
-          Binary.protocol(RpcGroup.make(Rpc.make("value", { success: Schema.Finite }))),
+          binaryProtocol(RpcGroup.make(Rpc.make("value", { success: Schema.Finite }))),
         );
         const started = yield* Deferred.make<void>();
         const forwarded = yield* Deferred.make<Uint8Array>();
@@ -134,8 +139,9 @@ test("a relayed packet whose bytes another realm made is forwarded, not refused"
         let receive: ((message: unknown) => void) | undefined;
         const target: Connection = {
           send: (message) => {
-            if (typeof message !== "string")
+            if (typeof message !== "string") {
               Deferred.doneUnsafe(forwarded, Effect.succeed(message));
+            }
           },
           subscribe: () => () => {},
           close: () => {},
@@ -164,7 +170,7 @@ test("a relayed packet whose bytes another realm made is forwarded, not refused"
         });
         assert.ok(isBytes(foreign));
         assert.equal(
-          foreign instanceof Uint8Array,
+          Predicate.isUint8Array(foreign),
           false,
           "the premise: the packet's bytes are not from this realm",
         );
@@ -184,10 +190,9 @@ test("a relayed packet whose bytes another realm made is forwarded, not refused"
  * every call on the connection instead, so it forwards it, in both directions. A packet that names
  * nothing still closes the relay. `MainBridge.ts` asks the same question through the same helper.
  */
-test("a relay forwards a packet that names the request it fails, and closes on one that names none", async () => {
+void test("a relay forwards a packet that names the request it fails, and closes on one that names none", async () => {
   // A map keyed by a number: no JSON value, so no packet carrying one is canonical.
-  const undecodable = (envelope: Record<string, unknown>) =>
-    encodeBinary({ ...envelope, value: new Map([[1, 2]]) });
+
   const request = undecodable({ _tag: "Request", id: "7", tag: "value", payload: {}, headers: [] });
   const answer = undecodable({ _tag: "Exit", requestId: "7", exit: { _tag: "Success" } });
   const nameless = undecodable({ _tag: "Ping" });
@@ -196,11 +201,11 @@ test("a relay forwards a packet that names the request it fails, and closes on o
       Effect.gen(function* () {
         const dependency = slot(
           "relay-undecodable",
-          Binary.protocol(RpcGroup.make(Rpc.make("value", { success: Schema.Finite }))),
+          binaryProtocol(RpcGroup.make(Rpc.make("value", { success: Schema.Finite }))),
         );
         const started = yield* Deferred.make<void>();
-        const toTarget: unknown[] = [];
-        const toSource: unknown[] = [];
+        const toTarget: Array<unknown> = [];
+        const toSource: Array<unknown> = [];
         let closed = false;
         let fromSource: ((message: unknown) => void) | undefined;
         let fromTarget: ((message: unknown) => void) | undefined;
@@ -249,7 +254,7 @@ test("a relay forwards a packet that names the request it fails, and closes on o
   );
 });
 
-test("a direct main dependency isolates malformed requests and closes unassignable packets", async () => {
+void test("a direct main dependency isolates malformed requests and closes unassignable packets", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -270,7 +275,9 @@ test("a direct main dependency isolates malformed requests and closes unassignab
             }),
         );
         const rejected = serve({ _tag: "Open", key: dependency.key, port: channel.port1 });
-        if (rejected) return yield* rejected;
+        if (rejected) {
+          return yield* rejected;
+        }
         const request = (packet: unknown) =>
           Effect.gen(function* () {
             const reply = yield* Deferred.make<unknown>();
@@ -288,10 +295,13 @@ test("a direct main dependency isolates malformed requests and closes unassignab
           headers: null,
         });
         assert.equal(invalid._tag, "Exit");
-        if (invalid._tag !== "Exit" || invalid.exit._tag !== "Failure")
+        if (invalid._tag !== "Exit" || invalid.exit._tag !== "Failure") {
           throw new Error("Malformed request did not fail alone");
+        }
         const cause = invalid.exit.cause[0];
-        if (cause?._tag !== "Fail") throw new Error("Malformed request lost its typed failure");
+        if (cause?._tag !== "Fail") {
+          throw new Error("Malformed request lost its typed failure");
+        }
         const error = yield* Schema.decodeUnknownEffect(SewedError)(cause.error);
         assert.equal(invalid.requestId, "bad");
         assert.equal(error.reason, "transport/undecodable-request");
@@ -303,7 +313,9 @@ test("a direct main dependency isolates malformed requests and closes unassignab
           headers: [],
         });
         assert.equal(valid._tag, "Exit");
-        if (valid._tag !== "Exit") throw new Error("Missing valid request response");
+        if (valid._tag !== "Exit") {
+          throw new Error("Missing valid request response");
+        }
         assert.deepEqual(valid.exit, { _tag: "Success", value: 42 });
         const closed = once(channel.port2, "close");
         channel.port2.postMessage("not JSON");
@@ -313,7 +325,7 @@ test("a direct main dependency isolates malformed requests and closes unassignab
   );
 });
 
-test("owner-closed direct dependency attempts release admission capacity for another owner", async () => {
+void test("owner-closed direct dependency attempts release admission capacity for another owner", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -337,7 +349,9 @@ test("owner-closed direct dependency attempts release admission capacity for ano
           const closed = once(channel.port2, "close");
           try {
             const rejected = serve({ _tag: "Open", key: closedSlot.key, port: channel.port1 });
-            if (rejected) return yield* rejected;
+            if (rejected) {
+              return yield* rejected;
+            }
             yield* Effect.promise(() => closed).pipe(Effect.timeout("5 seconds"));
           } finally {
             channel.port1.close();
@@ -357,13 +371,17 @@ test("owner-closed direct dependency attempts release admission capacity for ano
           Deferred.doneUnsafe(reply, Effect.succeed(message)),
         );
         const rejected = serve({ _tag: "Open", key: healthySlot.key, port: channel.port1 });
-        if (rejected) return yield* rejected;
+        if (rejected) {
+          return yield* rejected;
+        }
         channel.port2.postMessage(
           encode({ _tag: "Request", id: "healthy", tag: "value", payload: null, headers: [] }),
         );
         const answer = decodeServer(yield* Deferred.await(reply).pipe(Effect.timeout("5 seconds")));
         assert.equal(answer._tag, "Exit");
-        if (answer._tag !== "Exit") throw new Error("Healthy owner lost its admitted connection");
+        if (answer._tag !== "Exit") {
+          throw new Error("Healthy owner lost its admitted connection");
+        }
         assert.deepEqual(answer.exit, { _tag: "Success", value: 42 });
       }),
     ).pipe(Effect.provideService(MainContext, mainIdentity)),

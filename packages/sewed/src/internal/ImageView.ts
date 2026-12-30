@@ -4,7 +4,8 @@ import type { Scope } from "effect";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { Bytes } from "./Bytes.ts";
-import { type Attachable, lifecycle, register, viewIdentity } from "./View.ts";
+import { lifecycle, register, viewIdentity } from "./View.ts";
+import type { Attachable } from "./View.ts";
 import { protocolError } from "./ProtocolError.ts";
 
 const decodePath = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
@@ -14,11 +15,15 @@ const decodeBytes = Schema.decodeUnknownSync(Bytes);
 const image = (source: string | Uint8Array) => {
   if (typeof source === "string") {
     const value = nativeImage.createFromPath(decodePath(source));
-    if (value.isEmpty()) throw protocolError(`Image is not readable: ${source}`);
+    if (value.isEmpty()) {
+      throw protocolError(`Image is not readable: ${source}`);
+    }
     return value;
   }
   const value = nativeImage.createFromBuffer(Buffer.from(decodeBytes(source)));
-  if (value.isEmpty()) throw protocolError("Image bytes are not a readable image");
+  if (value.isEmpty()) {
+    throw protocolError("Image bytes are not a readable image");
+  }
   return value;
 };
 
@@ -42,7 +47,9 @@ export const make = (
     const native = yield* Effect.try({
       try: () => {
         const view = new NativeImageView();
-        if (options.image !== undefined) view.setImage(image(options.image));
+        if (options.image !== undefined) {
+          view.setImage(image(options.image));
+        }
         return view;
       },
       catch: (cause) =>

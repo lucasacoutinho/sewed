@@ -4,11 +4,13 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { Capability, Decision, Diagnostics, Navigation } from "@sewed/core";
 
 const measure = async (name: string, run: () => void | Promise<void>) => {
-  const samples: number[] = [];
+  const samples: Array<number> = [];
   for (let round = 0; round < 9; round++) {
     const start = performance.now();
     await run();
-    if (round >= 2) samples.push(performance.now() - start);
+    if (round >= 2) {
+      samples.push(performance.now() - start);
+    }
   }
   const median = samples.toSorted((a, b) => a - b)[3];
   assert.ok(median !== undefined);
@@ -29,7 +31,9 @@ const iterations = 100_000;
 const calls = Effect.gen(function* () {
   const calculator = yield* Calculator;
   let sum = 0;
-  for (let i = 0; i < iterations; i++) sum += yield* calculator.scale({ value: i });
+  for (let i = 0; i < iterations; i++) {
+    sum += yield* calculator.scale({ value: i });
+  }
   assert.equal(sum, iterations * (iterations - 1));
 }).pipe(Effect.provide(Capability.fromHandlers(Calculator, handlers)));
 await measure("local_capability", () => Effect.runPromise(calls));
@@ -49,7 +53,13 @@ for (const count of [1, 8, 32]) {
   await measure(`navigation_${count}_documents`, () => {
     let allowed = 0;
     for (let i = 0; i < iterations; i++) {
-      if (policy.decide(requests[i % requests.length]!) === "allow") allowed++;
+      const request = requests[i % requests.length];
+      if (request === undefined) {
+        throw new Error("Missing navigation benchmark request");
+      }
+      if (policy.decide(request) === "allow") {
+        allowed++;
+      }
     }
     assert.equal(allowed, iterations / 2);
   });
@@ -63,7 +73,9 @@ for (const capacity of [256, 8192]) {
       yield* Diagnostics.instrument(
         Effect.gen(function* () {
           const span = yield* Effect.currentSpan;
-          for (let i = 0; i < eventCount; i++) span.event("progress", BigInt(i), {});
+          for (let i = 0; i < eventCount; i++) {
+            span.event("progress", BigInt(i), {});
+          }
         }).pipe(Effect.withSpan("transfer")),
         // Keep health samples and slow-turn reports out of the fixed-size trace history.
         { intervalMs: 60_000, blockingThresholdMs: 60_000 },

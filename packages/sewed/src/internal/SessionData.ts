@@ -1,17 +1,24 @@
 import path from "node:path";
 import { Effect, Schema } from "effect";
 import type { Scope, Stream } from "effect";
-import type * as Extension from "../Extension.ts";
+import type { Info, Event } from "../Extension.ts";
 import type { MainContext } from "../RuntimeContext.ts";
 import type { SewedError } from "../SewedError.ts";
-import * as SessionStorage from "../SessionStorage.ts";
-import * as Observation from "./Observation.ts";
+import { ClearData, SharedDictionaryKey, PreloadScript, Preconnect } from "../SessionStorage.ts";
+import type {
+  SharedDictionaryUsage,
+  SharedDictionary,
+  DictionaryEvent,
+  RegisteredPreloadScript,
+} from "../SessionStorage.ts";
+import { fromEmitter } from "./Observation.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
-import { resolve, type SessionIdentity as Handle } from "./SessionRegistry.ts";
+import { resolve } from "./SessionRegistry.ts";
+import type { SessionIdentity as Handle } from "./SessionRegistry.ts";
 import { asynchronous, operation, resolved } from "./SessionSettings.ts";
 
-const decodeClearData = Schema.decodeUnknownSync(SessionStorage.ClearData);
-const decodeKey = Schema.decodeUnknownSync(SessionStorage.SharedDictionaryKey);
+const decodeClearData = Schema.decodeUnknownSync(ClearData);
+const decodeKey = Schema.decodeUnknownSync(SharedDictionaryKey);
 const decodeDomains = Schema.decodeUnknownSync(
   Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[^,\s]+$/))),
 );
@@ -20,7 +27,7 @@ const decodeString = Schema.decodeUnknownSync(Schema.String);
 /** Clears browsing data by type and origin; with no options, everything the session stores. */
 export const clearData = (
   handle: Handle,
-  options: SessionStorage.ClearData = {},
+  options: ClearData = {},
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid data clearing options", () => decodeClearData(options)),
@@ -28,9 +35,9 @@ export const clearData = (
       asynchronous(handle, "Could not clear session data", (native) =>
         native.clearData({
           ...rest,
-          ...(dataTypes === undefined ? {} : { dataTypes: [...dataTypes] }),
-          ...(origins === undefined ? {} : { origins: [...origins] }),
-          ...(excludeOrigins === undefined ? {} : { excludeOrigins: [...excludeOrigins] }),
+          ...(dataTypes === undefined ? null : { dataTypes: [...dataTypes] }),
+          ...(origins === undefined ? null : { origins: [...origins] }),
+          ...(excludeOrigins === undefined ? null : { excludeOrigins: [...excludeOrigins] }),
         }),
       ),
   );
@@ -38,7 +45,7 @@ export const clearData = (
 /** How much each isolation key's shared compression dictionaries occupy. */
 export const sharedDictionaryUsage = (
   handle: Handle,
-): Effect.Effect<ReadonlyArray<SessionStorage.SharedDictionaryUsage>, SewedError, MainContext> =>
+): Effect.Effect<ReadonlyArray<SharedDictionaryUsage>, SewedError, MainContext> =>
   asynchronous(handle, "Could not read shared dictionary usage", async (native) =>
     (await native.getSharedDictionaryUsageInfo()).map(
       ({ frameOrigin, topFrameSite, totalSizeBytes }) => ({
@@ -52,8 +59,8 @@ export const sharedDictionaryUsage = (
 /** The shared compression dictionaries stored under one isolation key. */
 export const sharedDictionaries = (
   handle: Handle,
-  key: SessionStorage.SharedDictionaryKey,
-): Effect.Effect<ReadonlyArray<SessionStorage.SharedDictionary>, SewedError, MainContext> =>
+  key: SharedDictionaryKey,
+): Effect.Effect<ReadonlyArray<SharedDictionary>, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid shared dictionary key", () => decodeKey(key)),
     (value) =>
@@ -76,7 +83,7 @@ export const sharedDictionaries = (
 /** Clears shared compression dictionaries: one isolation key's, or all of them without a key. */
 export const clearSharedDictionaries = (
   handle: Handle,
-  key?: SessionStorage.SharedDictionaryKey,
+  key?: SharedDictionaryKey,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid shared dictionary key", () =>
@@ -93,15 +100,15 @@ export const clearSharedDictionaries = (
 /** Spell checker dictionary files being fetched and becoming usable. */
 export const spellCheckerDictionaries = (
   handle: Handle,
-): Stream.Stream<SessionStorage.DictionaryEvent, SewedError, MainContext> =>
-  Observation.fromEmitter<SessionStorage.DictionaryEvent>(
+): Stream.Stream<DictionaryEvent, SewedError, MainContext> =>
+  fromEmitter<DictionaryEvent>(
     "Spell checker dictionary",
     () => resolve(handle),
     (["initialized", "download-begin", "download-success", "download-failure"] as const).map(
       (kind) =>
         [
           `spellcheck-dictionary-${kind}`,
-          (_event: unknown, language: string): SessionStorage.DictionaryEvent => ({
+          (_event: unknown, language: string): DictionaryEvent => ({
             kind,
             language,
           }),
@@ -120,8 +127,9 @@ export const setSpellCheckerDictionaryDownloadUrl = (
   Effect.andThen(
     decoded("Invalid dictionary download URL", () => {
       const parsed = new URL(decodeString(url));
-      if (!parsed.pathname.endsWith("/"))
+      if (!parsed.pathname.endsWith("/")) {
         throw protocolError("Dictionary download URL must end in a slash");
+      }
       return parsed.href;
     }),
     (value) =>
@@ -153,8 +161,9 @@ export const setCodeCachePath = (
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Code cache path must be absolute", () => {
-      if (!path.isAbsolute(decodeString(directory)))
+      if (!path.isAbsolute(decodeString(directory))) {
         throw protocolError("Code cache path must be absolute");
+      }
       return path.resolve(directory);
     }),
     (value) =>
@@ -163,7 +172,7 @@ export const setCodeCachePath = (
       }),
   );
 
-const info = (extension: Electron.Extension): Extension.Info => ({
+const info = (extension: Electron.Extension): Info => ({
   id: extension.id,
   name: extension.name,
   version: extension.version,
@@ -173,23 +182,21 @@ const info = (extension: Electron.Extension): Extension.Info => ({
 /** The extensions loaded in the session. */
 export const extensions = (
   handle: Handle,
-): Effect.Effect<ReadonlyArray<Extension.Info>, SewedError, MainContext> =>
+): Effect.Effect<ReadonlyArray<Info>, SewedError, MainContext> =>
   operation(handle, "Could not list extensions", (native) =>
     native.extensions.getAllExtensions().map(info),
   );
 
 /** Extensions being loaded, becoming ready, and being unloaded. */
-export const extensionEvents = (
-  handle: Handle,
-): Stream.Stream<Extension.Event, SewedError, MainContext> =>
-  Observation.fromEmitter<Extension.Event>(
+export const extensionEvents = (handle: Handle): Stream.Stream<Event, SewedError, MainContext> =>
+  fromEmitter<Event>(
     "Extension",
     () => resolve(handle).extensions,
     (["loaded", "ready", "unloaded"] as const).map(
       (kind) =>
         [
           `extension-${kind}`,
-          (_event: unknown, extension: Electron.Extension): Extension.Event => ({
+          (_event: unknown, extension: Electron.Extension): Event => ({
             kind,
             extension: info(extension),
           }),
@@ -197,7 +204,7 @@ export const extensionEvents = (
     ),
   );
 
-const decodePreload = Schema.decodeUnknownSync(SessionStorage.PreloadScript);
+const decodePreload = Schema.decodeUnknownSync(PreloadScript);
 
 /**
  * Registers a preload script for the scope's lifetime and answers its id; closing the scope
@@ -206,14 +213,15 @@ const decodePreload = Schema.decodeUnknownSync(SessionStorage.PreloadScript);
  */
 export const registerPreloadScript = (
   handle: Handle,
-  script: SessionStorage.PreloadScript,
+  script: PreloadScript,
 ): Effect.Effect<string, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     const native = yield* resolved(handle);
     const value = yield* decoded("Invalid preload script", () => {
       const decodedScript = decodePreload(script);
-      if (!path.isAbsolute(decodedScript.filePath))
+      if (!path.isAbsolute(decodedScript.filePath)) {
         throw protocolError("Preload script path must be absolute");
+      }
       return decodedScript;
     });
     return yield* Effect.acquireRelease(
@@ -227,7 +235,7 @@ export const registerPreloadScript = (
     );
   });
 
-const decodePreconnect = Schema.decodeUnknownSync(SessionStorage.Preconnect);
+const decodePreconnect = Schema.decodeUnknownSync(Preconnect);
 
 /**
  * Opens connections to an origin ahead of the requests that will use them. The session's own
@@ -236,14 +244,15 @@ const decodePreconnect = Schema.decodeUnknownSync(SessionStorage.Preconnect);
  */
 export const preconnect = (
   handle: Handle,
-  options: SessionStorage.Preconnect,
+  options: Preconnect,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid preconnect", () => {
       const value = decodePreconnect(options);
       const url = URL.parse(value.url);
-      if (url === null || (url.protocol !== "https:" && url.protocol !== "http:"))
+      if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) {
         throw protocolError("Preconnect URL must be http or https");
+      }
       return value;
     }),
     (value) =>
@@ -255,7 +264,7 @@ export const preconnect = (
 /** The preload scripts registered on the session, Sewed's own bridge included. */
 export const preloadScripts = (
   handle: Handle,
-): Effect.Effect<ReadonlyArray<SessionStorage.RegisteredPreloadScript>, SewedError, MainContext> =>
+): Effect.Effect<ReadonlyArray<RegisteredPreloadScript>, SewedError, MainContext> =>
   operation(handle, "Could not list preload scripts", (native) =>
     native.getPreloadScripts().map(({ type, filePath, id }) => ({ type, filePath, id })),
   );

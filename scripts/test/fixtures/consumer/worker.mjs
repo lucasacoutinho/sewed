@@ -1,7 +1,7 @@
 import { Effect } from "effect";
-import * as Worker from "@sewed/core/worker";
+import { define as workerDefine, threadId } from "@sewed/core/worker";
 import { Protocol } from "./protocol.mjs";
 
-export default Worker.define(Protocol, (implement) =>
-  implement(Effect.succeed({ thread: () => Worker.threadId })),
+export default workerDefine(Protocol, (implement) =>
+  implement(Effect.succeed({ thread: () => threadId })),
 );

@@ -1,8 +1,8 @@
-import type * as Session from "./Session.ts";
-import type * as Native from "./internal/WebContentsView.ts";
+import type { Handle as SessionHandle } from "./Session.ts";
+import type { Handle as NativeHandle } from "./internal/WebContentsView.ts";
 
 export interface Options {
-  readonly session?: Session.Handle;
+  readonly session?: SessionHandle;
   /** Whether Chromium throttles timers and animations while the view is hidden or occluded. */
   readonly backgroundThrottling?: boolean;
   /**
@@ -11,7 +11,7 @@ export interface Options {
    * its own. The clone takes its session and preferences from its original, so neither option
    * above may be given with it.
    */
-  readonly cloneOf?: Native.Handle;
+  readonly cloneOf?: NativeHandle;
 }
 
 export { make } from "./internal/WebContentsView.ts";

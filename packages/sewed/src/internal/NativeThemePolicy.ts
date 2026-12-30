@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { Stream } from "effect";
-import type * as NativeTheme from "../NativeTheme.ts";
+import type { State, Source, Options as NativeThemeOptions } from "../NativeTheme.ts";
 import { SewedError } from "../SewedError.ts";
 import { protocolError } from "./ProtocolError.ts";
 
@@ -18,8 +18,8 @@ const decodeOptions = Schema.decodeUnknownSync(Options);
  * requires, so the policy above it stays free of any runtime requirement of its own.
  */
 export interface Core<R> {
-  readonly state: Stream.Stream<NativeTheme.State, SewedError, R>;
-  readonly setSource: (source: NativeTheme.Source) => Effect.Effect<void, SewedError, R>;
+  readonly state: Stream.Stream<State, SewedError, R>;
+  readonly setSource: (source: Source) => Effect.Effect<void, SewedError, R>;
 }
 
 /**
@@ -36,7 +36,7 @@ export type Operations<R> = Core<R>;
  * the first call. Observing is always allowed; only changing the source is gated.
  */
 export const operations = <R>(
-  options: NativeTheme.Options,
+  options: NativeThemeOptions,
   core: Core<R>,
 ): Effect.Effect<Operations<R>, SewedError> =>
   Effect.map(

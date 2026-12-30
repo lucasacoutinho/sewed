@@ -1,5 +1,6 @@
 import type { Effect } from "effect";
-import { Image, MainContext, SewedError } from "@sewed/core";
+import type { MainContext, SewedError } from "@sewed/core";
+import { Image } from "@sewed/core";
 import { Image as ImageMain } from "@sewed/core/main";
 
 const pixel = new Uint8Array([137, 80, 78, 71]);

@@ -1,23 +1,23 @@
 import { powerSaveBlocker } from "electron";
 import { Effect, Schema } from "effect";
 import type { Scope } from "effect";
-import * as PowerSaveBlocker from "../PowerSaveBlocker.ts";
+import { Kind as PowerSaveBlockerKind } from "../PowerSaveBlocker.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 
 export { Kind } from "../PowerSaveBlocker.ts";
 
-const decodeKind = Schema.decodeUnknownSync(PowerSaveBlocker.Kind);
+const decodeKind = Schema.decodeUnknownSync(PowerSaveBlockerKind);
 
 export interface Handle {
-  readonly kind: PowerSaveBlocker.Kind;
+  readonly kind: PowerSaveBlockerKind;
   /** Whether Electron still holds the block; false once the scope released it. */
   readonly active: Effect.Effect<boolean, SewedError, MainContext>;
 }
 
 /** Holds a power save block for the scope's lifetime; closing the scope releases it. */
 export const hold = (
-  kind: PowerSaveBlocker.Kind,
+  kind: PowerSaveBlockerKind,
 ): Effect.Effect<Handle, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -34,7 +34,9 @@ export const hold = (
       }),
       (started) =>
         Effect.sync(() => {
-          if (powerSaveBlocker.isStarted(started)) powerSaveBlocker.stop(started);
+          if (powerSaveBlocker.isStarted(started)) {
+            powerSaveBlocker.stop(started);
+          }
         }),
     );
     return {

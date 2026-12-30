@@ -1,16 +1,11 @@
 import { Context, Deferred, Effect, Option } from "effect";
-import { clientContext, type Bound } from "../Binding.ts";
+import { clientContext } from "../Binding.ts";
+import type { Bound } from "../Binding.ts";
 import type { ConnectionFactory } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { isBytes } from "./Bytes.ts";
-import {
-  decodeClient,
-  decodeServer,
-  maxPendingMessages,
-  relayable,
-  type Connection,
-  type Wire,
-} from "./Transport.ts";
+import { decodeClient, decodeServer, maxPendingMessages, relayable } from "./Transport.ts";
+import type { Connection, Wire } from "./Transport.ts";
 
 const relay = (source: Connection, factory: ConnectionFactory) =>
   Effect.scoped(
@@ -38,19 +33,22 @@ const relay = (source: Connection, factory: ConnectionFactory) =>
               close();
             }
           },
-          ...(source.binaryHeadroom === undefined ? {} : { binaryHeadroom: source.binaryHeadroom }),
+          ...(source.binaryHeadroom === undefined
+            ? null
+            : { binaryHeadroom: source.binaryHeadroom }),
         });
         return yield* Deferred.await(closed);
       }
       const forward =
-        (send: (message: Wire) => void, decode: (message: unknown) => unknown) =>
+        (send: (message: Wire) => void, decode: (message: unknown) => void) =>
         (message: unknown) => {
           try {
             // The same question the transport asks, asked the same way. `instanceof` here would
             // refuse a packet whose bytes another realm made before `decode` ever sees it, which
             // would put this relay's answer at odds with what the transport beneath it accepts.
-            if (typeof message !== "string" && !isBytes(message))
+            if (typeof message !== "string" && !isBytes(message)) {
               throw new SewedError({ code: "Protocol", message: "Expected an RPC packet" });
+            }
             decode(message);
             send(message);
           } catch {
@@ -58,12 +56,16 @@ const relay = (source: Connection, factory: ConnectionFactory) =>
           }
         };
       let target: Connection | undefined;
-      const pending: Wire[] = [];
+      const pending: Array<Wire> = [];
       const fromSource = source.subscribe(
         forward((message) => {
-          if (target !== undefined) target.send(message);
-          else if (pending.length < maxPendingMessages) pending.push(message);
-          else close();
+          if (target !== undefined) {
+            target.send(message);
+          } else if (pending.length < maxPendingMessages) {
+            pending.push(message);
+          } else {
+            close();
+          }
         }, relayable(decodeClient)),
         close,
       );
@@ -79,7 +81,9 @@ const relay = (source: Connection, factory: ConnectionFactory) =>
         // A send that throws means the connection is gone; closing is the whole recovery.
         // @effect-diagnostics-next-line tryCatchInEffectGen:off
         try {
-          for (const message of pending) connected.send(message);
+          for (const message of pending) {
+            connected.send(message);
+          }
         } catch {
           close();
         }
@@ -93,7 +97,7 @@ const relay = (source: Connection, factory: ConnectionFactory) =>
  * Serve a connection opened by a consuming runtime. The callback owns the
  * connection after it returns; rejected connections are closed immediately.
  */
-export const serveConnections = (bindings: readonly Bound[]) =>
+export const serveConnections = (bindings: ReadonlyArray<Bound>) =>
   Effect.gen(function* () {
     // Native callbacks run their Effects with the services this program was given.
     const surrounding = yield* Effect.context<never>();

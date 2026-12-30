@@ -1,8 +1,12 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
+import { isArrayBuffer, isLocalBytes } from "./Bytes.ts";
 
 // Pure-TypeScript canonical MessagePack codec with zero external runtime dependencies.
 // Independent records let a relay validate a packet without retaining codec state.
-const compareBytes = typeof Buffer === "undefined" ? undefined : Buffer.compare;
+const compareBytes =
+  typeof Buffer === "undefined"
+    ? undefined
+    : (left: Uint8Array, right: Uint8Array): number => Buffer.compare(left, right);
 const textEncoder = new TextEncoder();
 const textDecoderFatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const textDecoderLoose = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
@@ -13,8 +17,26 @@ const floatView = new DataView(floatScratch);
 const maxDepth = 512;
 const directBinaryThreshold = 4096;
 
+/** Any value a packet can decode to. Numbers outside the safe integer range decode as bigints. */
+export type Unpacked =
+  | null
+  | undefined
+  | boolean
+  | number
+  | bigint
+  | string
+  | Uint8Array
+  | UnknownExt
+  | Array<Unpacked>
+  | UnpackedRecord;
+interface UnpackedRecord {
+  [key: string]: Unpacked;
+}
+
 const copyBytes = (view: Uint8Array): Uint8Array => {
-  if (view.constructor === Uint8Array) return view.slice();
+  if (view.constructor === Uint8Array) {
+    return view.slice();
+  }
   const copy = new Uint8Array(view.byteLength);
   copy.set(view);
   return copy;
@@ -38,9 +60,13 @@ const resetArena = (): void => {
 
 const growArena = (needed: number, written: number): void => {
   let nextSize = arena.byteLength * 2;
-  while (nextSize < needed) nextSize *= 2;
+  while (nextSize < needed) {
+    nextSize *= 2;
+  }
   const next = new Uint8Array(nextSize);
-  if (written > 0) next.set(arena.subarray(0, written));
+  if (written > 0) {
+    next.set(arena.subarray(0, written));
+  }
   arena = next;
   arenaView = new DataView(next.buffer);
 };
@@ -53,7 +79,9 @@ const DIRECT_CODE = 3;
 const utf8LengthFast = (str: string): number => {
   const len = str.length;
   if (hasNodeBuffer && len >= 64) {
-    if (!str.isWellFormed()) return -1;
+    if (!str.isWellFormed()) {
+      return -1;
+    }
     return Buffer.byteLength(str, "utf8");
   }
   let bytes = 0;
@@ -61,15 +89,19 @@ const utf8LengthFast = (str: string): number => {
     const c = str.charCodeAt(i);
     if (c < 0x80) {
       bytes += 1;
-    } else if (c < 0x800) {
+    } else if (c < 0x8_00) {
       bytes += 2;
-    } else if (c >= 0xd800 && c <= 0xdbff) {
-      if (i + 1 >= len) return -1;
+    } else if (c >= 0xd8_00 && c <= 0xdb_ff) {
+      if (i + 1 >= len) {
+        return -1;
+      }
       const next = str.charCodeAt(i + 1);
-      if (next < 0xdc00 || next > 0xdfff) return -1;
+      if (next < 0xdc_00 || next > 0xdf_ff) {
+        return -1;
+      }
       bytes += 4;
       i++;
-    } else if (c >= 0xdc00 && c <= 0xdfff) {
+    } else if (c >= 0xdc_00 && c <= 0xdf_ff) {
       return -1;
     } else {
       bytes += 3;
@@ -77,6 +109,14 @@ const utf8LengthFast = (str: string): number => {
   }
   return bytes;
 };
+
+/** Bytes the fast packers write as they are. A subclass or another realm's view is not one. */
+const isOrdinaryBytes = (view: ArrayBufferView): view is Uint8Array =>
+  isLocalBytes(view) &&
+  (view.constructor === Uint8Array || (hasNodeBuffer && view.constructor === Buffer));
+
+const isOrdinaryRecord = (value: object) =>
+  value.constructor === Object && Object.getPrototypeOf(value) === Object.prototype;
 
 /**
  * Computes exact canonical MessagePack byte length without copying any binary payloads.
@@ -87,12 +127,18 @@ const measureFast = (root: unknown, limit?: number): number => {
 
   const measureString = (str: string): number => {
     const len = str.length;
-    if (limit !== undefined && total + 1 + len > limit) return LIMIT_CODE;
+    if (limit !== undefined && total + 1 + len > limit) {
+      return LIMIT_CODE;
+    }
     const byteLen = utf8LengthFast(str);
-    if (byteLen < 0) return BAIL_CODE;
-    const hdr = byteLen <= 31 ? 1 : byteLen <= 255 ? 2 : byteLen <= 65535 ? 3 : 5;
+    if (byteLen < 0) {
+      return BAIL_CODE;
+    }
+    const hdr = byteLen <= 31 ? 1 : byteLen <= 255 ? 2 : byteLen <= 65_535 ? 3 : 5;
     total += hdr + byteLen;
-    if (limit !== undefined && total > limit) return LIMIT_CODE;
+    if (limit !== undefined && total > limit) {
+      return LIMIT_CODE;
+    }
     return OK_CODE;
   };
 
@@ -101,69 +147,89 @@ const measureFast = (root: unknown, limit?: number): number => {
       total += 1;
       return limit !== undefined && total > limit ? LIMIT_CODE : OK_CODE;
     }
-    const kind = typeof value;
-    if (kind === "string") return measureString(value as string);
-    if (kind === "number") {
-      total += numberBytes(value as number);
+    if (typeof value === "string") {
+      return measureString(value);
+    }
+    if (typeof value === "number") {
+      total += numberBytes(value);
       return limit !== undefined && total > limit ? LIMIT_CODE : OK_CODE;
     }
-    if (kind === "boolean") {
+    if (typeof value === "boolean") {
       total += 1;
       return limit !== undefined && total > limit ? LIMIT_CODE : OK_CODE;
     }
-    if (kind === "undefined") {
+    if (value === undefined) {
       total += 3;
       return limit !== undefined && total > limit ? LIMIT_CODE : OK_CODE;
     }
-    if (kind !== "object" || depth > 64) return BAIL_CODE;
+    if (typeof value !== "object" || depth > 64) {
+      return BAIL_CODE;
+    }
     if (Array.isArray(value)) {
       const len = value.length;
-      total += len < 16 ? 1 : len < 65536 ? 3 : 5;
-      if (limit !== undefined && total + len > limit) return LIMIT_CODE;
+      total += len < 16 ? 1 : len < 65_536 ? 3 : 5;
+      if (limit !== undefined && total + len > limit) {
+        return LIMIT_CODE;
+      }
       for (let i = 0; i < len; i++) {
         const status = visit(value[i], depth + 1);
-        if (status !== OK_CODE) return status;
+        if (status !== OK_CODE) {
+          return status;
+        }
       }
       return OK_CODE;
     }
-    if (value instanceof Uint8Array) {
-      const ctor = value.constructor;
-      if (ctor !== Uint8Array && (!hasNodeBuffer || ctor !== Buffer)) return BAIL_CODE;
+    if (ArrayBuffer.isView(value)) {
+      if (!isOrdinaryBytes(value)) {
+        return BAIL_CODE;
+      }
       const len = value.byteLength;
-      total += (len <= 0xff ? 2 : len <= 0xffff ? 3 : 5) + len;
+      total += (len <= 0xff ? 2 : len <= 0xff_ff ? 3 : 5) + len;
       return limit !== undefined && total > limit ? LIMIT_CODE : OK_CODE;
     }
-    if (
-      (value as { readonly constructor?: unknown }).constructor !== Object ||
-      Object.getPrototypeOf(value) !== Object.prototype
-    ) {
+    if (!Predicate.isObject(value) || !isOrdinaryRecord(value)) {
       return BAIL_CODE;
     }
     total += 3;
-    if (limit !== undefined && total > limit) return LIMIT_CODE;
+    if (limit !== undefined && total > limit) {
+      return LIMIT_CODE;
+    }
     let count = 0;
-    const record = value as Record<string, unknown>;
-    for (const key in record) {
-      if (!Object.hasOwn(record, key)) continue;
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) {
+        continue;
+      }
       count++;
-      if (count > 0xffff) return BAIL_CODE;
+      if (count > 0xff_ff) {
+        return BAIL_CODE;
+      }
       let status = measureString(key);
-      if (status !== OK_CODE) return status;
-      status = visit(record[key], depth + 1);
-      if (status !== OK_CODE) return status;
+      if (status !== OK_CODE) {
+        return status;
+      }
+      status = visit(value[key], depth + 1);
+      if (status !== OK_CODE) {
+        return status;
+      }
     }
     return OK_CODE;
   };
 
   const status = visit(root, 0);
-  if (status === OK_CODE) return total;
+  if (status === OK_CODE) {
+    return total;
+  }
   return status === LIMIT_CODE ? -2 : -1;
 };
 
 // The measured and arena encoders must choose the same canonical integer width.
 const numberBytes = (n: number) => {
-  if (n >>> 0 === n) return n <= 0x7f ? 1 : n <= 0xff ? 2 : n <= 0xffff ? 3 : 5;
-  if (n >> 0 === n) return n >= -32 ? 1 : n >= -128 ? 2 : n >= -32768 ? 3 : 5;
+  if (n >>> 0 === n) {
+    return n <= 0x7f ? 1 : n <= 0xff ? 2 : n <= 0xff_ff ? 3 : 5;
+  }
+  if (n >> 0 === n) {
+    return n >= -32 ? 1 : n >= -128 ? 2 : n >= -32_768 ? 3 : 5;
+  }
   return 9;
 };
 
@@ -189,9 +255,15 @@ const writeInteger = (out: Uint8Array, pos: number, n: number, width: 1 | 2 | 3 
 
 const writeNumber = (n: number, pos: number, maxPos: number | undefined): number => {
   const width = numberBytes(n);
-  if (maxPos !== undefined && pos + width > maxPos) return -1;
-  if (pos + width > arena.byteLength) growArena(pos + width, pos);
-  if (width !== 9) return writeInteger(arena, pos, n, width);
+  if (maxPos !== undefined && pos + width > maxPos) {
+    return -1;
+  }
+  if (pos + width > arena.byteLength) {
+    growArena(pos + width, pos);
+  }
+  if (width !== 9) {
+    return writeInteger(arena, pos, n, width);
+  }
   arena[pos] = 0xcb;
   arenaView.setFloat64(pos + 1, n, false);
   return pos + 9;
@@ -201,7 +273,7 @@ const putBytes = (out: Uint8Array, pos: number, value: Uint8Array, len: number) 
   if (len <= 0xff) {
     out[pos++] = 0xc4;
     out[pos++] = len;
-  } else if (len <= 0xffff) {
+  } else if (len <= 0xff_ff) {
     out[pos++] = 0xc5;
     out[pos++] = len >>> 8;
     out[pos++] = len & 0xff;
@@ -246,7 +318,7 @@ const packDirectInto = (root: unknown, out: Uint8Array, startOffset: number): vo
       }
     }
     const byteLen = utf8LengthFast(str);
-    const hdr = byteLen <= 31 ? 1 : byteLen <= 255 ? 2 : byteLen <= 65535 ? 3 : 5;
+    const hdr = byteLen <= 31 ? 1 : byteLen <= 255 ? 2 : byteLen <= 65_535 ? 3 : 5;
     if (hdr === 1) {
       out[pos] = 0xa0 | byteLen;
     } else if (hdr === 2) {
@@ -272,27 +344,27 @@ const packDirectInto = (root: unknown, out: Uint8Array, startOffset: number): vo
       out[pos++] = 0xc0;
       return;
     }
-    const kind = typeof value;
-    if (kind === "string") {
-      writeString(value as string);
+    if (typeof value === "string") {
+      writeString(value);
       return;
     }
-    if (kind === "number") {
-      const n = value as number;
-      const width = numberBytes(n);
+    if (typeof value === "number") {
+      const width = numberBytes(value);
       if (width === 9) {
         out[pos++] = 0xcb;
         outView ??= new DataView(out.buffer, out.byteOffset, out.byteLength);
-        outView.setFloat64(pos, n, false);
+        outView.setFloat64(pos, value, false);
         pos += 8;
-      } else pos = writeInteger(out, pos, n, width);
+      } else {
+        pos = writeInteger(out, pos, value, width);
+      }
       return;
     }
-    if (kind === "boolean") {
+    if (typeof value === "boolean") {
       out[pos++] = value ? 0xc3 : 0xc2;
       return;
     }
-    if (kind === "undefined") {
+    if (value === undefined) {
       out[pos++] = 0xd4;
       out[pos++] = 0x00;
       out[pos++] = 0x00;
@@ -301,22 +373,28 @@ const packDirectInto = (root: unknown, out: Uint8Array, startOffset: number): vo
     if (Array.isArray(value)) {
       const len = value.length;
       pos = writeArrayHeader(out, pos, len);
-      for (let i = 0; i < len; i++) write(value[i]);
+      for (let i = 0; i < len; i++) {
+        write(value[i]);
+      }
       return;
     }
-    if (value instanceof Uint8Array) {
+    if (ArrayBuffer.isView(value) && isOrdinaryBytes(value)) {
       pos = putBytes(out, pos, value, value.byteLength);
       return;
+    }
+    if (!Predicate.isObject(value)) {
+      throw new TypeError("Binary RPC value changed after sizing");
     }
     const hdrPos = pos;
     pos += 3;
     let count = 0;
-    const record = value as Record<string, unknown>;
-    for (const key in record) {
-      if (!Object.hasOwn(record, key)) continue;
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) {
+        continue;
+      }
       count++;
       writeString(key);
-      write(record[key]);
+      write(value[key]);
     }
     out[hdrPos] = 0xde;
     out[hdrPos + 1] = count >>> 8;
@@ -332,12 +410,18 @@ const writeLongString = (
   pos: number,
   maxPos: number | undefined,
 ): number => {
-  const maxHdr = len <= 10 ? 1 : len <= 85 ? 2 : len <= 21845 ? 3 : 5;
-  if (pos + maxHdr + len * 3 > arena.byteLength) growArena(pos + maxHdr + len * 3, pos);
+  const maxHdr = len <= 10 ? 1 : len <= 85 ? 2 : len <= 21_845 ? 3 : 5;
+  if (pos + maxHdr + len * 3 > arena.byteLength) {
+    growArena(pos + maxHdr + len * 3, pos);
+  }
   const { written } = textEncoder.encodeInto(str, arena.subarray(pos + maxHdr));
-  const hdr = written <= 31 ? 1 : written <= 255 ? 2 : written <= 65535 ? 3 : 5;
-  if (maxPos !== undefined && pos + hdr + written > maxPos) return -1;
-  if (hdr !== maxHdr) arena.copyWithin(pos + hdr, pos + maxHdr, pos + maxHdr + written);
+  const hdr = written <= 31 ? 1 : written <= 255 ? 2 : written <= 65_535 ? 3 : 5;
+  if (maxPos !== undefined && pos + hdr + written > maxPos) {
+    return -1;
+  }
+  if (hdr !== maxHdr) {
+    arena.copyWithin(pos + hdr, pos + maxHdr, pos + maxHdr + written);
+  }
   if (hdr === 1) {
     arena[pos] = 0xa0 | written;
   } else if (hdr === 2) {
@@ -364,9 +448,13 @@ const writeBytes = (
   pos: number,
   maxPos: number | undefined,
 ): number => {
-  const hdr = len <= 0xff ? 2 : len <= 0xffff ? 3 : 5;
-  if (maxPos !== undefined && pos + hdr + len > maxPos) return -1;
-  if (pos + hdr + len > arena.byteLength) growArena(pos + hdr + len, pos);
+  const hdr = len <= 0xff ? 2 : len <= 0xff_ff ? 3 : 5;
+  if (maxPos !== undefined && pos + hdr + len > maxPos) {
+    return -1;
+  }
+  if (pos + hdr + len > arena.byteLength) {
+    growArena(pos + hdr + len, pos);
+  }
   return putBytes(arena, pos, value, len);
 };
 
@@ -381,12 +469,16 @@ const packIntoArena = (
 
   const ensure = (extra: number): void => {
     const needed = pos + extra;
-    if (needed > arena.byteLength) growArena(needed, pos);
+    if (needed > arena.byteLength) {
+      growArena(needed, pos);
+    }
   };
 
   const writeString = (str: string): number => {
     const len = str.length;
-    if (maxPos !== undefined && pos + 1 + len > maxPos) return LIMIT_CODE;
+    if (maxPos !== undefined && pos + 1 + len > maxPos) {
+      return LIMIT_CODE;
+    }
     if (len <= 31) {
       ensure(1 + len);
       const start = pos;
@@ -417,20 +509,24 @@ const packIntoArena = (
         const c = str.charCodeAt(i);
         if (c < 0x80) {
           arena[p++] = c;
-        } else if (c < 0x800) {
+        } else if (c < 0x8_00) {
           arena[p++] = 0xc0 | (c >> 6);
           arena[p++] = 0x80 | (c & 0x3f);
-        } else if (c >= 0xd800 && c <= 0xdbff) {
-          if (i + 1 >= len) return BAIL_CODE;
+        } else if (c >= 0xd8_00 && c <= 0xdb_ff) {
+          if (i + 1 >= len) {
+            return BAIL_CODE;
+          }
           const next = str.charCodeAt(i + 1);
-          if (next < 0xdc00 || next > 0xdfff) return BAIL_CODE;
-          const cp = 0x10000 + ((c - 0xd800) << 10) + (next - 0xdc00);
+          if (next < 0xdc_00 || next > 0xdf_ff) {
+            return BAIL_CODE;
+          }
+          const cp = 0x1_00_00 + ((c - 0xd8_00) << 10) + (next - 0xdc_00);
           arena[p++] = 0xf0 | (cp >> 18);
           arena[p++] = 0x80 | ((cp >> 12) & 0x3f);
           arena[p++] = 0x80 | ((cp >> 6) & 0x3f);
           arena[p++] = 0x80 | (cp & 0x3f);
           i++;
-        } else if (c >= 0xdc00 && c <= 0xdfff) {
+        } else if (c >= 0xdc_00 && c <= 0xdf_ff) {
           return BAIL_CODE;
         } else {
           arena[p++] = 0xe0 | (c >> 12);
@@ -440,8 +536,12 @@ const packIntoArena = (
       }
       const written = p - (start + hdrSlot);
       const hdr = written <= 31 ? 1 : 2;
-      if (maxPos !== undefined && start + hdr + written > maxPos) return LIMIT_CODE;
-      if (hdr !== hdrSlot) arena.copyWithin(start + hdr, start + hdrSlot, p);
+      if (maxPos !== undefined && start + hdr + written > maxPos) {
+        return LIMIT_CODE;
+      }
+      if (hdr !== hdrSlot) {
+        arena.copyWithin(start + hdr, start + hdrSlot, p);
+      }
       if (hdr === 1) {
         arena[start] = 0xa0 | written;
       } else {
@@ -451,80 +551,103 @@ const packIntoArena = (
       pos = start + hdr + written;
       return OK_CODE;
     }
-    if (!str.isWellFormed()) return BAIL_CODE;
+    if (!str.isWellFormed()) {
+      return BAIL_CODE;
+    }
     pos = writeLongString(str, len, pos, maxPos);
     return pos < 0 ? LIMIT_CODE : OK_CODE;
   };
 
   const write = (value: unknown, depth: number): number => {
     if (value === null) {
-      if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
+      if (maxPos !== undefined && pos + 1 > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(1);
       arena[pos++] = 0xc0;
       return OK_CODE;
     }
-    const kind = typeof value;
-    if (kind === "string") return writeString(value as string);
-    if (kind === "number") {
-      const n = value as number;
-      pos = writeNumber(n, pos, maxPos);
+    if (typeof value === "string") {
+      return writeString(value);
+    }
+    if (typeof value === "number") {
+      pos = writeNumber(value, pos, maxPos);
       return pos < 0 ? LIMIT_CODE : OK_CODE;
     }
-    if (kind === "boolean") {
-      if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
+    if (typeof value === "boolean") {
+      if (maxPos !== undefined && pos + 1 > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(1);
       arena[pos++] = value ? 0xc3 : 0xc2;
       return OK_CODE;
     }
-    if (kind === "undefined") {
-      if (maxPos !== undefined && pos + 3 > maxPos) return LIMIT_CODE;
+    if (value === undefined) {
+      if (maxPos !== undefined && pos + 3 > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(3);
       arena[pos++] = 0xd4;
       arena[pos++] = 0x00;
       arena[pos++] = 0x00;
       return OK_CODE;
     }
-    if (kind !== "object" || depth > 64) return BAIL_CODE;
+    if (typeof value !== "object" || depth > 64) {
+      return BAIL_CODE;
+    }
     if (Array.isArray(value)) {
       const len = value.length;
       const hdr = arrayHeaderBytes(len);
-      if (maxPos !== undefined && pos + hdr + len > maxPos) return LIMIT_CODE;
+      if (maxPos !== undefined && pos + hdr + len > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(hdr);
       pos = writeArrayHeader(arena, pos, len);
       for (let i = 0; i < len; i++) {
         const status = write(value[i], depth + 1);
-        if (status !== OK_CODE) return status;
+        if (status !== OK_CODE) {
+          return status;
+        }
       }
       return OK_CODE;
     }
-    if (value instanceof Uint8Array) {
-      const ctor = value.constructor;
-      if (ctor !== Uint8Array && (!hasNodeBuffer || ctor !== Buffer)) return BAIL_CODE;
+    if (ArrayBuffer.isView(value)) {
+      if (!isOrdinaryBytes(value)) {
+        return BAIL_CODE;
+      }
       const len = value.byteLength;
-      if (allowDirect && len >= directBinaryThreshold) return DIRECT_CODE;
+      if (allowDirect && len >= directBinaryThreshold) {
+        return DIRECT_CODE;
+      }
       pos = writeBytes(value, len, pos, maxPos);
       return pos < 0 ? LIMIT_CODE : OK_CODE;
     }
-    if (
-      (value as { readonly constructor?: unknown }).constructor !== Object ||
-      Object.getPrototypeOf(value) !== Object.prototype
-    ) {
+    if (!Predicate.isObject(value) || !isOrdinaryRecord(value)) {
       return BAIL_CODE;
     }
-    if (maxPos !== undefined && pos + 3 > maxPos) return LIMIT_CODE;
+    if (maxPos !== undefined && pos + 3 > maxPos) {
+      return LIMIT_CODE;
+    }
     ensure(3);
     const hdrPos = pos;
     pos += 3;
     let count = 0;
-    const record = value as Record<string, unknown>;
-    for (const key in record) {
-      if (!Object.hasOwn(record, key)) continue;
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) {
+        continue;
+      }
       count++;
-      if (count > 0xffff) return BAIL_CODE;
+      if (count > 0xff_ff) {
+        return BAIL_CODE;
+      }
       let status = writeString(key);
-      if (status !== OK_CODE) return status;
-      status = write(record[key], depth + 1);
-      if (status !== OK_CODE) return status;
+      if (status !== OK_CODE) {
+        return status;
+      }
+      status = write(value[key], depth + 1);
+      if (status !== OK_CODE) {
+        return status;
+      }
     }
     arena[hdrPos] = 0xde;
     arena[hdrPos + 1] = count >>> 8;
@@ -533,8 +656,12 @@ const packIntoArena = (
   };
 
   const status = write(root, 0);
-  if (status === OK_CODE) return pos - startOffset;
-  if (status === DIRECT_CODE) return -3;
+  if (status === OK_CODE) {
+    return pos - startOffset;
+  }
+  if (status === DIRECT_CODE) {
+    return -3;
+  }
   return status === LIMIT_CODE ? -2 : -1;
 };
 /**
@@ -543,6 +670,10 @@ const packIntoArena = (
  * use, kept so a transport can read which request the packet names and fail that request alone.
  */
 export class Noncanonical extends TypeError {
+  readonly #noncanonical = true;
+  static is(value: unknown): value is Noncanonical {
+    return typeof value === "object" && value !== null && #noncanonical in value;
+  }
   readonly parsed: unknown;
   constructor(parsed: unknown, options?: ErrorOptions) {
     super("Noncanonical or incomplete binary RPC packet", options);
@@ -559,19 +690,26 @@ export const utf16Type = 0x75;
 const unitsPerCall = 8192;
 
 const unpackUnits = (bytes: Uint8Array): string => {
-  if (bytes.byteLength % 2 !== 0) throw new TypeError("A UTF-16 string has an odd byte length");
+  if (bytes.byteLength % 2 !== 0) {
+    throw new TypeError("A UTF-16 string has an odd byte length");
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let value = "";
   for (let offset = 0; offset < bytes.byteLength; offset += unitsPerCall * 2) {
     const end = Math.min(bytes.byteLength, offset + unitsPerCall * 2);
-    const units: number[] = [];
-    for (let at = offset; at < end; at += 2) units.push(view.getUint16(at, true));
+    const units: Array<number> = [];
+    for (let at = offset; at < end; at += 2) {
+      units.push(view.getUint16(at, true));
+    }
     value += String.fromCharCode(...units);
   }
   return value;
 };
 
-const isPlainObject = (value: object): value is Record<string, unknown> => {
+const isLocalMap = (value: object): value is ReadonlyMap<unknown, unknown> =>
+  Object.prototype.isPrototypeOf.call(Map.prototype, value);
+
+const isPlainObject = (value: object) => {
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 };
@@ -587,7 +725,9 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
 
   const ensure = (extra: number): void => {
     const needed = pos + extra;
-    if (needed > arena.byteLength) growArena(needed, pos);
+    if (needed > arena.byteLength) {
+      growArena(needed, pos);
+    }
   };
 
   const writeUtf16Ext = (str: string): number => {
@@ -597,10 +737,12 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
         ? 2
         : byteLen <= 0xff
           ? 3
-          : byteLen <= 0xffff
+          : byteLen <= 0xff_ff
             ? 4
             : 6;
-    if (maxPos !== undefined && pos + hdr + byteLen > maxPos) return LIMIT_CODE;
+    if (maxPos !== undefined && pos + hdr + byteLen > maxPos) {
+      return LIMIT_CODE;
+    }
     ensure(hdr + byteLen);
     if (byteLen === 2) {
       arena[pos++] = 0xd5;
@@ -618,7 +760,7 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
       arena[pos++] = 0xc7;
       arena[pos++] = byteLen;
       arena[pos++] = utf16Type;
-    } else if (byteLen <= 0xffff) {
+    } else if (byteLen <= 0xff_ff) {
       arena[pos++] = 0xc8;
       arena[pos++] = byteLen >>> 8;
       arena[pos++] = byteLen & 0xff;
@@ -640,18 +782,27 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
   };
 
   const writeString = (str: string): number => {
-    if (!str.isWellFormed()) return writeUtf16Ext(str);
+    if (!str.isWellFormed()) {
+      return writeUtf16Ext(str);
+    }
     const len = str.length;
-    if (maxPos !== undefined && pos + 1 + len > maxPos) return LIMIT_CODE;
+    if (maxPos !== undefined && pos + 1 + len > maxPos) {
+      return LIMIT_CODE;
+    }
     pos = writeLongString(str, len, pos, maxPos);
     return pos < 0 ? LIMIT_CODE : OK_CODE;
   };
 
-  const writeRecord = (record: Record<string, unknown>, depth: number): number => {
+  const writeRecord = (record: object, depth: number): number => {
+    if (!Predicate.isObject(record)) {
+      return BAIL_CODE;
+    }
     const keys = Object.keys(record);
     const count = keys.length;
-    const hdr = count <= 0xffff ? 3 : 5;
-    if (maxPos !== undefined && pos + hdr > maxPos) return LIMIT_CODE;
+    const hdr = count <= 0xff_ff ? 3 : 5;
+    if (maxPos !== undefined && pos + hdr > maxPos) {
+      return LIMIT_CODE;
+    }
     ensure(hdr);
     if (hdr === 3) {
       arena[pos++] = 0xde;
@@ -664,72 +815,89 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
       arena[pos++] = (count >>> 8) & 0xff;
       arena[pos++] = count & 0xff;
     }
-    for (let i = 0; i < count; i++) {
-      const key = keys[i]!;
+    for (const key of keys) {
       let status = writeString(key);
-      if (status !== OK_CODE) return status;
+      if (status !== OK_CODE) {
+        return status;
+      }
       status = write(record[key], depth + 1);
-      if (status !== OK_CODE) return status;
+      if (status !== OK_CODE) {
+        return status;
+      }
     }
     return OK_CODE;
   };
 
   const write = (value: unknown, depth: number): number => {
-    if (depth > maxDepth) throw new RangeError("Maximum binary RPC nesting depth exceeded");
+    if (depth > maxDepth) {
+      throw new RangeError("Maximum binary RPC nesting depth exceeded");
+    }
     if (value === null) {
-      if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
+      if (maxPos !== undefined && pos + 1 > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(1);
       arena[pos++] = 0xc0;
       return OK_CODE;
     }
-    const kind = typeof value;
-    if (kind === "string") return writeString(value as string);
-    if (kind === "number") {
-      const n = value as number;
-      pos = writeNumber(n, pos, maxPos);
+    if (typeof value === "string") {
+      return writeString(value);
+    }
+    if (typeof value === "number") {
+      pos = writeNumber(value, pos, maxPos);
       return pos < 0 ? LIMIT_CODE : OK_CODE;
     }
-    if (kind === "boolean") {
-      if (maxPos !== undefined && pos + 1 > maxPos) return LIMIT_CODE;
+    if (typeof value === "boolean") {
+      if (maxPos !== undefined && pos + 1 > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(1);
       arena[pos++] = value ? 0xc3 : 0xc2;
       return OK_CODE;
     }
-    if (kind === "undefined") {
-      if (maxPos !== undefined && pos + 3 > maxPos) return LIMIT_CODE;
+    if (value === undefined) {
+      if (maxPos !== undefined && pos + 3 > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(3);
       arena[pos++] = 0xd4;
       arena[pos++] = 0x00;
       arena[pos++] = 0x00;
       return OK_CODE;
     }
-    if (kind !== "object") {
-      throw new TypeError(`Unsupported binary RPC value type: ${kind}`);
+    if (typeof value !== "object") {
+      throw new TypeError(`Unsupported binary RPC value type: ${typeof value}`);
     }
-    if (value instanceof UnknownExt) {
+    if (UnknownExt.is(value)) {
       throw new TypeError("Unsupported MessagePack extension");
     }
     if (Array.isArray(value)) {
       const len = value.length;
       const hdr = arrayHeaderBytes(len);
-      if (maxPos !== undefined && pos + hdr + len > maxPos) return LIMIT_CODE;
+      if (maxPos !== undefined && pos + hdr + len > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(hdr);
       pos = writeArrayHeader(arena, pos, len);
       for (let i = 0; i < len; i++) {
         const status = write(value[i], depth + 1);
-        if (status !== OK_CODE) return status;
+        if (status !== OK_CODE) {
+          return status;
+        }
       }
       return OK_CODE;
     }
-    if (value instanceof Uint8Array) {
+    if (isLocalBytes(value)) {
       const len = value.byteLength;
       pos = writeBytes(value, len, pos, maxPos);
       return pos < 0 ? LIMIT_CODE : OK_CODE;
     }
-    if (value instanceof Map) {
+    if (isLocalMap(value)) {
       const count = value.size;
-      const hdr = count < 16 ? 1 : count < 65536 ? 3 : 5;
-      if (maxPos !== undefined && pos + hdr > maxPos) return LIMIT_CODE;
+      const hdr = count < 16 ? 1 : count < 65_536 ? 3 : 5;
+      if (maxPos !== undefined && pos + hdr > maxPos) {
+        return LIMIT_CODE;
+      }
       ensure(hdr);
       if (hdr === 1) {
         arena[pos++] = 0x80 | count;
@@ -746,23 +914,30 @@ const packSlowIntoArena = (root: unknown, limit?: number, startOffset = 0): numb
       }
       for (const [k, entry] of value) {
         let status = write(k, depth + 1);
-        if (status !== OK_CODE) return status;
+        if (status !== OK_CODE) {
+          return status;
+        }
         status = write(entry, depth + 1);
-        if (status !== OK_CODE) return status;
+        if (status !== OK_CODE) {
+          return status;
+        }
       }
       return OK_CODE;
     }
-    const obj = value as object;
-    if (isPlainObject(obj)) return writeRecord(obj, depth);
-    const maybeToJson = (obj as { readonly toJSON?: unknown }).toJSON;
-    if (typeof maybeToJson === "function") {
-      return write((maybeToJson as () => unknown).call(obj), depth + 1);
+    if (isPlainObject(value)) {
+      return writeRecord(value, depth);
     }
-    return writeRecord(obj as Record<string, unknown>, depth);
+    const maybeToJson = "toJSON" in value ? value.toJSON : undefined;
+    if (typeof maybeToJson === "function") {
+      return write(maybeToJson.call(value), depth + 1);
+    }
+    return writeRecord(value, depth);
   };
 
   const status = write(root, 0);
-  if (status === OK_CODE) return pos - startOffset;
+  if (status === OK_CODE) {
+    return pos - startOffset;
+  }
   return -2;
 };
 
@@ -775,14 +950,20 @@ export const largeBytes = 1024 * 1024;
 const finishArenaCopy = (written: number, headroom: number): Uint8Array => {
   const total = headroom + written;
   if (written > largeBytes) {
-    if (headroom > 0) arena.fill(0, 0, headroom);
+    if (headroom > 0) {
+      arena.fill(0, 0, headroom);
+    }
     const owned = arena.subarray(headroom, total);
     resetArena();
     return owned;
   }
   const copy = arena.slice(0, total);
-  if (headroom > 0) copy.fill(0, 0, headroom);
-  if (arena.byteLength > ordinaryArenaBytes) resetArena();
+  if (headroom > 0) {
+    copy.fill(0, 0, headroom);
+  }
+  if (arena.byteLength > ordinaryArenaBytes) {
+    resetArena();
+  }
   return headroom === 0 ? copy : copy.subarray(headroom);
 };
 
@@ -793,36 +974,55 @@ const encodeDirectOrArena = (
 ): Uint8Array | undefined => {
   try {
     const fast = packIntoArena(message, limit, headroom, true);
-    if (fast >= 0) return finishArenaCopy(fast, headroom);
+    if (fast >= 0) {
+      return finishArenaCopy(fast, headroom);
+    }
     if (fast === -2) {
-      if (arena.byteLength > ordinaryArenaBytes) resetArena();
+      if (arena.byteLength > ordinaryArenaBytes) {
+        resetArena();
+      }
       return undefined;
     }
     if (fast === -3) {
       const total = measureFast(message, limit);
       if (total >= 0) {
-        if (arena.byteLength > ordinaryArenaBytes) resetArena();
+        if (arena.byteLength > ordinaryArenaBytes) {
+          resetArena();
+        }
         const out = new Uint8Array(headroom + total);
         packDirectInto(message, out, headroom);
         return headroom === 0 ? out : out.subarray(headroom);
       }
       if (total === -2) {
-        if (arena.byteLength > ordinaryArenaBytes) resetArena();
+        if (arena.byteLength > ordinaryArenaBytes) {
+          resetArena();
+        }
         return undefined;
       }
     }
     const slow = packSlowIntoArena(message, limit, headroom);
-    if (slow >= 0) return finishArenaCopy(slow, headroom);
-    if (arena.byteLength > ordinaryArenaBytes) resetArena();
+    if (slow >= 0) {
+      return finishArenaCopy(slow, headroom);
+    }
+    if (arena.byteLength > ordinaryArenaBytes) {
+      resetArena();
+    }
     return undefined;
-  } catch (cause) {
-    if (arena.byteLength > ordinaryArenaBytes) resetArena();
-    throw cause;
+  } catch (error) {
+    if (arena.byteLength > ordinaryArenaBytes) {
+      resetArena();
+    }
+    throw error;
   }
 };
 
-export const encodeBinary = (message: unknown, headroom = 0): Uint8Array =>
-  encodeDirectOrArena(message, undefined, headroom)!;
+export const encodeBinary = (message: unknown, headroom = 0): Uint8Array => {
+  const encoded = encodeDirectOrArena(message, undefined, headroom);
+  if (encoded === undefined) {
+    throw new TypeError("Binary RPC packing without a limit produced no packet");
+  }
+  return encoded;
+};
 
 /**
  * Encodes `message` if its canonical packet fits within `limit` bytes, or returns `undefined`
@@ -841,22 +1041,30 @@ export const sizeOfBinary = (message: unknown): number => {
   try {
     const fast = packIntoArena(message, undefined, 0, true);
     if (fast >= 0) {
-      if (arena.byteLength > ordinaryArenaBytes) resetArena();
+      if (arena.byteLength > ordinaryArenaBytes) {
+        resetArena();
+      }
       return fast;
     }
     if (fast === -3) {
       const measured = measureFast(message);
       if (measured >= 0) {
-        if (arena.byteLength > ordinaryArenaBytes) resetArena();
+        if (arena.byteLength > ordinaryArenaBytes) {
+          resetArena();
+        }
         return measured;
       }
     }
     const slow = packSlowIntoArena(message);
-    if (arena.byteLength > ordinaryArenaBytes) resetArena();
+    if (arena.byteLength > ordinaryArenaBytes) {
+      resetArena();
+    }
     return slow;
-  } catch (cause) {
-    if (arena.byteLength > ordinaryArenaBytes) resetArena();
-    throw cause;
+  } catch (error) {
+    if (arena.byteLength > ordinaryArenaBytes) {
+      resetArena();
+    }
+    throw error;
   }
 };
 
@@ -867,13 +1075,15 @@ export const sizeOfBinary = (message: unknown): number => {
  */
 export const packChunkFrame = (
   prefix: Uint8Array,
-  values: readonly unknown[],
+  values: ReadonlyArray<unknown>,
   index: number,
   limit: number,
   pending: Uint8Array | undefined,
 ): { message: Uint8Array; nextIndex: number; pending: Uint8Array | undefined } | undefined => {
   const itemLimit = limit - prefix.byteLength - 1;
-  if (itemLimit < 1) return undefined;
+  if (itemLimit < 1) {
+    return undefined;
+  }
   let count = pending === undefined ? 0 : 1;
   const firstBytes = pending?.byteLength ?? 0;
   let used = 0;
@@ -883,7 +1093,9 @@ export const packChunkFrame = (
       const item = values[index++];
       const fast = packIntoArena(item, itemLimit, used, false);
       const size = fast === -1 ? packSlowIntoArena(item, itemLimit, used) : fast;
-      if (size < 0) return undefined;
+      if (size < 0) {
+        return undefined;
+      }
       const header = arrayHeaderBytes(count + 1);
       if (prefix.byteLength + header + firstBytes + used + size > limit) {
         next = arena.slice(used, used + size);
@@ -895,17 +1107,21 @@ export const packChunkFrame = (
     const message = new Uint8Array(prefix.byteLength + arrayHeaderBytes(count) + firstBytes + used);
     message.set(prefix);
     const start = writeArrayHeader(message, prefix.byteLength, count);
-    if (pending !== undefined) message.set(pending, start);
+    if (pending !== undefined) {
+      message.set(pending, start);
+    }
     message.set(arena.subarray(0, used), start + firstBytes);
     return { message, nextIndex: index, pending: next };
   } finally {
-    if (arena.byteLength > ordinaryArenaBytes) resetArena();
+    if (arena.byteLength > ordinaryArenaBytes) {
+      resetArena();
+    }
   }
 };
 
 /** MessagePack fixarray, array16 and array32 length prefixes. */
 export const arrayHeaderBytes = (length: number): number =>
-  length < 16 ? 1 : length < 65536 ? 3 : 5;
+  length < 16 ? 1 : length < 65_536 ? 3 : 5;
 
 /** Writes a canonical MessagePack array length header into `target` at `offset`. */
 export const writeArrayHeader = (target: Uint8Array, offset: number, length: number): number => {
@@ -913,7 +1129,7 @@ export const writeArrayHeader = (target: Uint8Array, offset: number, length: num
     target[offset] = 0x90 | length;
     return offset + 1;
   }
-  if (length < 65536) {
+  if (length < 65_536) {
     target[offset] = 0xdc;
     target[offset + 1] = length >>> 8;
     target[offset + 2] = length & 0xff;
@@ -931,6 +1147,10 @@ export const writeArrayHeader = (target: Uint8Array, offset: number, length: num
 export const arenaBytes = (): number => arena.buffer.byteLength;
 
 class UnknownExt {
+  readonly #extension = true;
+  static is(value: object): value is UnknownExt {
+    return #extension in value;
+  }
   readonly type: number;
   readonly payload: Uint8Array;
   constructor(type: number, payload: Uint8Array) {
@@ -940,16 +1160,24 @@ class UnknownExt {
 }
 
 const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  if (compareBytes !== undefined) return compareBytes(left, right) === 0;
+  if (left.length !== right.length) {
+    return false;
+  }
+  if (compareBytes !== undefined) {
+    return compareBytes(left, right) === 0;
+  }
   const leftWords = new DataView(left.buffer, left.byteOffset, left.byteLength);
   const rightWords = new DataView(right.buffer, right.byteOffset, right.byteLength);
   const wordEnd = left.length - (left.length % 4);
   for (let index = 0; index < wordEnd; index += 4) {
-    if (leftWords.getUint32(index, true) !== rightWords.getUint32(index, true)) return false;
+    if (leftWords.getUint32(index, true) !== rightWords.getUint32(index, true)) {
+      return false;
+    }
   }
   for (let index = wordEnd; index < left.length; index++) {
-    if (left[index] !== right[index]) return false;
+    if (left[index] !== right[index]) {
+      return false;
+    }
   }
   return true;
 };
@@ -962,11 +1190,15 @@ const encodesTo = (message: unknown, bytes: Uint8Array): boolean => {
     const fast = packIntoArena(message, undefined, 0, false);
     written = fast !== -1 ? fast : packSlowIntoArena(message);
   } catch {
-    if (arena.byteLength > ordinaryArenaBytes) resetArena();
+    if (arena.byteLength > ordinaryArenaBytes) {
+      resetArena();
+    }
     return false;
   }
   const equal = written >= 0 && bytesEqual(arena.subarray(0, written), bytes);
-  if (arena.byteLength > ordinaryArenaBytes) resetArena();
+  if (arena.byteLength > ordinaryArenaBytes) {
+    resetArena();
+  }
   return equal;
 };
 
@@ -978,17 +1210,25 @@ const BAIL = Symbol("BinaryWire.Bail");
  */
 const parseArrayIndex = (key: string): number => {
   const len = key.length;
-  if (len === 0 || len > 10) return -1;
+  if (len === 0 || len > 10) {
+    return -1;
+  }
   const c0 = key.charCodeAt(0);
-  if (len === 1) return c0 >= 0x30 && c0 <= 0x39 ? c0 - 0x30 : -1;
-  if (c0 < 0x31 || c0 > 0x39) return -1;
+  if (len === 1) {
+    return c0 >= 0x30 && c0 <= 0x39 ? c0 - 0x30 : -1;
+  }
+  if (c0 < 0x31 || c0 > 0x39) {
+    return -1;
+  }
   let value = c0 - 0x30;
   for (let i = 1; i < len; i++) {
     const c = key.charCodeAt(i);
-    if (c < 0x30 || c > 0x39) return -1;
+    if (c < 0x30 || c > 0x39) {
+      return -1;
+    }
     value = value * 10 + (c - 0x30);
   }
-  return value <= 0xfffffffe ? value : -1;
+  return value <= 0xff_ff_ff_fe ? value : -1;
 };
 
 const decodeUtf8Fatal = (bytes: Uint8Array, offset: number, len: number): string | typeof BAIL => {
@@ -997,6 +1237,14 @@ const decodeUtf8Fatal = (bytes: Uint8Array, offset: number, len: number): string
   } catch {
     return BAIL;
   }
+};
+
+const byteAt = (bytes: Uint8Array, offset: number): number => {
+  const value = bytes[offset];
+  if (value === undefined) {
+    throw new RangeError("Unexpected end of binary RPC packet");
+  }
+  return value;
 };
 
 const decodeShortString = (
@@ -1008,135 +1256,135 @@ const decodeShortString = (
     case 0:
       return "";
     case 1: {
-      const b0 = bytes[offset]!;
+      const b0 = byteAt(bytes, offset);
       return b0 < 0x80 ? String.fromCharCode(b0) : decodeUtf8Fatal(bytes, offset, len);
     }
     case 2: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
       return (b0 | b1) < 0x80 ? String.fromCharCode(b0, b1) : decodeUtf8Fatal(bytes, offset, len);
     }
     case 3: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
       return (b0 | b1 | b2) < 0x80
         ? String.fromCharCode(b0, b1, b2)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 4: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
       return (b0 | b1 | b2 | b3) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 5: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
-      const b4 = bytes[offset + 4]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
+      const b4 = byteAt(bytes, offset + 4);
       return (b0 | b1 | b2 | b3 | b4) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3, b4)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 6: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
-      const b4 = bytes[offset + 4]!;
-      const b5 = bytes[offset + 5]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
+      const b4 = byteAt(bytes, offset + 4);
+      const b5 = byteAt(bytes, offset + 5);
       return (b0 | b1 | b2 | b3 | b4 | b5) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3, b4, b5)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 7: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
-      const b4 = bytes[offset + 4]!;
-      const b5 = bytes[offset + 5]!;
-      const b6 = bytes[offset + 6]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
+      const b4 = byteAt(bytes, offset + 4);
+      const b5 = byteAt(bytes, offset + 5);
+      const b6 = byteAt(bytes, offset + 6);
       return (b0 | b1 | b2 | b3 | b4 | b5 | b6) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3, b4, b5, b6)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 8: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
-      const b4 = bytes[offset + 4]!;
-      const b5 = bytes[offset + 5]!;
-      const b6 = bytes[offset + 6]!;
-      const b7 = bytes[offset + 7]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
+      const b4 = byteAt(bytes, offset + 4);
+      const b5 = byteAt(bytes, offset + 5);
+      const b6 = byteAt(bytes, offset + 6);
+      const b7 = byteAt(bytes, offset + 7);
       return (b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3, b4, b5, b6, b7)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 9: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
-      const b4 = bytes[offset + 4]!;
-      const b5 = bytes[offset + 5]!;
-      const b6 = bytes[offset + 6]!;
-      const b7 = bytes[offset + 7]!;
-      const b8 = bytes[offset + 8]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
+      const b4 = byteAt(bytes, offset + 4);
+      const b5 = byteAt(bytes, offset + 5);
+      const b6 = byteAt(bytes, offset + 6);
+      const b7 = byteAt(bytes, offset + 7);
+      const b8 = byteAt(bytes, offset + 8);
       return (b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7 | b8) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3, b4, b5, b6, b7, b8)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 10: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
-      const b4 = bytes[offset + 4]!;
-      const b5 = bytes[offset + 5]!;
-      const b6 = bytes[offset + 6]!;
-      const b7 = bytes[offset + 7]!;
-      const b8 = bytes[offset + 8]!;
-      const b9 = bytes[offset + 9]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
+      const b4 = byteAt(bytes, offset + 4);
+      const b5 = byteAt(bytes, offset + 5);
+      const b6 = byteAt(bytes, offset + 6);
+      const b7 = byteAt(bytes, offset + 7);
+      const b8 = byteAt(bytes, offset + 8);
+      const b9 = byteAt(bytes, offset + 9);
       return (b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7 | b8 | b9) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 11: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
-      const b4 = bytes[offset + 4]!;
-      const b5 = bytes[offset + 5]!;
-      const b6 = bytes[offset + 6]!;
-      const b7 = bytes[offset + 7]!;
-      const b8 = bytes[offset + 8]!;
-      const b9 = bytes[offset + 9]!;
-      const b10 = bytes[offset + 10]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
+      const b4 = byteAt(bytes, offset + 4);
+      const b5 = byteAt(bytes, offset + 5);
+      const b6 = byteAt(bytes, offset + 6);
+      const b7 = byteAt(bytes, offset + 7);
+      const b8 = byteAt(bytes, offset + 8);
+      const b9 = byteAt(bytes, offset + 9);
+      const b10 = byteAt(bytes, offset + 10);
       return (b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7 | b8 | b9 | b10) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10)
         : decodeUtf8Fatal(bytes, offset, len);
     }
     case 12: {
-      const b0 = bytes[offset]!;
-      const b1 = bytes[offset + 1]!;
-      const b2 = bytes[offset + 2]!;
-      const b3 = bytes[offset + 3]!;
-      const b4 = bytes[offset + 4]!;
-      const b5 = bytes[offset + 5]!;
-      const b6 = bytes[offset + 6]!;
-      const b7 = bytes[offset + 7]!;
-      const b8 = bytes[offset + 8]!;
-      const b9 = bytes[offset + 9]!;
-      const b10 = bytes[offset + 10]!;
-      const b11 = bytes[offset + 11]!;
+      const b0 = byteAt(bytes, offset);
+      const b1 = byteAt(bytes, offset + 1);
+      const b2 = byteAt(bytes, offset + 2);
+      const b3 = byteAt(bytes, offset + 3);
+      const b4 = byteAt(bytes, offset + 4);
+      const b5 = byteAt(bytes, offset + 5);
+      const b6 = byteAt(bytes, offset + 6);
+      const b7 = byteAt(bytes, offset + 7);
+      const b8 = byteAt(bytes, offset + 8);
+      const b9 = byteAt(bytes, offset + 9);
+      const b10 = byteAt(bytes, offset + 10);
+      const b11 = byteAt(bytes, offset + 11);
       return (b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7 | b8 | b9 | b10 | b11) < 0x80
         ? String.fromCharCode(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11)
         : decodeUtf8Fatal(bytes, offset, len);
@@ -1148,14 +1396,14 @@ const decodeShortString = (
 
 // Callers check the packet boundary before reading. Reuse the scratch view for unaligned floats.
 const readFloat64 = (bytes: Uint8Array, offset: number): number => {
-  floatBytes[0] = bytes[offset]!;
-  floatBytes[1] = bytes[offset + 1]!;
-  floatBytes[2] = bytes[offset + 2]!;
-  floatBytes[3] = bytes[offset + 3]!;
-  floatBytes[4] = bytes[offset + 4]!;
-  floatBytes[5] = bytes[offset + 5]!;
-  floatBytes[6] = bytes[offset + 6]!;
-  floatBytes[7] = bytes[offset + 7]!;
+  floatBytes[0] = byteAt(bytes, offset);
+  floatBytes[1] = byteAt(bytes, offset + 1);
+  floatBytes[2] = byteAt(bytes, offset + 2);
+  floatBytes[3] = byteAt(bytes, offset + 3);
+  floatBytes[4] = byteAt(bytes, offset + 4);
+  floatBytes[5] = byteAt(bytes, offset + 5);
+  floatBytes[6] = byteAt(bytes, offset + 6);
+  floatBytes[7] = byteAt(bytes, offset + 7);
   return floatView.getFloat64(0, false);
 };
 
@@ -1169,68 +1417,98 @@ const readFloat64 = (bytes: Uint8Array, offset: number): number => {
  * non-finite floats, duplicate or reordered keys, deep nesting) returns `BAIL` so the caller
  * delegates to `decodeExactSlow` for exact error and fallback semantics.
  */
-const fastDecode = (bytes: Uint8Array): unknown => {
+const fastDecode = (bytes: Uint8Array): Unpacked | typeof BAIL => {
   const end = bytes.byteLength;
   let offset = 0;
 
   const readStringKey = (): string | typeof BAIL => {
-    if (offset >= end) return BAIL;
-    const tag = bytes[offset++]!;
+    if (offset >= end) {
+      return BAIL;
+    }
+    const tag = byteAt(bytes, offset++);
     if ((tag & 0xe0) === 0xa0) {
       const len = tag & 0x1f;
-      if (offset + len > end) return BAIL;
+      if (offset + len > end) {
+        return BAIL;
+      }
       const key = decodeShortString(bytes, offset, len);
       offset += len;
       return key;
     }
     let len: number;
     if (tag === 0xd9) {
-      if (offset >= end) return BAIL;
-      len = bytes[offset++]!;
-      if (len < 0x20) return BAIL;
+      if (offset >= end) {
+        return BAIL;
+      }
+      len = byteAt(bytes, offset++);
+      if (len < 0x20) {
+        return BAIL;
+      }
     } else if (tag === 0xda) {
-      if (offset + 2 > end) return BAIL;
-      len = (bytes[offset]! << 8) | bytes[offset + 1]!;
+      if (offset + 2 > end) {
+        return BAIL;
+      }
+      len = (byteAt(bytes, offset) << 8) | byteAt(bytes, offset + 1);
       offset += 2;
-      if (len < 0x100) return BAIL;
+      if (len < 0x1_00) {
+        return BAIL;
+      }
     } else if (tag === 0xdb) {
-      if (offset + 4 > end) return BAIL;
+      if (offset + 4 > end) {
+        return BAIL;
+      }
       len =
-        ((bytes[offset]! << 24) |
-          (bytes[offset + 1]! << 16) |
-          (bytes[offset + 2]! << 8) |
-          bytes[offset + 3]!) >>>
+        ((byteAt(bytes, offset) << 24) |
+          (byteAt(bytes, offset + 1) << 16) |
+          (byteAt(bytes, offset + 2) << 8) |
+          byteAt(bytes, offset + 3)) >>>
         0;
       offset += 4;
-      if (len < 0x10000) return BAIL;
+      if (len < 0x1_00_00) {
+        return BAIL;
+      }
     } else {
       return BAIL;
     }
-    if (offset + len > end) return BAIL;
+    if (offset + len > end) {
+      return BAIL;
+    }
     const key = decodeUtf8Fatal(bytes, offset, len);
     offset += len;
     return key;
   };
 
-  const read = (depth: number): unknown => {
-    if (depth > 64 || offset >= end) return BAIL;
-    const tag = bytes[offset++]!;
-    if (tag <= 0x7f) return tag;
-    if (tag >= 0xe0) return tag - 256;
+  const read = (depth: number): Unpacked | typeof BAIL => {
+    if (depth > 64 || offset >= end) {
+      return BAIL;
+    }
+    const tag = byteAt(bytes, offset++);
+    if (tag <= 0x7f) {
+      return tag;
+    }
+    if (tag >= 0xe0) {
+      return tag - 256;
+    }
     if (tag >= 0xa0 && tag <= 0xbf) {
       const len = tag & 0x1f;
-      if (offset + len > end) return BAIL;
+      if (offset + len > end) {
+        return BAIL;
+      }
       const str = decodeShortString(bytes, offset, len);
       offset += len;
       return str;
     }
     if (tag >= 0x90 && tag <= 0x9f) {
       const len = tag & 0x0f;
-      if (len > end - offset) return BAIL;
-      const arr = new Array<unknown>(len);
+      if (len > end - offset) {
+        return BAIL;
+      }
+      const arr = new Array<Unpacked>(len);
       for (let i = 0; i < len; i++) {
         const entry = read(depth + 1);
-        if (entry === BAIL) return BAIL;
+        if (entry === BAIL) {
+          return BAIL;
+        }
         arr[i] = entry;
       }
       return arr;
@@ -1243,53 +1521,69 @@ const fastDecode = (bytes: Uint8Array): unknown => {
       case 0xc3:
         return true;
       case 0xcc: {
-        if (offset >= end) return BAIL;
-        const n = bytes[offset++]!;
+        if (offset >= end) {
+          return BAIL;
+        }
+        const n = byteAt(bytes, offset++);
         return n >= 0x80 ? n : BAIL;
       }
       case 0xcd: {
-        if (offset + 2 > end) return BAIL;
-        const n = (bytes[offset]! << 8) | bytes[offset + 1]!;
+        if (offset + 2 > end) {
+          return BAIL;
+        }
+        const n = (byteAt(bytes, offset) << 8) | byteAt(bytes, offset + 1);
         offset += 2;
-        return n >= 0x100 ? n : BAIL;
+        return n >= 0x1_00 ? n : BAIL;
       }
       case 0xce: {
-        if (offset + 4 > end) return BAIL;
+        if (offset + 4 > end) {
+          return BAIL;
+        }
         const n =
-          ((bytes[offset]! << 24) |
-            (bytes[offset + 1]! << 16) |
-            (bytes[offset + 2]! << 8) |
-            bytes[offset + 3]!) >>>
+          ((byteAt(bytes, offset) << 24) |
+            (byteAt(bytes, offset + 1) << 16) |
+            (byteAt(bytes, offset + 2) << 8) |
+            byteAt(bytes, offset + 3)) >>>
           0;
         offset += 4;
-        return n >= 0x10000 ? n : BAIL;
+        return n >= 0x1_00_00 ? n : BAIL;
       }
       case 0xd0: {
-        if (offset >= end) return BAIL;
-        const n = (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          return BAIL;
+        }
+        const n = (byteAt(bytes, offset++) << 24) >> 24;
         return n < -32 ? n : BAIL;
       }
       case 0xd1: {
-        if (offset + 2 > end) return BAIL;
-        const n = (((bytes[offset]! << 8) | bytes[offset + 1]!) << 16) >> 16;
+        if (offset + 2 > end) {
+          return BAIL;
+        }
+        const n = (((byteAt(bytes, offset) << 8) | byteAt(bytes, offset + 1)) << 16) >> 16;
         offset += 2;
         return n < -128 ? n : BAIL;
       }
       case 0xd2: {
-        if (offset + 4 > end) return BAIL;
+        if (offset + 4 > end) {
+          return BAIL;
+        }
         const n =
-          (bytes[offset]! << 24) |
-          (bytes[offset + 1]! << 16) |
-          (bytes[offset + 2]! << 8) |
-          bytes[offset + 3]!;
+          (byteAt(bytes, offset) << 24) |
+          (byteAt(bytes, offset + 1) << 16) |
+          (byteAt(bytes, offset + 2) << 8) |
+          byteAt(bytes, offset + 3);
         offset += 4;
-        return n < -32768 ? n : BAIL;
+        return n < -32_768 ? n : BAIL;
       }
       case 0xcb: {
-        if (offset + 8 > end) return BAIL;
+        if (offset + 8 > end) {
+          return BAIL;
+        }
         const n = readFloat64(bytes, offset);
         offset += 8;
-        if (!Number.isFinite(n) || n >>> 0 === n || n >> 0 === n) return BAIL;
+        if (!Number.isFinite(n) || n >>> 0 === n || n >> 0 === n) {
+          return BAIL;
+        }
         return n;
       }
       case 0xd9:
@@ -1300,26 +1594,40 @@ const fastDecode = (bytes: Uint8Array): unknown => {
       case 0xc6: {
         let len: number;
         if (tag === 0xd9 || tag === 0xc4) {
-          if (offset >= end) return BAIL;
-          len = bytes[offset++]!;
-          if (tag === 0xd9 && len < 0x20) return BAIL;
+          if (offset >= end) {
+            return BAIL;
+          }
+          len = byteAt(bytes, offset++);
+          if (tag === 0xd9 && len < 0x20) {
+            return BAIL;
+          }
         } else if (tag === 0xda || tag === 0xc5) {
-          if (offset + 2 > end) return BAIL;
-          len = (bytes[offset]! << 8) | bytes[offset + 1]!;
+          if (offset + 2 > end) {
+            return BAIL;
+          }
+          len = (byteAt(bytes, offset) << 8) | byteAt(bytes, offset + 1);
           offset += 2;
-          if (len < 0x100) return BAIL;
+          if (len < 0x1_00) {
+            return BAIL;
+          }
         } else {
-          if (offset + 4 > end) return BAIL;
+          if (offset + 4 > end) {
+            return BAIL;
+          }
           len =
-            ((bytes[offset]! << 24) |
-              (bytes[offset + 1]! << 16) |
-              (bytes[offset + 2]! << 8) |
-              bytes[offset + 3]!) >>>
+            ((byteAt(bytes, offset) << 24) |
+              (byteAt(bytes, offset + 1) << 16) |
+              (byteAt(bytes, offset + 2) << 8) |
+              byteAt(bytes, offset + 3)) >>>
             0;
           offset += 4;
-          if (len < 0x10000) return BAIL;
+          if (len < 0x1_00_00) {
+            return BAIL;
+          }
         }
-        if (offset + len > end) return BAIL;
+        if (offset + len > end) {
+          return BAIL;
+        }
         const value =
           tag >= 0xd9 ? decodeUtf8Fatal(bytes, offset, len) : bytes.subarray(offset, offset + len);
         offset += len;
@@ -1329,47 +1637,67 @@ const fastDecode = (bytes: Uint8Array): unknown => {
       case 0xdd: {
         let len: number;
         if (tag === 0xdc) {
-          if (offset + 2 > end) return BAIL;
-          len = (bytes[offset]! << 8) | bytes[offset + 1]!;
+          if (offset + 2 > end) {
+            return BAIL;
+          }
+          len = (byteAt(bytes, offset) << 8) | byteAt(bytes, offset + 1);
           offset += 2;
-          if (len < 0x10) return BAIL;
+          if (len < 0x10) {
+            return BAIL;
+          }
         } else {
-          if (offset + 4 > end) return BAIL;
+          if (offset + 4 > end) {
+            return BAIL;
+          }
           len =
-            ((bytes[offset]! << 24) |
-              (bytes[offset + 1]! << 16) |
-              (bytes[offset + 2]! << 8) |
-              bytes[offset + 3]!) >>>
+            ((byteAt(bytes, offset) << 24) |
+              (byteAt(bytes, offset + 1) << 16) |
+              (byteAt(bytes, offset + 2) << 8) |
+              byteAt(bytes, offset + 3)) >>>
             0;
           offset += 4;
-          if (len < 0x10000) return BAIL;
+          if (len < 0x1_00_00) {
+            return BAIL;
+          }
         }
-        if (len > end - offset) return BAIL;
-        const arr = new Array<unknown>(len);
+        if (len > end - offset) {
+          return BAIL;
+        }
+        const arr = new Array<Unpacked>(len);
         for (let i = 0; i < len; i++) {
           const entry = read(depth + 1);
-          if (entry === BAIL) return BAIL;
+          if (entry === BAIL) {
+            return BAIL;
+          }
           arr[i] = entry;
         }
         return arr;
       }
       case 0xde: {
-        if (offset + 2 > end) return BAIL;
-        const count = (bytes[offset]! << 8) | bytes[offset + 1]!;
+        if (offset + 2 > end) {
+          return BAIL;
+        }
+        const count = (byteAt(bytes, offset) << 8) | byteAt(bytes, offset + 1);
         offset += 2;
-        if (count * 2 > end - offset) return BAIL;
-        const record: Record<string, unknown> = {};
+        if (count * 2 > end - offset) {
+          return BAIL;
+        }
+        const record: UnpackedRecord = {};
         let seenNonIndex = false;
         let lastIndex = -1;
         for (let i = 0; i < count; i++) {
           const key = readStringKey();
-          if (key === BAIL) return BAIL;
+          if (key === BAIL) {
+            return BAIL;
+          }
           if (key.length > 0) {
             const c0 = key.charCodeAt(0);
             if (c0 >= 0x30 && c0 <= 0x39) {
               const index = parseArrayIndex(key);
               if (index !== -1) {
-                if (seenNonIndex || index <= lastIndex) return BAIL;
+                if (seenNonIndex || index <= lastIndex) {
+                  return BAIL;
+                }
                 lastIndex = index;
               } else {
                 seenNonIndex = true;
@@ -1380,9 +1708,13 @@ const fastDecode = (bytes: Uint8Array): unknown => {
           } else {
             seenNonIndex = true;
           }
-          if (Object.hasOwn(record, key)) return BAIL;
+          if (Object.hasOwn(record, key)) {
+            return BAIL;
+          }
           const entry = read(depth + 1);
-          if (entry === BAIL) return BAIL;
+          if (entry === BAIL) {
+            return BAIL;
+          }
           if (key === "__proto__") {
             Object.defineProperty(record, key, {
               value: entry,
@@ -1405,63 +1737,83 @@ const fastDecode = (bytes: Uint8Array): unknown => {
   return offset === end ? result : BAIL;
 };
 
-const decodeExactSlow = (bytes: Uint8Array): unknown => {
+const decodeExactSlow = (bytes: Uint8Array): Unpacked => {
   const end = bytes.byteLength;
   let offset = 0;
   let hasNonStringKey = false;
 
   const readUint16 = (): number => {
-    if (offset + 2 > end) throw new RangeError("Unexpected end of binary RPC packet");
-    const n = (bytes[offset]! << 8) | bytes[offset + 1]!;
+    if (offset + 2 > end) {
+      throw new RangeError("Unexpected end of binary RPC packet");
+    }
+    const n = (byteAt(bytes, offset) << 8) | byteAt(bytes, offset + 1);
     offset += 2;
     return n;
   };
 
   const readUint32 = (): number => {
-    if (offset + 4 > end) throw new RangeError("Unexpected end of binary RPC packet");
+    if (offset + 4 > end) {
+      throw new RangeError("Unexpected end of binary RPC packet");
+    }
     const n =
-      ((bytes[offset]! << 24) |
-        (bytes[offset + 1]! << 16) |
-        (bytes[offset + 2]! << 8) |
-        bytes[offset + 3]!) >>>
+      ((byteAt(bytes, offset) << 24) |
+        (byteAt(bytes, offset + 1) << 16) |
+        (byteAt(bytes, offset + 2) << 8) |
+        byteAt(bytes, offset + 3)) >>>
       0;
     offset += 4;
     return n;
   };
 
   const readString = (len: number): string => {
-    if (len > end - offset) throw new RangeError("Truncated string in binary RPC packet");
+    if (len > end - offset) {
+      throw new RangeError("Truncated string in binary RPC packet");
+    }
     const str = textDecoderLoose.decode(bytes.subarray(offset, offset + len));
     offset += len;
     return str;
   };
 
   const readBin = (len: number): Uint8Array => {
-    if (len > end - offset) throw new RangeError("Truncated binary field in binary RPC packet");
+    if (len > end - offset) {
+      throw new RangeError("Truncated binary field in binary RPC packet");
+    }
     const slice = bytes.subarray(offset, offset + len);
     offset += len;
     return slice;
   };
 
-  const readExt = (len: number, type: number): unknown => {
-    if (len > end - offset) throw new RangeError("Truncated extension in binary RPC packet");
+  const readExt = (len: number, type: number): Unpacked => {
+    if (len > end - offset) {
+      throw new RangeError("Truncated extension in binary RPC packet");
+    }
     const payload = bytes.subarray(offset, offset + len);
     offset += len;
-    if (type === 0 && len === 1 && payload[0] === 0) return undefined;
-    if (type === utf16Type) return unpackUnits(payload);
+    if (type === 0 && len === 1 && payload[0] === 0) {
+      return undefined;
+    }
+    if (type === utf16Type) {
+      return unpackUnits(payload);
+    }
     return new UnknownExt(type, payload);
   };
 
-  const readArray = (len: number, depth: number): unknown[] => {
-    if (len > end - offset) throw new RangeError("Truncated array in binary RPC packet");
-    const arr = new Array<unknown>(len);
-    for (let i = 0; i < len; i++) arr[i] = read(depth + 1);
+  const readArray = (len: number, depth: number): Array<Unpacked> => {
+    if (len > end - offset) {
+      throw new RangeError("Truncated array in binary RPC packet");
+    }
+    const arr = new Array<Unpacked>(len);
+    for (let i = 0; i < len; i++) {
+      arr[i] = read(depth + 1);
+    }
     return arr;
   };
 
-  const readMap = (count: number, depth: number): Record<string, unknown> => {
-    if (count > (end - offset) >>> 1) throw new RangeError("Truncated map in binary RPC packet");
-    const object: Record<string, unknown> = {};
+  const readMap = (count: number, depth: number): UnpackedRecord => {
+    if (count > (end - offset) >>> 1) {
+      throw new RangeError("Truncated map in binary RPC packet");
+    }
+    const object: UnpackedRecord = {};
     for (let i = 0; i < count; i++) {
       const key = read(depth + 1);
       const entry = read(depth + 1);
@@ -1479,15 +1831,29 @@ const decodeExactSlow = (bytes: Uint8Array): unknown => {
     return object;
   };
 
-  const read = (depth: number): unknown => {
-    if (depth > maxDepth) throw new RangeError("Maximum binary RPC nesting depth exceeded");
-    if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-    const tag = bytes[offset++]!;
-    if (tag <= 0x7f) return tag;
-    if (tag >= 0xe0) return tag - 256;
-    if (tag >= 0xa0 && tag <= 0xbf) return readString(tag & 0x1f);
-    if (tag >= 0x90 && tag <= 0x9f) return readArray(tag & 0x0f, depth);
-    if (tag >= 0x80 && tag <= 0x8f) return readMap(tag & 0x0f, depth);
+  const read = (depth: number): Unpacked => {
+    if (depth > maxDepth) {
+      throw new RangeError("Maximum binary RPC nesting depth exceeded");
+    }
+    if (offset >= end) {
+      throw new RangeError("Unexpected end of binary RPC packet");
+    }
+    const tag = byteAt(bytes, offset++);
+    if (tag <= 0x7f) {
+      return tag;
+    }
+    if (tag >= 0xe0) {
+      return tag - 256;
+    }
+    if (tag >= 0xa0 && tag <= 0xbf) {
+      return readString(tag & 0x1f);
+    }
+    if (tag >= 0x90 && tag <= 0x9f) {
+      return readArray(tag & 0x0f, depth);
+    }
+    if (tag >= 0x80 && tag <= 0x8f) {
+      return readMap(tag & 0x0f, depth);
+    }
     switch (tag) {
       case 0xc0:
         return null;
@@ -1498,49 +1864,63 @@ const decodeExactSlow = (bytes: Uint8Array): unknown => {
       case 0xc3:
         return true;
       case 0xc4: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        return readBin(bytes[offset++]!);
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        return readBin(byteAt(bytes, offset++));
       }
       case 0xc5:
         return readBin(readUint16());
       case 0xc6:
         return readBin(readUint32());
       case 0xc7: {
-        if (offset + 2 > end) throw new RangeError("Unexpected end of binary RPC packet");
-        const len = bytes[offset++]!;
-        const type = (bytes[offset++]! << 24) >> 24;
+        if (offset + 2 > end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        const len = byteAt(bytes, offset++);
+        const type = (byteAt(bytes, offset++) << 24) >> 24;
         return readExt(len, type);
       }
       case 0xc8: {
         const len = readUint16();
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        const type = (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        const type = (byteAt(bytes, offset++) << 24) >> 24;
         return readExt(len, type);
       }
       case 0xc9: {
         const len = readUint32();
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        const type = (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        const type = (byteAt(bytes, offset++) << 24) >> 24;
         return readExt(len, type);
       }
       case 0xca: {
-        if (offset + 4 > end) throw new RangeError("Unexpected end of binary RPC packet");
-        floatBytes[0] = bytes[offset]!;
-        floatBytes[1] = bytes[offset + 1]!;
-        floatBytes[2] = bytes[offset + 2]!;
-        floatBytes[3] = bytes[offset + 3]!;
+        if (offset + 4 > end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        floatBytes[0] = byteAt(bytes, offset);
+        floatBytes[1] = byteAt(bytes, offset + 1);
+        floatBytes[2] = byteAt(bytes, offset + 2);
+        floatBytes[3] = byteAt(bytes, offset + 3);
         offset += 4;
         return floatView.getFloat32(0, false);
       }
       case 0xcb: {
-        if (offset + 8 > end) throw new RangeError("Unexpected end of binary RPC packet");
+        if (offset + 8 > end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
         const n = readFloat64(bytes, offset);
         offset += 8;
         return n;
       }
       case 0xcc: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        return bytes[offset++]!;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        return byteAt(bytes, offset++);
       }
       case 0xcd:
         return readUint16();
@@ -1549,11 +1929,13 @@ const decodeExactSlow = (bytes: Uint8Array): unknown => {
       case 0xcf: {
         const hi = readUint32();
         const lo = readUint32();
-        return hi <= 0x001fffff ? hi * 0x100000000 + lo : (BigInt(hi) << 32n) | BigInt(lo);
+        return hi <= 0x00_1f_ff_ff ? hi * 0x1_00_00_00_00 + lo : (BigInt(hi) << 32n) | BigInt(lo);
       }
       case 0xd0: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        return (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        return (byteAt(bytes, offset++) << 24) >> 24;
       }
       case 0xd1:
         return (readUint16() << 16) >> 16;
@@ -1565,33 +1947,45 @@ const decodeExactSlow = (bytes: Uint8Array): unknown => {
         return (BigInt(hi) << 32n) | BigInt(lo);
       }
       case 0xd4: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        const type = (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        const type = (byteAt(bytes, offset++) << 24) >> 24;
         return readExt(1, type);
       }
       case 0xd5: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        const type = (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        const type = (byteAt(bytes, offset++) << 24) >> 24;
         return readExt(2, type);
       }
       case 0xd6: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        const type = (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        const type = (byteAt(bytes, offset++) << 24) >> 24;
         return readExt(4, type);
       }
       case 0xd7: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        const type = (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        const type = (byteAt(bytes, offset++) << 24) >> 24;
         return readExt(8, type);
       }
       case 0xd8: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        const type = (bytes[offset++]! << 24) >> 24;
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        const type = (byteAt(bytes, offset++) << 24) >> 24;
         return readExt(16, type);
       }
       case 0xd9: {
-        if (offset >= end) throw new RangeError("Unexpected end of binary RPC packet");
-        return readString(bytes[offset++]!);
+        if (offset >= end) {
+          throw new RangeError("Unexpected end of binary RPC packet");
+        }
+        return readString(byteAt(bytes, offset++));
       }
       case 0xda:
         return readString(readUint16());
@@ -1610,29 +2004,34 @@ const decodeExactSlow = (bytes: Uint8Array): unknown => {
     }
   };
 
-  let parsed: unknown;
+  let parsed: Unpacked;
   try {
     parsed = read(0);
-    if (offset !== end) throw new TypeError("Trailing bytes in binary RPC packet");
-  } catch (cause) {
-    throw new TypeError("Malformed binary RPC packet", { cause });
+    if (offset !== end) {
+      throw new TypeError("Trailing bytes in binary RPC packet");
+    }
+  } catch (error) {
+    throw new TypeError("Malformed binary RPC packet", { cause: error });
   }
-  if (hasNonStringKey || !encodesTo(parsed, bytes)) throw new Noncanonical(parsed);
+  if (hasNonStringKey || !encodesTo(parsed, bytes)) {
+    throw new Noncanonical(parsed);
+  }
   return parsed;
 };
 
 const maxFramingSlack = 16;
 
-export const decodeBinary = (bytes: Uint8Array): unknown => {
+export const decodeBinary = (bytes: Uint8Array): Unpacked => {
   // Decoded byte fields retain the packet's backing store. Compact native subviews and
   // snapshot shared storage before decoding so a small frame cannot pin an oversized buffer,
   // while permitting tiny transport framing headers/trailers (<= 16 bytes) to decode zero-copy.
   const packet =
-    bytes.buffer instanceof ArrayBuffer &&
-    bytes.buffer.byteLength - bytes.byteLength <= maxFramingSlack
+    isArrayBuffer(bytes.buffer) && bytes.buffer.byteLength - bytes.byteLength <= maxFramingSlack
       ? plainView(bytes)
       : copyBytes(bytes);
   const fast = fastDecode(packet);
-  if (fast !== BAIL) return fast;
+  if (fast !== BAIL) {
+    return fast;
+  }
   return decodeExactSlow(packet);
 };

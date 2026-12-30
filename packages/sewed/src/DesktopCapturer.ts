@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import * as Binary from "./Binary.ts";
+import { Bytes } from "./Binary.ts";
 
 export const SourceType = Schema.Literals(["screen", "window"]);
 export type SourceType = typeof SourceType.Type;
@@ -17,8 +17,8 @@ export const Source = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   displayId: Schema.String,
-  thumbnail: Binary.Bytes,
-  icon: Schema.NullOr(Binary.Bytes),
+  thumbnail: Bytes,
+  icon: Schema.NullOr(Bytes),
 });
 export type Source = typeof Source.Type;
 

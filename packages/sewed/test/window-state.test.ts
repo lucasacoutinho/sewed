@@ -2,13 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Deferred, Effect, Layer, Schema, Stream } from "effect";
 import type { RpcGroup } from "effect/rpc";
-import * as Binding from "../src/PublicBinding.ts";
-import * as Capability from "../src/internal/CapabilityServe.ts";
+import {
+  to as bindingTo,
+  layer as bindingLayer,
+  slot as bindingSlot,
+} from "../src/PublicBinding.ts";
+import { serve, client as capabilityClient, withKey } from "../src/internal/CapabilityServe.ts";
+import type { Operations } from "../src/internal/CapabilityServe.ts";
 import { MainContext } from "../src/RuntimeContext.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
-import * as WindowControls from "../src/WindowControls.ts";
-import * as Controls from "../src/internal/WindowControls.ts";
+import { main } from "../src/Testing.ts";
+import { State, protocol as windowControlsProtocol, capability } from "../src/WindowControls.ts";
+import { native } from "../src/internal/WindowControls.ts";
+import type { Contents, Core } from "../src/internal/WindowControls.ts";
 
 const bounds = { x: 10, y: 20, width: 800, height: 600 };
 const state = {
@@ -34,14 +40,11 @@ const state = {
   kiosk: false,
 };
 
-test("window state carries the content area bounds", () => {
-  const decoded = Schema.decodeSync(WindowControls.State)(state);
+void test("window state carries the content area bounds", () => {
+  const decoded = Schema.decodeSync(State)(state);
   assert.deepEqual(decoded.contentBounds, state.contentBounds);
   const { contentBounds: _contentBounds, ...withoutContentBounds } = state;
-  assert.equal(
-    Schema.decodeUnknownExit(WindowControls.State)(withoutContentBounds)._tag,
-    "Failure",
-  );
+  assert.equal(Schema.decodeUnknownExit(State)(withoutContentBounds)._tag, "Failure");
 });
 
 // A window stands in for the one the capability is served for. `native` takes this structure, so
@@ -51,7 +54,7 @@ const searchResults = [
   { activeMatchOrdinal: 2, matches: 2, selectionArea: bounds, finalUpdate: true },
 ];
 
-const page = (calls: string[]): Controls.Contents<never> => ({
+const page = (calls: Array<string>): Contents<never> => ({
   zoom: Stream.make({ factor: 1 }),
   setZoom: (factor) =>
     Effect.sync(() => {
@@ -84,20 +87,23 @@ const page = (calls: string[]): Controls.Contents<never> => ({
   stopFind: () => Effect.void,
 });
 
+const closedError = () => new SewedError({ code: "Closed", message: "Window is closed" });
+
 const fakeWindow = (title: string, options: { readonly page?: boolean } = {}) => {
-  const calls: string[] = [];
+  const calls: Array<string> = [];
   let closed = false;
-  let current: WindowControls.State = { ...state, title };
-  const closedError = () => new SewedError({ code: "Closed", message: "Window is closed" });
+  let current: State = { ...state, title };
   const command = (name: string, apply: () => void = () => {}) =>
     Effect.suspend(() => {
-      if (closed) return Effect.fail(closedError());
+      if (closed) {
+        return Effect.fail(closedError());
+      }
       calls.push(name);
       apply();
       return Effect.void;
     });
   const contents = options.page === false ? undefined : page(calls);
-  const core: Controls.Core<never> = {
+  const core: Core<never> = {
     show: command("show"),
     showInactive: command("showInactive"),
     hide: command("hide"),
@@ -129,7 +135,7 @@ const fakeWindow = (title: string, options: { readonly page?: boolean } = {}) =>
         closed ? Effect.fail(closedError()) : Effect.succeed(Stream.make(current)),
       ),
     ),
-    ...(contents === undefined ? {} : { webContents: contents }),
+    ...(contents === undefined ? null : { webContents: contents }),
   };
   return {
     core,
@@ -140,40 +146,37 @@ const fakeWindow = (title: string, options: { readonly page?: boolean } = {}) =>
   };
 };
 
-type Client = Capability.Operations<RpcGroup.Rpcs<typeof WindowControls.protocol>>;
+type Client = Operations<RpcGroup.Rpcs<typeof windowControlsProtocol>>;
 
 /** Serves one window's capability and reaches it the way a bound renderer does. */
 const withClient = <A, E>(
-  window: Controls.Core<never>,
+  window: Core<never>,
   use: (controls: Client) => Effect.Effect<A, E, never>,
 ) =>
   Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
-        const owner = yield* Capability.serve(WindowControls.capability);
-        const bound = Binding.to(WindowControls.capability.slot, owner);
+        const owner = yield* serve(capability);
+        const bound = bindingTo(capability.slot, owner);
         return yield* Effect.gen(function* () {
-          const controls = yield* WindowControls.capability;
+          const controls = yield* capability;
           return yield* use(controls);
         }).pipe(
-          Effect.provide(
-            Layer.provideMerge(
-              Capability.client(WindowControls.capability),
-              Binding.layer([bound]),
-            ),
-          ),
+          Effect.provide(Layer.provideMerge(capabilityClient(capability), bindingLayer([bound]))),
         );
-      }).pipe(Effect.provide(Layer.provideMerge(Controls.native(window), Testing.main))),
+      }).pipe(Effect.provide(Layer.provideMerge(native(window), main))),
     ),
   );
 
 const codeOf = (exit: { readonly _tag: string; readonly cause?: Cause.Cause<unknown> }) => {
-  if (exit._tag !== "Failure" || exit.cause === undefined) return undefined;
+  if (exit._tag !== "Failure" || exit.cause === undefined) {
+    return undefined;
+  }
   const error = Cause.squash(exit.cause);
   return error instanceof SewedError ? error.code : undefined;
 };
 
-test("a served window capability drives the window it was built for", async () => {
+void test("a served window capability drives the window it was built for", async () => {
   const window = fakeWindow("First");
   const exit = await withClient(window.core, (controls) =>
     Effect.gen(function* () {
@@ -187,11 +190,13 @@ test("a served window capability drives the window it was built for", async () =
     }),
   );
   assert.equal(exit._tag, "Success");
-  if (exit._tag === "Success") assert.deepEqual(exit.value, ["Renamed", "Renamed"]);
+  if (exit._tag === "Success") {
+    assert.deepEqual(exit.value, ["Renamed", "Renamed"]);
+  }
   assert.deepEqual(window.calls, ["show", "setTitle:Renamed", "setBounds:640", "maximize"]);
 });
 
-test("setSimpleFullScreen reaches the handle through the controls protocol and its state reflects it", async () => {
+void test("setSimpleFullScreen reaches the handle through the controls protocol and its state reflects it", async () => {
   const window = fakeWindow("First");
   const exit = await withClient(window.core, (controls) =>
     Effect.gen(function* () {
@@ -201,35 +206,32 @@ test("setSimpleFullScreen reaches the handle through the controls protocol and i
     }),
   );
   assert.equal(exit._tag, "Success");
-  if (exit._tag === "Success") assert.equal(exit.value, true);
+  if (exit._tag === "Success") {
+    assert.equal(exit.value, true);
+  }
   assert.deepEqual(window.calls, ["setSimpleFullScreen:true"]);
 });
 
-test("a non-boolean simpleFullScreen payload is refused before it reaches the handle", async () => {
+void test("a non-boolean simpleFullScreen payload is refused before it reaches the handle", async () => {
   const window = fakeWindow("First");
   const exit = await withClient(window.core, (controls) =>
-    // Bypasses the typed payload the same way the file's other refusal pins do: the RPC transport
-    // boundary is what refuses this, not TypeScript.
-    controls.setSimpleFullScreen({ simpleFullScreen: "true" } as never),
+    // @ts-expect-error The RPC boundary must reject string booleans from JavaScript too.
+    controls.setSimpleFullScreen({ simpleFullScreen: "true" }),
   );
   assert.equal(codeOf(exit), "Protocol");
   assert.deepEqual(window.calls, []);
 });
 
-test("two windows are two owners, and each client drives only its own", async () => {
+void test("two windows are two owners, and each client drives only its own", async () => {
   const first = fakeWindow("First");
   const second = fakeWindow("Second");
   const owners = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const one = yield* Capability.serve(WindowControls.capability).pipe(
-          Effect.provide(Controls.native(first.core)),
-        );
-        const two = yield* Capability.serve(WindowControls.capability).pipe(
-          Effect.provide(Controls.native(second.core)),
-        );
+        const one = yield* serve(capability).pipe(Effect.provide(native(first.core)));
+        const two = yield* serve(capability).pipe(Effect.provide(native(second.core)));
         return [one.id, two.id] as const;
-      }).pipe(Effect.provide(Testing.main)),
+      }).pipe(Effect.provide(main)),
     ),
   );
   assert.notEqual(owners[0], owners[1]);
@@ -239,7 +241,7 @@ test("two windows are two owners, and each client drives only its own", async ()
   assert.deepEqual(second.calls, ["maximize"]);
 });
 
-test("a closed window's client fails with Closed", async () => {
+void test("a closed window's client fails with Closed", async () => {
   const window = fakeWindow("First");
   window.close();
   assert.equal(codeOf(await withClient(window.core, (controls) => controls.show())), "Closed");
@@ -251,7 +253,7 @@ test("a closed window's client fails with Closed", async () => {
   assert.deepEqual(window.calls, []);
 });
 
-test("a window with no web contents fails its page operations inside their own result", async () => {
+void test("a window with no web contents fails its page operations inside their own result", async () => {
   const window = fakeWindow("First", { page: false });
   assert.equal(
     codeOf(await withClient(window.core, (controls) => controls.setZoom({ factor: 1.5 }))),
@@ -278,7 +280,7 @@ test("a window with no web contents fails its page operations inside their own r
   );
 });
 
-test("the page operations reach the window's web contents", async () => {
+void test("the page operations reach the window's web contents", async () => {
   const window = fakeWindow("First");
   const exit = await withClient(window.core, (controls) =>
     Effect.gen(function* () {
@@ -310,50 +312,44 @@ test("the page operations reach the window's web contents", async () => {
 // windows at once binds each served owner to its own slot over that same protocol; `Binding.to`
 // compares protocols, not slot keys, so the capability's own slot is a convenience, not the only
 // target. This is the workaround the documentation describes.
-test("one capability key serves two owners through distinct slots in one binding list", async () => {
+void test("one capability key serves two owners through distinct slots in one binding list", async () => {
   const first = fakeWindow("First");
   const second = fakeWindow("Second");
-  const A = Binding.slot("first-window", WindowControls.protocol);
-  const B = Binding.slot("second-window", WindowControls.protocol);
+  const A = bindingSlot("first-window", windowControlsProtocol);
+  const B = bindingSlot("second-window", windowControlsProtocol);
   const exit = await Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
-        const one = yield* Capability.serve(WindowControls.capability).pipe(
-          Effect.provide(Controls.native(first.core)),
-        );
-        const two = yield* Capability.serve(WindowControls.capability).pipe(
-          Effect.provide(Controls.native(second.core)),
-        );
+        const one = yield* serve(capability).pipe(Effect.provide(native(first.core)));
+        const two = yield* serve(capability).pipe(Effect.provide(native(second.core)));
         return yield* Effect.gen(function* () {
           const a = yield* A();
           const b = yield* B();
           yield* a.minimize();
           yield* b.maximize();
           return [(yield* a.current()).title, (yield* b.current()).title] as const;
-        }).pipe(Effect.provide(Binding.layer([Binding.to(A, one), Binding.to(B, two)])));
-      }).pipe(Effect.provide(Testing.main)),
+        }).pipe(Effect.provide(bindingLayer([bindingTo(A, one), bindingTo(B, two)])));
+      }).pipe(Effect.provide(main)),
     ),
   );
   assert.equal(exit._tag, "Success");
-  if (exit._tag === "Success") assert.deepEqual(exit.value, ["First", "Second"]);
+  if (exit._tag === "Success") {
+    assert.deepEqual(exit.value, ["First", "Second"]);
+  }
   assert.deepEqual(first.calls, ["minimize"]);
   assert.deepEqual(second.calls, ["maximize"]);
 });
 
-test("Capability.withKey binds two windows using Capability.client without dropping to raw slots", async () => {
+void test("Capability.withKey binds two windows using Capability.client without dropping to raw slots", async () => {
   const first = fakeWindow("Alpha");
   const second = fakeWindow("Beta");
-  const First = Capability.withKey(WindowControls.capability, "first-window-cap");
-  const Second = Capability.withKey(WindowControls.capability, "second-window-cap");
+  const First = withKey(capability, "first-window-cap");
+  const Second = withKey(capability, "second-window-cap");
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const one = yield* Capability.serve(WindowControls.capability).pipe(
-          Effect.provide(Controls.native(first.core)),
-        );
-        const two = yield* Capability.serve(WindowControls.capability).pipe(
-          Effect.provide(Controls.native(second.core)),
-        );
+        const one = yield* serve(capability).pipe(Effect.provide(native(first.core)));
+        const two = yield* serve(capability).pipe(Effect.provide(native(second.core)));
         return yield* Effect.gen(function* () {
           const a = yield* First;
           const b = yield* Second;
@@ -361,33 +357,31 @@ test("Capability.withKey binds two windows using Capability.client without dropp
         }).pipe(
           Effect.provide(
             Layer.provideMerge(
-              Layer.mergeAll(Capability.client(First), Capability.client(Second)),
-              Binding.layer([Binding.to(First.slot, one), Binding.to(Second.slot, two)]),
+              Layer.mergeAll(capabilityClient(First), capabilityClient(Second)),
+              bindingLayer([bindingTo(First.slot, one), bindingTo(Second.slot, two)]),
             ),
           ),
         );
-      }).pipe(Effect.provide(Testing.main)),
+      }).pipe(Effect.provide(main)),
     ),
   );
   assert.deepEqual(result, ["Alpha", "Beta"]);
 });
 
-test("closing a window closes its served WindowControls owner automatically", async () => {
+void test("closing a window closes its served WindowControls owner automatically", async () => {
   const closed = Deferred.makeUnsafe<void>();
   const window = fakeWindow("Owned");
-  const core: Controls.Core<MainContext> = {
+  const core: Core<MainContext> = {
     ...window.core,
     awaitClosed: Effect.andThen(MainContext, Deferred.await(closed)),
   };
   const exit = await Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
-        const owner = yield* Capability.serve(WindowControls.capability).pipe(
-          Effect.provide(Controls.native(core)),
-        );
-        const bound = Binding.to(WindowControls.capability.slot, owner);
+        const owner = yield* serve(capability).pipe(Effect.provide(native(core)));
+        const bound = bindingTo(capability.slot, owner);
         return yield* Effect.gen(function* () {
-          const controls = yield* WindowControls.capability;
+          const controls = yield* capability;
           assert.equal((yield* controls.current()).title, "Owned");
           // Close the window through its close signal without touching the handler's own closed flag.
           Deferred.doneUnsafe(closed, Effect.void);
@@ -396,12 +390,12 @@ test("closing a window closes its served WindowControls owner automatically", as
         }).pipe(
           Effect.provide(
             Layer.provideMerge(
-              Capability.client(WindowControls.capability, { connection: "per-call" }),
-              Binding.layer([bound]),
+              capabilityClient(capability, { connection: "per-call" }),
+              bindingLayer([bound]),
             ),
           ),
         );
-      }).pipe(Effect.provide(Testing.main)),
+      }).pipe(Effect.provide(main)),
     ),
   );
   assert.equal(codeOf(exit), "Closed");

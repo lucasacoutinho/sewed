@@ -1,5 +1,6 @@
 import type { Array as Arr, Cause, Effect, Layer, Scope } from "effect";
-import { type McpProtocol, type McpServer, McpTest } from "effect/ai";
+import { McpTest } from "effect/ai";
+import type { McpProtocol, McpServer } from "effect/ai";
 import { defaultProtocols } from "./Http.ts";
 
 export {
@@ -71,15 +72,22 @@ export const testClient = <
 ): Effect.Effect<
   McpTest.Client,
   Cause.IllegalArgumentError | RE,
-  Scope.Scope | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
-> =>
-  McpTest.makeClient(registrations, {
-    protocols: (options.protocols ?? defaultProtocols) as Protocols,
-    ...(options.name === undefined ? {} : { name: options.name }),
-    ...(options.version === undefined ? {} : { version: options.version }),
-    ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
-  }) as Effect.Effect<
-    McpTest.Client,
-    Cause.IllegalArgumentError | RE,
-    Scope.Scope | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
-  >;
+  | Scope.Scope
+  | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
+  | McpServer.McpRequest.From<
+      "Requires",
+      Exclude<
+        McpServer.McpRequest.Only<"Requires", RR>,
+        McpServer.ProvidedServices<Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>>
+      >
+    >
+> => {
+  const protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter> =
+    options.protocols ?? defaultProtocols;
+  return McpTest.makeClient(registrations, {
+    protocols,
+    ...(options.name === undefined ? null : { name: options.name }),
+    ...(options.version === undefined ? null : { version: options.version }),
+    ...(options.instructions === undefined ? null : { instructions: options.instructions }),
+  });
+};

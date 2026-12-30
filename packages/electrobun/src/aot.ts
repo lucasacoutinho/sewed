@@ -45,9 +45,9 @@ export interface AotWindowsOptions {
 
 export interface AotTrimOptions {
   /** Keep specific features/builtins that `--trim` would otherwise strip. */
-  readonly allow?: readonly string[];
+  readonly allow?: ReadonlyArray<string>;
   /** Explicitly strip specific features/builtins under `--trim`. */
-  readonly remove?: readonly string[];
+  readonly remove?: ReadonlyArray<string>;
   /** Restrict bundled ICU/Intl locales (e.g. `"en"` or `"en,pt-BR"`). */
   readonly locales?: string;
 }
@@ -71,7 +71,7 @@ export interface AotBundleOptions extends AotProjectOptions {
   /** Remove the updater and uninstaller if you distribute updates yourself. */
   readonly pruneUpdaterTools?: boolean;
   /** Files to remove from `Resources/app/bun/` after compilation. */
-  readonly pruneBundleAssets?: readonly string[];
+  readonly pruneBundleAssets?: ReadonlyArray<string>;
   /** Minify bundled code. Defaults to true. */
   readonly minify?: boolean;
   /** Set Bun's bytecode depth for the main module or worker and utility bytecode. */
@@ -99,7 +99,7 @@ export interface AotLauncherOptions extends AotBundleOptions {
 
 export interface AotCompileOptions extends AotLauncherOptions {
   /** Startup profiles from `recordBytecodeOrder` for Bun's bytecode layout. */
-  readonly bytecodeOrder?: readonly string[];
+  readonly bytecodeOrder?: ReadonlyArray<string>;
   /** Startup JIT multiplier. Sewed restores the default policy after startup. */
   readonly jitPolicy?: number;
 }
@@ -108,11 +108,11 @@ export interface AotNativeOptions extends AotLauncherOptions {
   /** Trim the native binary, optionally specifying features and locales. */
   readonly trim?: boolean | AotTrimOptions;
   /** Profile files for native code layout. */
-  readonly aotOrder?: readonly string[];
+  readonly aotOrder?: ReadonlyArray<string>;
   /** Record native startup order. */
   readonly aotRecordOrder?: boolean;
   /** Enable specific Bun native compiler hardening passes. */
-  readonly aotHarden?: readonly AotHardenOption[];
+  readonly aotHarden?: ReadonlyArray<AotHardenOption>;
   /** Request compiler diagnostics with `--explain`. */
   readonly explain?: boolean | AotExplainMode;
   /** Block code generation with `eval` and `new Function`. */
@@ -186,13 +186,26 @@ export interface AotBuildResult {
   readonly appDir: string;
   readonly outputPath: string;
   readonly outputBytes: number;
-  readonly compiledAssets: readonly string[];
-  readonly prunedFiles: readonly string[];
+  readonly compiledAssets: ReadonlyArray<string>;
+  readonly prunedFiles: ReadonlyArray<string>;
 }
 
+type DevkitExportValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<DevkitExportValue>
+  | { readonly [key: string]: DevkitExportValue | undefined };
+
 interface DevkitManifest {
-  readonly exports?: Record<string, unknown>;
+  readonly exports?: Readonly<Record<string, DevkitExportValue | undefined>>;
 }
+
+const isDevkitExportMap = (
+  value: unknown,
+): value is Readonly<Record<string, DevkitExportValue | undefined>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isWithin = (root: string, candidate: string): boolean => {
   const rel = relative(root, candidate);
@@ -242,16 +255,21 @@ const readDevkitPaths = (devkitRoot: string): Record<string, readonly [string]> 
   const absoluteRoot = resolve(devkitRoot);
   const apiRoot = resolve(absoluteRoot, "api");
   const manifestPath = resolve(absoluteRoot, "package.json");
-  let manifest: DevkitManifest;
+  let rawManifest: unknown;
   try {
-    manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as DevkitManifest;
-  } catch (cause) {
+    rawManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (error) {
     throw new Error(
       `Electrobun devkit not found at ${absoluteRoot}; run \`npx electrobun prepare\` before building AOT`,
-      { cause },
+      { cause: error },
     );
   }
-  if (!manifest.exports || Array.isArray(manifest.exports)) {
+  const exportsField =
+    typeof rawManifest === "object" && rawManifest !== null && "exports" in rawManifest
+      ? rawManifest.exports
+      : undefined;
+  const manifest: DevkitManifest = isDevkitExportMap(exportsField) ? { exports: exportsField } : {};
+  if (!manifest.exports) {
     throw new Error(`Electrobun devkit has no export map at ${manifestPath}`);
   }
   const paths: Record<string, readonly [string]> = {};
@@ -455,7 +473,7 @@ const explainArgs = (explain: CheckAotOptions["explain"]) =>
 
 const runBunBuild = (
   bunBinary: string,
-  args: readonly string[],
+  args: ReadonlyArray<string>,
   cwd: string,
   mode?: AotMode,
 ): void => {
@@ -494,7 +512,7 @@ export const buildStandaloneCompileArgs = (params: {
   readonly options: AotBuildOptions;
   readonly cwd: string;
   readonly platform?: NodeJS.Platform;
-}): readonly string[] => {
+}): ReadonlyArray<string> => {
   const {
     mode,
     bunBinary,
@@ -507,7 +525,7 @@ export const buildStandaloneCompileArgs = (params: {
     platform = process.platform,
   } = params;
   const minify = options.minify ?? true;
-  const args: string[] = ["build", "--compile", "--format=esm"];
+  const args: Array<string> = ["build", "--compile", "--format=esm"];
   if (mode === "native") {
     args.push("--aot");
   } else {
@@ -516,14 +534,24 @@ export const buildStandaloneCompileArgs = (params: {
       args.push(`--bytecode-depth=${options.bytecodeDepth}`);
     }
   }
-  if (minify) args.push("--minify");
+  if (minify) {
+    args.push("--minify");
+  }
   if (options.deprecatedNamespaceSetters !== true) {
     args.push("--no-deprecated-namespace-object-setters");
   }
-  if (options.autoloadDotenv !== true) args.push("--no-compile-autoload-dotenv");
-  if (options.autoloadBunfig !== true) args.push("--no-compile-autoload-bunfig");
-  if (options.autoloadTsconfig === true) args.push("--compile-autoload-tsconfig");
-  if (options.autoloadPackageJson === true) args.push("--compile-autoload-package-json");
+  if (options.autoloadDotenv !== true) {
+    args.push("--no-compile-autoload-dotenv");
+  }
+  if (options.autoloadBunfig !== true) {
+    args.push("--no-compile-autoload-bunfig");
+  }
+  if (options.autoloadTsconfig === true) {
+    args.push("--compile-autoload-tsconfig");
+  }
+  if (options.autoloadPackageJson === true) {
+    args.push("--compile-autoload-package-json");
+  }
   args.push(`--compile-executable-path=${bunBinary}`, `--tsconfig-override=${tsconfigPath}`);
 
   if (mode === "compile") {
@@ -649,7 +677,9 @@ export const recordBytecodeOrder = (
   }
   const content = readFileSync(outputPath, "utf8");
   const lines = content.split("\n").filter((line) => line.trim() !== "");
-  const entries = lines.length > 0 && /^v\d+$/i.test(lines[0]!) ? lines.length - 1 : lines.length;
+  const firstLine = lines[0];
+  const entries =
+    firstLine !== undefined && /^v\d+$/i.test(firstLine) ? lines.length - 1 : lines.length;
   return {
     outputPath,
     bytes: statSync(outputPath).size,
@@ -669,7 +699,9 @@ const resolveProject = (options: AotProjectOptions) => {
 
 const resolveBun = (cwd: string, bunPath: string | undefined, layout?: BundleLayout) => {
   const binary = bunPath === undefined ? layout?.bundledBun : resolve(cwd, bunPath);
-  if (binary === undefined) return "bun";
+  if (binary === undefined) {
+    return "bun";
+  }
   if (!existsSync(binary)) {
     throw new Error(
       `Bun binary not found at ${binary}; pass bunPath or build the Electrobun app bundle first`,
@@ -696,7 +728,7 @@ export function checkAot(
   const bunBinary = resolveBun(cwd, options.bunPath, layout);
   const staging = mkdtempSync(join(tmpdir(), "sewed-electrobun-aot-check-"));
   try {
-    const args: string[] = ["check", "--aot"];
+    const args: Array<string> = ["check", "--aot"];
     if (existsSync(join(devkitDir, "package.json"))) {
       const tsconfigPath = join(staging, "tsconfig.aot.json");
       writeFileSync(
@@ -766,11 +798,13 @@ export function buildAot(
   const bunBinary = resolveBun(cwd, options.bunPath, layout);
   const devkitPaths = readDevkitPaths(devkitDir);
   const minify = options.minify ?? true;
-  const compiledAssets: string[] = [];
-  const prunedFiles: string[] = [];
+  const compiledAssets: Array<string> = [];
+  const prunedFiles: Array<string> = [];
 
   const prunePath = (file: string, protectedPath?: string): void => {
-    if (protectedPath !== undefined && resolve(file) === resolve(protectedPath)) return;
+    if (protectedPath !== undefined && resolve(file) === resolve(protectedPath)) {
+      return;
+    }
     if (existsSync(file)) {
       rmSync(file, { force: true });
       prunedFiles.push(file);
@@ -801,8 +835,10 @@ export function buildAot(
     const tsconfigPath = join(staging, "tsconfig.aot.json");
     writeFileSync(tsconfigPath, JSON.stringify(buildAotTsconfig(devkitPaths), null, 2));
 
-    const commonBytecodeFlags: string[] = ["--bytecode"];
-    if (minify) commonBytecodeFlags.push("--minify");
+    const commonBytecodeFlags: Array<string> = ["--bytecode"];
+    if (minify) {
+      commonBytecodeFlags.push("--minify");
+    }
     if (options.deprecatedNamespaceSetters !== true) {
       commonBytecodeFlags.push("--no-deprecated-namespace-object-setters");
     }
@@ -813,7 +849,9 @@ export function buildAot(
     mkdirSync(layout.bunDir, { recursive: true });
 
     const compileSidecar = (entries: Readonly<Record<string, string>> | undefined) => {
-      if (entries === undefined) return;
+      if (entries === undefined) {
+        return;
+      }
       for (const [assetName, sourcePath] of Object.entries(entries)) {
         const cleanName = safeAssetName(assetName);
         const resolvedSource = resolve(cwd, sourcePath);
@@ -890,7 +928,9 @@ export function buildAot(
     const outputPath = join(layout.binDir, binaryName);
     mkdirSync(layout.binDir, { recursive: true });
     writeFileSync(outputPath, readFileSync(tempOut));
-    if (process.platform !== "win32") chmodSync(outputPath, 0o755);
+    if (process.platform !== "win32") {
+      chmodSync(outputPath, 0o755);
+    }
 
     if (options.pruneInterpreter ?? !requiresBun) {
       const toRemove = [

@@ -33,20 +33,27 @@ const files = new Map([
 /** @param {string} guide @param {string} consumer */
 export const materializeWalkthrough = (guide, consumer) => {
   const expected = files.get(basename(guide));
-  if (expected === undefined) throw new Error(`Unsupported application walkthrough ${guide}`);
+  if (expected === undefined) {
+    throw new Error(`Unsupported application walkthrough ${guide}`);
+  }
   const markdown = readFileSync(guide, "utf8").replaceAll("\r\n", "\n");
   /** @type {Map<string, string>} */
   const sources = new Map();
   for (const match of markdown.matchAll(/^```(?:ts|tsx) title="([^"]+)"\n([\s\S]*?)^```$/gm)) {
     const file = match[1];
     const source = match[2];
-    if (file === undefined || source === undefined || !expected.has(file))
+    if (file === undefined || source === undefined || !expected.has(file)) {
       throw new Error(`${guide}: unexpected walkthrough file ${file}`);
-    if (sources.has(file)) throw new Error(`${guide}: duplicate walkthrough file ${file}`);
+    }
+    if (sources.has(file)) {
+      throw new Error(`${guide}: duplicate walkthrough file ${file}`);
+    }
     sources.set(file, source);
   }
   for (const file of expected) {
-    if (!sources.has(file)) throw new Error(`${guide}: missing walkthrough file ${file}`);
+    if (!sources.has(file)) {
+      throw new Error(`${guide}: missing walkthrough file ${file}`);
+    }
   }
   for (const [file, source] of sources) {
     const target = join(consumer, file);

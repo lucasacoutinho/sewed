@@ -16,7 +16,9 @@ export const mainBridge = (
     {
       surfaceId: contents.id,
       onPacket: (packet) => {
-        if (!contents.isDestroyed()) contents.send("sewed:packet", packet);
+        if (!contents.isDestroyed()) {
+          contents.send("sewed:packet", packet);
+        }
       },
     },
     parent,
@@ -33,16 +35,18 @@ export const mainBridge = (
     senderMainFrame(event) === undefined ? undefined : token;
   ipc.handle("sewed:hello", (event) => {
     const frame = senderMainFrame(event);
-    if (frame === undefined)
+    if (frame === undefined) {
       throw new SewedError({ code: "Protocol", message: "Unbound renderer document" });
+    }
     return bridge.hello(frame.url);
   });
   ipc.handle("sewed:observe", (event, token: unknown, batch: unknown) =>
     bridge.observe(checkedToken(event, token), batch, () => contents.getOSProcessId()),
   );
   ipc.handle("sewed:open", (event, token: unknown, key: unknown, id: unknown) =>
-    bridge.open(checkedToken(event, token), key, id, (factory, closeConnection, isCurrent) =>
-      Effect.gen(function* () {
+    bridge.open(checkedToken(event, token), key, id, (factory, closeConnection, isCurrent) => {
+      const disconnected = () => closeConnection();
+      return Effect.gen(function* () {
         const channel = new MessageChannelMain();
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
@@ -50,7 +54,6 @@ export const mainBridge = (
             channel.port2.close();
           }),
         );
-        const disconnected = () => closeConnection();
         channel.port1.on("close", disconnected);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
@@ -88,8 +91,8 @@ export const mainBridge = (
         }
         return (session: string, connection: string) =>
           contents.postMessage("sewed:port", { session, connection }, [channel.port2]);
-      }),
-    ),
+      });
+    }),
   );
   ipc.on("sewed:close", (event, token: unknown, id: unknown) =>
     bridge.closeConnection(checkedToken(event, token), id),
@@ -103,10 +106,14 @@ export const mainBridge = (
     inPlace: boolean,
     mainFrame: boolean,
   ) => {
-    if (mainFrame && !inPlace) bridge.dispose("navigation");
+    if (mainFrame && !inPlace) {
+      bridge.dispose("navigation");
+    }
   };
   const inPageNavigation = (_event: Electron.Event, url: string, mainFrame: boolean) => {
-    if (mainFrame) bridge.navigated(true, url);
+    if (mainFrame) {
+      bridge.navigated(true, url);
+    }
   };
   const gone = () => bridge.dispose("renderer-gone");
   const destroyed = () => bridge.dispose("scope-closed");
@@ -114,6 +121,7 @@ export const mainBridge = (
   contents.on("did-navigate-in-page", inPageNavigation);
   contents.on("render-process-gone", gone);
   contents.on("destroyed", destroyed);
+  const removeObservations = () => ipc.removeHandler("sewed:observe");
   Effect.runSync(
     Scope.addFinalizer(
       parent,
@@ -123,12 +131,18 @@ export const mainBridge = (
         contents.off("did-navigate-in-page", inPageNavigation);
         contents.off("render-process-gone", gone);
         contents.off("destroyed", destroyed);
-        for (const channel of ["sewed:hello", "sewed:open"]) ipc.removeHandler(channel);
+        for (const channel of ["sewed:hello", "sewed:open"]) {
+          ipc.removeHandler(channel);
+        }
         // A closing document may still have one diagnostic batch in flight.
-        const removeObservations = () => ipc.removeHandler("sewed:observe");
-        if (contents.isDestroyed()) removeObservations();
-        else contents.once("destroyed", removeObservations);
-        for (const channel of ["sewed:close", "sewed:disconnect"]) ipc.removeAllListeners(channel);
+        if (contents.isDestroyed()) {
+          removeObservations();
+        } else {
+          contents.once("destroyed", removeObservations);
+        }
+        for (const channel of ["sewed:close", "sewed:disconnect"]) {
+          ipc.removeAllListeners(channel);
+        }
       }),
     ),
   );

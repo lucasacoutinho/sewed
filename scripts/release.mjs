@@ -14,21 +14,23 @@ const packagesDir = path.join(root, "packages");
 const template = path.join(packagesDir, "create", "template", "package.json");
 /** @typedef {import("./internal/package-manifest.mjs").DependencyManifest} DependencyManifest */
 
+/** @param {string | undefined} part */
+const identifiers = (part) => (part === undefined ? [] : part.split("."));
+
 /** @param {string} version */
 const requireVersion = (version) => {
   const match =
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/.exec(
       version,
     );
-  /** @param {string | undefined} part */
-  const identifiers = (part) => (part === undefined ? [] : part.split("."));
   if (
     match === null ||
     match[0] !== version ||
     identifiers(match[4]).some((part) => part === "" || /^0\d+$/.test(part)) ||
     identifiers(match[5]).some((part) => part === "")
-  )
+  ) {
     throw new Error(`Not a semantic version: ${version}`);
+  }
 };
 
 const usage = "Usage: release.mjs <check | version <semver> | effect <semver> | pack [dir]>";
@@ -38,7 +40,9 @@ const usage = "Usage: release.mjs <check | version <semver> | effect <semver> | 
  */
 const parse = (args) => {
   const [command, argument] = args;
-  if (command === "check" && args.length === 1) return { kind: "check" };
+  if (command === "check" && args.length === 1) {
+    return { kind: "check" };
+  }
   if (
     (command === "version" || command === "effect") &&
     args.length === 2 &&
@@ -47,8 +51,9 @@ const parse = (args) => {
     requireVersion(argument);
     return { kind: command, version: argument };
   }
-  if (command === "pack" && (args.length === 1 || args.length === 2))
+  if (command === "pack" && (args.length === 1 || args.length === 2)) {
     return { kind: "pack", destination: argument ?? ".artifacts" };
+  }
   console.error(usage);
   process.exit(2);
 };
@@ -66,7 +71,9 @@ for (const { file, pkg } of manifests) {
   }
 }
 const names = new Set(manifests.map(({ pkg }) => pkg.name));
-if (names.size !== manifests.length) throw new Error("Workspace package names must be unique");
+if (names.size !== manifests.length) {
+  throw new Error("Workspace package names must be unique");
+}
 const scaffold = { file: template, pkg: readDependencies(template) };
 
 /** @param {string} range */
@@ -74,7 +81,9 @@ const isWorkspaceRange = (range) => range.startsWith("workspace:");
 
 /** Tracked files, written in place: `git checkout` is the way back from a partial update. @param {Iterable<readonly [string, DependencyManifest]>} updates */
 const writeManifests = (updates) => {
-  for (const [file, pkg] of updates) writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+  for (const [file, pkg] of updates) {
+    writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+  }
 };
 
 /** Every literal pin of a workspace package, wherever it appears. */
@@ -82,7 +91,9 @@ const siblingPins = function* () {
   for (const { file, pkg } of manifests) {
     for (const field of dependencyFields) {
       for (const [name, range] of Object.entries(pkg[field] ?? {})) {
-        if (names.has(name) && !isWorkspaceRange(range)) yield { file, name, range };
+        if (names.has(name) && !isWorkspaceRange(range)) {
+          yield { file, name, range };
+        }
       }
     }
   }
@@ -93,8 +104,9 @@ const effectPins = function* () {
     for (const field of dependencyFields) {
       const dependencies = pkg[field];
       const range = dependencies?.effect;
-      if (dependencies !== undefined && range !== undefined)
+      if (dependencies !== undefined && range !== undefined) {
         yield { file, pkg, dependencies, range };
+      }
     }
   }
 };
@@ -109,8 +121,11 @@ const emitted = [".d.ts.map", ".js.map", ".d.ts", ".js"];
 const filesUnder = function* (directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
-    if (entry.isDirectory()) yield* filesUnder(file);
-    else yield file;
+    if (entry.isDirectory()) {
+      yield* filesUnder(file);
+    } else {
+      yield file;
+    }
   }
 };
 
@@ -123,12 +138,18 @@ const orphanedOutputs = function* () {
     const package_ = path.dirname(file);
     const lib = path.join(package_, "lib");
     const src = path.join(package_, "src");
-    if (!existsSync(lib) || !statSync(lib).isDirectory()) continue;
+    if (!existsSync(lib) || !statSync(lib).isDirectory()) {
+      continue;
+    }
     for (const output of filesUnder(lib)) {
       const suffix = emitted.find((candidate) => output.endsWith(candidate));
-      if (suffix === undefined) continue;
+      if (suffix === undefined) {
+        continue;
+      }
       const stem = path.join(src, path.relative(lib, output).slice(0, -suffix.length));
-      if (!existsSync(`${stem}.ts`) && !existsSync(`${stem}.tsx`)) yield output;
+      if (!existsSync(`${stem}.ts`) && !existsSync(`${stem}.tsx`)) {
+        yield output;
+      }
     }
   }
 };
@@ -165,8 +186,9 @@ const missingPublicArtifacts = function* () {
   for (const { file, pkg } of manifests) {
     for (const target of new Set([...targets(pkg.exports), ...targets(pkg.bin)])) {
       const artifact = path.resolve(path.dirname(file), target);
-      if (!existsSync(artifact) || !statSync(artifact).isFile())
+      if (!existsSync(artifact) || !statSync(artifact).isFile()) {
         yield `${relative(artifact)} is missing (public export or executable of ${pkg.name})`;
+      }
     }
   }
 };
@@ -191,7 +213,9 @@ const check = ({ built = true } = {}) => {
     }
   }
   const effects = new Set([...effectPins()].map((pin) => pin.range));
-  for (const effect of effects) requireVersion(effect);
+  for (const effect of effects) {
+    requireVersion(effect);
+  }
   if (effects.size !== 1) {
     problems.push(`effect pins differ: ${[...effects].join(", ")}`);
   }
@@ -208,9 +232,13 @@ const setVersion = (version) => {
     pkg.version = version;
     for (const field of dependencyFields) {
       const dependencies = pkg[field];
-      if (dependencies === undefined) continue;
+      if (dependencies === undefined) {
+        continue;
+      }
       for (const [name, range] of Object.entries(dependencies)) {
-        if (names.has(name) && !isWorkspaceRange(range)) dependencies[name] = version;
+        if (names.has(name) && !isWorkspaceRange(range)) {
+          dependencies[name] = version;
+        }
       }
     }
   }
@@ -222,12 +250,15 @@ const setVersion = (version) => {
 const setEffect = (version) => {
   const search = spawnSync(
     "git",
-    ["grep", "-n", "-E", "4\\.0\\.0-rc\\.[0-9]+", "--", "README.md", "docs", "website/src"],
+    ["grep", "-n", "-E", String.raw`4\.0\.0-rc\.[0-9]+`, "--", "README.md", "docs", "website/src"],
     { cwd: root, encoding: "utf8" },
   );
-  if (search.error) throw search.error;
-  if (search.status !== 0 && search.status !== 1)
+  if (search.error) {
+    throw search.error;
+  }
+  if (search.status !== 0 && search.status !== 1) {
     throw new Error(`Could not inspect Effect version mentions: ${search.stderr}`);
+  }
   /** @type {Map<string, DependencyManifest>} */
   const changed = new Map();
   for (const pin of effectPins()) {
@@ -239,8 +270,9 @@ const setEffect = (version) => {
   const mentions = search.stdout
     .split("\n")
     .filter((line) => line !== "" && !line.includes(version));
-  if (mentions.length > 0)
+  if (mentions.length > 0) {
     console.log(`other release candidates mentioned:\n${mentions.join("\n")}`);
+  }
 };
 
 /** @param {string} destination */
@@ -262,8 +294,9 @@ const pack = async (destination) => {
       nodeOptions: { cwd: path.dirname(file) },
     });
     const artifact = stdout.trim().split("\n").pop();
-    if (artifact === undefined || artifact === "")
+    if (artifact === undefined || artifact === "") {
       throw new Error(`Packer returned no artifact for ${relative(file)}`);
+    }
     console.log(path.relative(root, artifact));
   }
 };

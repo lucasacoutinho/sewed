@@ -1,16 +1,15 @@
+import { Predicate, Cause, Deferred, Effect, Exit, Layer, Schema } from "effect";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Cause, Deferred, Effect, Exit, Layer, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import type { FromServerEncoded } from "effect/rpc/RpcMessage";
 import { Binary, Binding, Capability, SewedError } from "../src/index.ts";
 import { makeOwner } from "../src/Binding.ts";
-import { scopedConnection } from "../src/Runtime.ts";
-import { server } from "../src/Runtime.ts";
-import * as Testing from "../src/Testing.ts";
+import { scopedConnection, server } from "../src/Runtime.ts";
+import { main } from "../src/Testing.ts";
 import { answerBoundsOf } from "../src/internal/Bulk.ts";
 import { clientProtocol } from "../src/internal/ClientProtocol.ts";
-import * as PendingBytes from "../src/internal/PendingBytes.ts";
+import { make as pendingBytesMake } from "../src/internal/PendingBytes.ts";
 import {
   decodeClient,
   decodeServer,
@@ -18,9 +17,24 @@ import {
   maxMessageBytes,
   minPartBytes,
   pair,
-  type Connection,
 } from "../src/internal/Transport.ts";
+import type { Connection } from "../src/internal/Transport.ts";
 import { waitUntil } from "./wait.ts";
+
+const ingestPacket = (id: number) =>
+  encode(
+    {
+      _tag: "Request",
+      id,
+      tag: "ingest",
+      payload: { content: new Uint8Array(20 * 1024) },
+      headers: [],
+    },
+    "binary",
+  );
+
+const packet = (id: number, value: string) =>
+  encode({ _tag: "Request", id, tag: "hold", payload: { value }, headers: [] });
 
 const answerProtocol = Binary.protocol(
   RpcGroup.make(
@@ -50,12 +64,12 @@ const Budgeted = Capability.define("pendingBytesBudget", budgetedProtocol);
 const startAnswerClient = (maxPendingBytes: number) =>
   Effect.gen(function* () {
     const [client, owner] = pair();
-    const clientMessages: ReturnType<typeof decodeClient>[] = [];
+    const clientMessages: Array<ReturnType<typeof decodeClient>> = [];
     owner.subscribe(
       (message) => clientMessages.push(decodeClient(message, "binary")),
       () => {},
     );
-    const responses: unknown[] = [];
+    const responses: Array<unknown> = [];
     const transport = yield* clientProtocol(
       client,
       "binary",
@@ -82,7 +96,7 @@ const sendRead = (transport: Effect.Success<ReturnType<typeof clientProtocol>>, 
 const sendAnswerPart = (owner: Connection, requestId: number, bytes: Uint8Array, final: boolean) =>
   owner.send(encode({ _tag: "AnswerPart", requestId, bytes, final }, "binary"));
 
-const responseFor = (responses: readonly unknown[], id: number) =>
+const responseFor = (responses: ReadonlyArray<unknown>, id: number) =>
   responses.find((response) => {
     if (
       typeof response !== "object" ||
@@ -90,8 +104,9 @@ const responseFor = (responses: readonly unknown[], id: number) =>
       !("_tag" in response) ||
       response._tag !== "Exit" ||
       !("requestId" in response)
-    )
+    ) {
       return false;
+    }
     return response.requestId === id;
   });
 
@@ -101,16 +116,18 @@ const hasPendingAnswerLimit = (response: unknown) => {
 };
 
 const failureOf = (exit: Exit.Exit<unknown, unknown>): SewedError | undefined => {
-  if (Exit.isSuccess(exit)) return undefined;
+  if (Exit.isSuccess(exit)) {
+    return undefined;
+  }
   const error: unknown = Cause.squash(exit.cause);
   return error instanceof SewedError ? error : undefined;
 };
 
-const ackCount = (messages: readonly ReturnType<typeof decodeClient>[], requestId: number) =>
+const ackCount = (messages: ReadonlyArray<ReturnType<typeof decodeClient>>, requestId: number) =>
   messages.filter((message) => message._tag === "Ack" && message.requestId === requestId).length;
 
-test("failed growth preserves capacity and released reservations cannot spend it again", () => {
-  const budget = PendingBytes.make(100);
+void test("failed growth preserves capacity and released reservations cannot spend it again", () => {
+  const budget = pendingBytesMake(100);
   const first = budget.reserve(40);
   const second = budget.reserve(20);
   assert.ok(first !== undefined && second !== undefined);
@@ -128,7 +145,7 @@ test("failed growth preserves capacity and released reservations cannot spend it
   assert.ok(budget.reserve(100) !== undefined);
 });
 
-test("one owner budgets partial and queued requests across clients and releases their reservations", async () => {
+void test("one owner budgets partial and queued requests across clients and releases their reservations", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -162,26 +179,16 @@ test("one owner budgets partial and queued requests across clients and releases 
         );
         const peer = () => {
           const [client, accepted] = pair();
-          const responses: ReturnType<typeof decodeServer>[] = [];
+          const responses: Array<ReturnType<typeof decodeServer>> = [];
           client.subscribe(
             (wire) => responses.push(decodeServer(wire, "binary")),
             () => {},
           );
           runtime.accept(accepted);
-          const packet = (id: number) =>
-            encode(
-              {
-                _tag: "Request",
-                id,
-                tag: "ingest",
-                payload: { content: new Uint8Array(20 * 1024) },
-                headers: [],
-              },
-              "binary",
-            );
+
           const start = (id: number) => {
-            const wire = packet(id);
-            assert.ok(wire instanceof Uint8Array);
+            const wire = ingestPacket(id);
+            assert.ok(Predicate.isUint8Array(wire));
             client.send(
               encode(
                 {
@@ -252,11 +259,11 @@ test("one owner budgets partial and queued requests across clients and releases 
         yield* Effect.promise(() => waitUntil(() => d.exited(7), "released budget reused"));
         assert.equal(handled, 2);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("JSON pending admission counts UTF-8 bytes and reuses the exact reservation after interruption", async () => {
+void test("JSON pending admission counts UTF-8 bytes and reuses the exact reservation after interruption", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -270,11 +277,12 @@ test("JSON pending admission counts UTF-8 bytes and reuses the exact reservation
             error: SewedError,
           }),
         );
-        const packet = (id: number, value: string) =>
-          encode({ _tag: "Request", id, tag: "hold", payload: { value }, headers: [] });
+
         const first = packet(1, "é中😀".repeat(20_000));
         assert.equal(typeof first, "string");
-        if (typeof first !== "string") throw new Error("Expected a JSON request");
+        if (typeof first !== "string") {
+          throw new Error("Expected a JSON request");
+        }
         const budget = new TextEncoder().encode(first).byteLength;
         const services = yield* Layer.build(
           protocol.toLayer({
@@ -296,11 +304,13 @@ test("JSON pending admission counts UTF-8 bytes and reuses the exact reservation
           Effect.provideContext(services),
         );
         const [client, connection] = pair();
-        const responses: FromServerEncoded[] = [];
+        const responses: Array<FromServerEncoded> = [];
         client.subscribe(
           (wire) => {
             const response = decodeServer(wire);
-            if (response._tag === "Exit") responses.push(response);
+            if (response._tag === "Exit") {
+              responses.push(response);
+            }
           },
           () => {},
         );
@@ -338,11 +348,11 @@ test("JSON pending admission counts UTF-8 bytes and reuses the exact reservation
         assert.deepEqual(completed.exit, { _tag: "Success", value: "reused" });
         assert.equal(released, 2);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("a client refuses the answer part that exceeds its shared pending-byte budget", async () => {
+void test("a client refuses the answer part that exceeds its shared pending-byte budget", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -372,7 +382,7 @@ test("a client refuses the answer part that exceeds its shared pending-byte budg
   );
 });
 
-test("interrupting a client request releases its partial-answer reservation", async () => {
+void test("interrupting a client request releases its partial-answer reservation", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -393,7 +403,7 @@ test("interrupting a client request releases its partial-answer reservation", as
   );
 });
 
-test("delivering a completed bulk answer releases its bytes before the client reuses the connection", async () => {
+void test("delivering a completed bulk answer releases its bytes before the client reuses the connection", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -407,7 +417,9 @@ test("delivering a completed bulk answer releases its bytes before the client re
           exit: { _tag: "Success", value: "x".repeat(minPartBytes) },
         };
         const wire = encode(answer, "binary");
-        if (!(wire instanceof Uint8Array)) throw new Error("binary answers must encode to bytes");
+        if (!Predicate.isUint8Array(wire)) {
+          throw new Error("binary answers must encode to bytes");
+        }
         assert.ok(wire.byteLength > minPartBytes && wire.byteLength < 2 * minPartBytes);
 
         sendAnswerPart(owner, 1, wire.subarray(0, minPartBytes), false);
@@ -429,12 +441,12 @@ test("delivering a completed bulk answer releases its bytes before the client re
   );
 });
 
-test("an owner budget refusal completes a split client call and keeps its binding connection usable", async () => {
+void test("an owner budget refusal completes a split client call and keeps its binding connection usable", async () => {
   let ingestHandled = 0;
   let smallHandled = 0;
   const connections: Array<{
-    readonly clientFrames: string[];
-    readonly ownerFrames: string[];
+    readonly clientFrames: Array<string>;
+    readonly ownerFrames: Array<string>;
   }> = [];
   const result = await Effect.runPromise(
     Effect.scoped(
@@ -464,8 +476,8 @@ test("an owner budget refusal completes a split client call and keeps its bindin
             connect: scopedConnection(() => {
               const [client, accepted] = pair();
               runtime.accept(accepted);
-              const clientFrames: string[] = [];
-              const ownerFrames: string[] = [];
+              const clientFrames: Array<string> = [];
+              const ownerFrames: Array<string> = [];
               connections.push({ clientFrames, ownerFrames });
               return {
                 send: (message) => {
@@ -505,12 +517,12 @@ test("an owner budget refusal completes a split client call and keeps its bindin
                 Capability.client(Budgeted),
                 Binding.layer([Binding.to(Budgeted.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
         return calls;
-      }).pipe(Effect.provide(Testing.main)),
+      }).pipe(Effect.provide(main)),
     ),
   );
 

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Capability from "./Capability.ts";
+import { define as capabilityDefine } from "./Capability.ts";
 import { SewedError } from "./SewedError.ts";
 
 export const Source = Schema.Literals(["system", "light", "dark"]);
@@ -39,4 +39,4 @@ export interface Options {
  * options, `Capability.client` reaches it from a document, and `Testing.NativeTheme.memory`
  * stands in for tests.
  */
-export const capability = Capability.define("native-theme", protocol);
+export const capability = capabilityDefine("native-theme", protocol);

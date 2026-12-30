@@ -1,8 +1,10 @@
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import type { Scope } from "effect";
 import type { SewedError } from "@sewed/core";
-import * as Connection from "./Connection.ts";
-import * as ScopedRun from "./ScopedRun.ts";
+import { unavailableCause, watchUnavailable } from "./Connection.ts";
+import type { Source } from "./Connection.ts";
+import { close as scopedRunClose, failureOf, start as scopedRunStart } from "./ScopedRun.ts";
+import type { Run as ScopedRun, Closed } from "./ScopedRun.ts";
 import { subscribers } from "./Store.ts";
 
 export type State<A, E> =
@@ -42,7 +44,7 @@ interface Desired<A, E, R> {
 interface Run<A, E, R> {
   readonly entry: Entry<A, E, R>;
   readonly generation: number;
-  readonly scoped: ScopedRun.Run<A, E>;
+  readonly scoped: ScopedRun<A, E>;
   phase: "acquiring" | "ready";
 }
 
@@ -60,7 +62,7 @@ type Completion<A, E> = Exit.Exit<A, E | SewedError> | "changed";
  * store receives its first committed subscription. One reconciliation fiber
  * owns the active scope and coalesces all later lifecycle requests.
  */
-export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
+export const make = <A, E, R>(source: Source<R>): Owner<A, E, R> => {
   let current: Entry<A, E, R> | undefined;
   let desired: Desired<A, E, R> | undefined;
   let active: Run<A, E, R> | undefined;
@@ -79,11 +81,15 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
 
   const publishReleased = (entry: Entry<A, E, R>): void => {
     const status = entry.store.getSnapshot().status;
-    if (status !== "released" && status !== "failure") entry.publish({ status: "released" });
+    if (status !== "released" && status !== "failure") {
+      entry.publish({ status: "released" });
+    }
   };
 
   const publishReleasing = (entry: Entry<A, E, R>): void => {
-    if (entry.store.getSnapshot().status !== "releasing") entry.publish({ status: "releasing" });
+    if (entry.store.getSnapshot().status !== "releasing") {
+      entry.publish({ status: "releasing" });
+    }
   };
 
   const publishCleanupFailure = (run: Run<A, E, R>, cause: Cause.Cause<E | SewedError>): void => {
@@ -99,16 +105,22 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
   };
 
   const connectionLost = (cause: Cause.Cause<unknown>): void => {
-    if (unavailableFailure !== undefined) return;
-    unavailableFailure = Connection.unavailableCause(cause);
+    if (unavailableFailure !== undefined) {
+      return;
+    }
+    unavailableFailure = unavailableCause(cause);
     const entry = current;
     if (entry !== undefined && entry.subscribed) {
       entry.generation += 1;
       entry.terminal = true;
-      if (desired?.entry === entry) desired = undefined;
-      if (active?.entry === entry) publishReleasing(entry);
-      else if (active === undefined && blocked === undefined)
+      if (desired?.entry === entry) {
+        desired = undefined;
+      }
+      if (active?.entry === entry) {
+        publishReleasing(entry);
+      } else if (active === undefined && blocked === undefined) {
         entry.publish({ status: "failure", cause: unavailableFailure });
+      }
     }
     if (blocked !== undefined) {
       const failure = Cause.combine(blocked.cause, unavailableFailure);
@@ -122,20 +134,24 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
     schedule();
   };
 
-  const closeRun = (run: Run<A, E, R>): Effect.Effect<ScopedRun.Closed<A, E>> =>
-    Effect.map(ScopedRun.close(run.scoped), (closed) => {
-      if (active === run) active = undefined;
+  const closeRun = (run: Run<A, E, R>): Effect.Effect<Closed<A, E>> =>
+    Effect.map(scopedRunClose(run.scoped), (closed) => {
+      if (active === run) {
+        active = undefined;
+      }
       return closed;
     });
 
   const closeActive = (run: Run<A, E, R>): Effect.Effect<boolean> =>
     Effect.map(closeRun(run), (closed) => {
-      const failure = ScopedRun.failureOf(closed);
+      const failure = failureOf(closed);
       if (failure !== undefined) {
         publishCleanupFailure(run, failure);
         return false;
       }
-      if (unavailableFailure === undefined || current !== run.entry) publishReleased(run.entry);
+      if (unavailableFailure === undefined || current !== run.entry) {
+        publishReleased(run.entry);
+      }
       return true;
     });
 
@@ -150,7 +166,9 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
         Fiber.await(run.scoped.fiber),
         Deferred.await(observedWake),
       );
-      if (completion === "changed") wake = Deferred.makeUnsafe<"changed">();
+      if (completion === "changed") {
+        wake = Deferred.makeUnsafe<"changed">();
+      }
       return completion;
     });
 
@@ -159,7 +177,7 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
     active = {
       entry: target.entry,
       generation: target.generation,
-      scoped: ScopedRun.start(source.runtime, target.entry.factory),
+      scoped: scopedRunStart(source.runtime, target.entry.factory),
       phase: "acquiring",
     };
   };
@@ -170,11 +188,15 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
       if (run !== undefined) {
         if (run.phase === "acquiring") {
           if (!isDesired(run)) {
-            if (!(yield* closeActive(run))) return;
+            if (!(yield* closeActive(run))) {
+              return;
+            }
             continue;
           }
           const completion = yield* waitForAcquisition(run);
-          if (completion === "changed") continue;
+          if (completion === "changed") {
+            continue;
+          }
           if (Exit.isFailure(completion)) {
             const failedAttemptIsCurrent = isDesired(run);
             const closed = yield* closeRun(run);
@@ -192,7 +214,9 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
             continue;
           }
           if (!isDesired(run)) {
-            if (!(yield* closeActive(run))) return;
+            if (!(yield* closeActive(run))) {
+              return;
+            }
             continue;
           }
           run.phase = "ready";
@@ -200,12 +224,18 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
           continue;
         }
 
-        if (isDesired(run)) return;
-        if (!(yield* closeActive(run))) return;
+        if (isDesired(run)) {
+          return;
+        }
+        if (!(yield* closeActive(run))) {
+          return;
+        }
         continue;
       }
 
-      if (blocked !== undefined) return;
+      if (blocked !== undefined) {
+        return;
+      }
 
       if (unavailableFailure !== undefined) {
         if (current !== undefined && current.subscribed) {
@@ -216,7 +246,9 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
       }
 
       const target = desired;
-      if (target === undefined || target.entry.terminal) return;
+      if (target === undefined || target.entry.terminal) {
+        return;
+      }
       start(target);
     }
   });
@@ -224,29 +256,42 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
   const hasWork = (): boolean => {
     const run = active;
     if (run !== undefined) {
-      if (run.phase === "acquiring") return true;
+      if (run.phase === "acquiring") {
+        return true;
+      }
       return !isDesired(run);
     }
-    if (blocked !== undefined) return false;
+    if (blocked !== undefined) {
+      return false;
+    }
     return desired !== undefined && !desired.entry.terminal;
   };
 
   const schedule = (): void => {
     Deferred.doneUnsafe(wake, Effect.succeed("changed"));
-    if (pumpRunning) return;
+    if (pumpRunning) {
+      return;
+    }
     pumpRunning = true;
     const fiber = Effect.runFork(reconcile);
     fiber.addObserver(() => {
       pumpRunning = false;
-      if (hasWork()) schedule();
+      if (hasWork()) {
+        schedule();
+      }
     });
   };
 
   const invalidate = (entry: Entry<A, E, R>): void => {
     entry.generation += 1;
-    if (blocked?.entry === entry) return;
-    if (active?.entry === entry) publishReleasing(entry);
-    else if (entry.store.getSnapshot().status !== "failure") publishReleased(entry);
+    if (blocked?.entry === entry) {
+      return;
+    }
+    if (active?.entry === entry) {
+      publishReleasing(entry);
+    } else if (entry.store.getSnapshot().status !== "failure") {
+      publishReleased(entry);
+    }
   };
 
   const attach = (entry: Entry<A, E, R>): void => {
@@ -270,11 +315,15 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
       entry.publish({ status: "failure", cause: blocked.cause });
     } else {
       desired = { entry, generation: entry.generation };
-      if (entry.terminal) publishReleased(entry);
-      else entry.publish({ status: "loading" });
+      if (entry.terminal) {
+        publishReleased(entry);
+      } else {
+        entry.publish({ status: "loading" });
+      }
     }
-    if (committedSubscriptions === 1)
-      stopWatching = Connection.watchUnavailable(source, connectionLost);
+    if (committedSubscriptions === 1) {
+      stopWatching = watchUnavailable(source, connectionLost);
+    }
     schedule();
   };
 
@@ -290,42 +339,60 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
     entry.generation += 1;
     if (current === entry) {
       current = undefined;
-      if (desired?.entry === entry) desired = undefined;
+      if (desired?.entry === entry) {
+        desired = undefined;
+      }
     }
     if (blocked?.entry !== entry) {
-      if (active?.entry === entry) publishReleasing(entry);
-      else if (entry.store.getSnapshot().status !== "failure") publishReleased(entry);
+      if (active?.entry === entry) {
+        publishReleasing(entry);
+      } else if (entry.store.getSnapshot().status !== "failure") {
+        publishReleased(entry);
+      }
     }
     schedule();
   };
 
   const releaseEntry = (entry: Entry<A, E, R>): void => {
-    if (!entry.subscribed || current !== entry) return;
+    if (!entry.subscribed || current !== entry) {
+      return;
+    }
     entry.generation += 1;
     desired = undefined;
     entry.terminal = true;
     if (blocked?.entry !== entry) {
-      if (active?.entry === entry) publishReleasing(entry);
-      else if (entry.store.getSnapshot().status !== "failure") publishReleased(entry);
+      if (active?.entry === entry) {
+        publishReleasing(entry);
+      } else if (entry.store.getSnapshot().status !== "failure") {
+        publishReleased(entry);
+      }
     }
     schedule();
   };
 
   const reloadEntry = (entry: Entry<A, E, R>): void => {
-    if (!entry.subscribed || current !== entry) return;
+    if (!entry.subscribed || current !== entry) {
+      return;
+    }
     if (unavailableFailure !== undefined) {
       entry.terminal = true;
       desired = undefined;
-      if (active?.entry === entry) publishReleasing(entry);
-      else entry.publish({ status: "failure", cause: blocked?.cause ?? unavailableFailure });
+      if (active?.entry === entry) {
+        publishReleasing(entry);
+      } else {
+        entry.publish({ status: "failure", cause: blocked?.cause ?? unavailableFailure });
+      }
       schedule();
       return;
     }
     entry.generation += 1;
     entry.terminal = false;
     desired = { entry, generation: entry.generation };
-    if (blocked !== undefined || active?.entry === entry) publishReleasing(entry);
-    else entry.publish({ status: "loading" });
+    if (blocked !== undefined || active?.entry === entry) {
+      publishReleasing(entry);
+    } else {
+      entry.publish({ status: "loading" });
+    }
     blocked = undefined;
     schedule();
   };
@@ -337,14 +404,20 @@ export const make = <A, E, R>(source: Connection.Source<R>): Owner<A, E, R> => {
       snapshot = state;
       listeners.notify();
     };
-    let entry: Entry<A, E, R>;
     const store: Store<A, E> = {
       getSnapshot: () => snapshot,
       subscribe: listeners.subscribe,
       release: () => releaseEntry(entry),
       reload: () => reloadEntry(entry),
     };
-    entry = { factory, store, publish, subscribed: false, generation: 0, terminal: false };
+    const entry: Entry<A, E, R> = {
+      factory,
+      store,
+      publish,
+      subscribed: false,
+      generation: 0,
+      terminal: false,
+    };
     return store;
   };
 

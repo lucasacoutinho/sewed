@@ -1,10 +1,12 @@
-import { Effect, Layer } from "effect";
-import * as Capability from "../Capability.ts";
-import * as Cookie from "../Cookie.ts";
+import type { Layer } from "effect";
+import { Effect } from "effect";
+import { fromHandlers } from "../Capability.ts";
+import { capability as cookieCapability } from "../Cookie.ts";
+import type { Policy as CookiePolicy } from "../Cookie.ts";
 import type { MainContext } from "../RuntimeContext.ts";
 import type { SewedError } from "../SewedError.ts";
-import * as CookiePolicy from "./CookiePolicy.ts";
-import * as Cookies from "./Cookies.ts";
+import { operations as cookiePolicyOperations } from "./CookiePolicy.ts";
+import { make as cookiesMake } from "./Cookies.ts";
 import type { Handle } from "./Session.ts";
 import { resolved } from "./SessionSettings.ts";
 
@@ -29,13 +31,13 @@ export {
  */
 export const native = (
   session: Handle,
-  policy: Cookie.Policy,
-): Layer.Layer<typeof Cookie.capability, SewedError, MainContext> =>
-  Capability.fromHandlers(Cookie.capability, (implement) =>
+  policy: CookiePolicy,
+): Layer.Layer<typeof cookieCapability, SewedError, MainContext> =>
+  fromHandlers(cookieCapability, (implement) =>
     implement(
       Effect.map(
         Effect.flatMap(resolved(session), (store) =>
-          CookiePolicy.operations(policy, Cookies.make(store)),
+          cookiePolicyOperations(policy, cookiesMake(store)),
         ),
         (operations) => ({
           get: ({ filter }) => operations.get(filter),

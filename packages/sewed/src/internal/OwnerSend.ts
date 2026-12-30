@@ -11,8 +11,8 @@ import {
   failExit,
   maxMessageBytes,
   sizeOf,
-  type Wire,
 } from "./Transport.ts";
+import type { Wire } from "./Transport.ts";
 
 // Encoding throws on a value over its limit, once per message; `try`/`catch` costs nothing on
 // the path that does not throw, where `Effect.try` would allocate for every message.
@@ -69,15 +69,18 @@ export const make = (owner: Owner) => {
     );
   const send = (id: number, response: FromServerEncoded): Effect.Effect<void> => {
     const client = clients.get(id);
-    if (!client) return Effect.void;
+    if (!client) {
+      return Effect.void;
+    }
     const headroom = encoding === "binary" ? (client.connection.binaryHeadroom ?? 0) : 0;
     // A request this owner no longer tracks was already answered: a stream value over
     // the envelope, whose handler was then interrupted, still ends with an Exit.
     if (
       (response._tag === "Exit" || response._tag === "Chunk") &&
       !client.requests.has(response.requestId)
-    )
+    ) {
       return Effect.void;
+    }
     // A unary operation declaring `Binary.bulkAnswer` gets its own encode threshold —
     // its declared bound, not the ordinary envelope — and, only when the encoded Exit
     // does not fit one envelope, leaves as acknowledged `AnswerPart` frames instead of
@@ -99,14 +102,17 @@ export const make = (owner: Owner) => {
       let wire: Wire;
       try {
         wire = encode(response, encoding, answerBound.maxBytes, headroom);
-      } catch (cause) {
-        if (!(cause instanceof SewedError) || cause.code !== "Limit") return Effect.die(cause);
+      } catch (error) {
+        if (!(error instanceof SewedError) || error.code !== "Limit") {
+          return Effect.die(error);
+        }
         endRequest(id, client, response.requestId, "failure");
         overLimit(client, response.requestId);
         return Effect.void;
       }
-      if (typeof wire === "string")
+      if (typeof wire === "string") {
         return Effect.die(new TypeError("A bulk-answer operation is not a Binary.protocol"));
+      }
       if (wire.byteLength <= maxMessageBytes) {
         endRequest(id, client, response.requestId, outcomeOf(response.exit));
         client.send(wire);
@@ -123,7 +129,9 @@ export const make = (owner: Owner) => {
           } else {
             const acknowledgment = Deferred.makeUnsafe<void>();
             client.acknowledgments.set(key, acknowledgment);
-            if (!client.send(frame.message)) return;
+            if (!client.send(frame.message)) {
+              return;
+            }
             yield* Deferred.await(acknowledgment);
             // An Interrupt releases this wait too: the part just sent is the last.
             if (client.abandoned.delete(key)) {
@@ -138,9 +146,13 @@ export const make = (owner: Owner) => {
       let message: Wire;
       try {
         message = encode(response, encoding, maxMessageBytes, headroom);
-      } catch (cause) {
-        if (!(cause instanceof SewedError) || cause.code !== "Limit") return Effect.die(cause);
-        if (response._tag !== "Exit") return Effect.die(cause);
+      } catch (error) {
+        if (!(error instanceof SewedError) || error.code !== "Limit") {
+          return Effect.die(error);
+        }
+        if (response._tag !== "Exit") {
+          return Effect.die(error);
+        }
         // Effect's RpcServer would otherwise catch this throw as a defect and ship a
         // Die, after the handler already ran. Substituting the typed refusal here, and
         // letting this `send` return normally, keeps RpcServer from ever learning that
@@ -149,8 +161,9 @@ export const make = (owner: Owner) => {
         overLimit(client, response.requestId);
         return Effect.void;
       }
-      if (response._tag === "Exit")
+      if (response._tag === "Exit") {
         endRequest(id, client, response.requestId, outcomeOf(response.exit));
+      }
       client.send(message);
       return Effect.void;
     }
@@ -170,22 +183,29 @@ export const make = (owner: Owner) => {
           clientId: id,
           message: { _tag: "Interrupt", requestId: response.requestId },
         })
-      )
+      ) {
         disconnect(id, "inbox-overflow");
+      }
     };
     const frames = encodeChunks(response, encoding);
     let first: IteratorResult<{ readonly message: Wire; readonly final: boolean }>;
     try {
       first = frames.next();
-    } catch (cause) {
-      if (!(cause instanceof SewedError) || cause.code !== "Limit") return Effect.die(cause);
+    } catch (error) {
+      if (!(error instanceof SewedError) || error.code !== "Limit") {
+        return Effect.die(error);
+      }
       failChunkLimit();
       return Effect.void;
     }
-    if (first.done) return Effect.void;
+    if (first.done) {
+      return Effect.void;
+    }
     if (first.value.final) {
       const frameBytes = owner.onFrame === undefined ? 0 : sizeOf(first.value.message);
-      if (client.send(first.value.message)) owner.onFrame?.(id, key, frameBytes);
+      if (client.send(first.value.message)) {
+        owner.onFrame?.(id, key, frameBytes);
+      }
       return Effect.void;
     }
     const initialFrame = first.value;
@@ -196,19 +216,25 @@ export const make = (owner: Owner) => {
           const frameBytes = owner.onFrame === undefined ? 0 : sizeOf(current.message);
           if (current.final) {
             client.acknowledgments.delete(key);
-            if (client.send(current.message)) owner.onFrame?.(id, key, frameBytes);
+            if (client.send(current.message)) {
+              owner.onFrame?.(id, key, frameBytes);
+            }
             return;
           }
           const acknowledgment = Deferred.makeUnsafe<void>();
           client.acknowledgments.set(key, acknowledgment);
-          if (!client.send(current.message)) return;
+          if (!client.send(current.message)) {
+            return;
+          }
           owner.onFrame?.(id, key, frameBytes);
           yield* Deferred.await(acknowledgment);
           const next = frames.next();
           current = next.done ? undefined : next.value;
         }
-      } catch (cause) {
-        if (!(cause instanceof SewedError) || cause.code !== "Limit") throw cause;
+      } catch (error) {
+        if (!(error instanceof SewedError) || error.code !== "Limit") {
+          throw error;
+        }
         failChunkLimit();
       }
     }).pipe(Effect.ensuring(Effect.sync(() => client.acknowledgments.delete(key))));

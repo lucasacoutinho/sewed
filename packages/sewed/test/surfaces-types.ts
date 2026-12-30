@@ -1,13 +1,12 @@
-import { Effect, Layer, Redacted, Scope, Stream } from "effect";
+import type { Layer, Scope } from "effect";
+import { Effect, Redacted, Stream } from "effect";
+import type { MainContext, SafeStorage as SafeStorageData, SewedError } from "@sewed/core";
 import {
   Binding,
   Clipboard as ClipboardData,
-  MainContext,
   NativeTheme as NativeThemeData,
   Notification as NotificationData,
   PowerMonitor as PowerMonitorData,
-  SafeStorage as SafeStorageData,
-  SewedError,
   Shell as ShellData,
 } from "@sewed/core";
 import {
@@ -19,14 +18,21 @@ import {
   SafeStorage,
   Shell,
 } from "@sewed/core/main";
-import * as Testing from "@sewed/core/testing";
-import * as NativeThemePolicy from "../src/internal/NativeThemePolicy.ts";
+import {
+  Shell as TestingShell,
+  NativeTheme as TestingNativeTheme,
+  PowerMonitor as TestingPowerMonitor,
+  Clipboard as TestingClipboard,
+  Notification as TestingNotification,
+} from "@sewed/core/testing";
+import type { Recorder } from "@sewed/core/testing";
+import type { Options } from "../src/internal/NativeThemePolicy.ts";
 
 // The theme is the one surface whose options are a plain interface rather than a schema-derived
 // type, so its decode schema is the only thing that could drift from the type it validates. These
 // four assertions pin them together: the values check every shared field's type and optionality in
 // both directions, and the keys catch a field added to one side alone, optional ones included.
-type ThemeOptionsDecoded = typeof NativeThemePolicy.Options.Type;
+type ThemeOptionsDecoded = typeof Options.Type;
 declare const themeOptionsDecoded: ThemeOptionsDecoded;
 declare const themeOptionsDeclared: NativeThemeData.Options;
 declare const themeOptionsDecodedKey: keyof ThemeOptionsDecoded;
@@ -75,8 +81,11 @@ const clipboardWrite: Effect.Effect<void, SewedError, MainContext> = Clipboard.w
   kind: "text",
   text: "copied",
 });
-const clipboardFormats: Effect.Effect<readonly ClipboardData.Format[], SewedError, MainContext> =
-  Clipboard.formats;
+const clipboardFormats: Effect.Effect<
+  ReadonlyArray<ClipboardData.Format>,
+  SewedError,
+  MainContext
+> = Clipboard.formats;
 const notificationSupported: Effect.Effect<boolean, SewedError, MainContext> =
   Notification.supported;
 const notification: Effect.Effect<Notification.Handle, SewedError, MainContext | Scope.Scope> =
@@ -122,10 +131,8 @@ void shellWithoutMain;
 
 // The memory Layer provides the same capability, the same grant, plus its recorder, and needs no
 // runtime at all.
-const shellMemory: Layer.Layer<
-  typeof ShellData.capability | Shell.Grants | Testing.Recorder,
-  SewedError
-> = Testing.Shell.memory({ policy: rules, paths: ["/tmp"] });
+const shellMemory: Layer.Layer<typeof ShellData.capability | Shell.Grants | Recorder, SewedError> =
+  TestingShell.memory({ policy: rules, paths: ["/tmp"] });
 void shellMemory;
 
 // `Shell.Grants` is declared in the root `Shell.ts`, which `@sewed/core`'s own entry (`index.ts`)
@@ -161,7 +168,7 @@ void Effect.gen(function* () {
   // @ts-expect-error A shell payload is still checked against its schema.
   yield* shell.openExternal({ url: 1 });
   // @ts-expect-error The capability's operations carry no `allow`; only Shell.Grants does.
-  shell.allow;
+  void shell.allow;
 });
 
 // The grant is a separate, scoped service: admitting a path needs a scope to release it.
@@ -173,7 +180,7 @@ const admittedWithoutScope: Effect.Effect<void, SewedError> = grants.allow("/tmp
 void admittedWithoutScope;
 
 // @ts-expect-error The removed handle is gone; there is no Shell.make and no handle.host.
-Shell.make({ policy: rules });
+void Shell.make;
 
 // @ts-expect-error Theme observation retains the main runtime requirement.
 const themeWithoutMain: Stream.Stream<NativeThemeData.State, SewedError> = NativeTheme.state;
@@ -191,8 +198,8 @@ const themeNativeWithoutMain: Layer.Layer<typeof NativeThemeData.capability, Sew
 void themeNativeWithoutMain;
 
 // The memory Layer provides the same capability plus its recorder, and needs no runtime at all.
-const themeMemory: Layer.Layer<typeof NativeThemeData.capability | Testing.Recorder, SewedError> =
-  Testing.NativeTheme.memory({ allowSetSource: true });
+const themeMemory: Layer.Layer<typeof NativeThemeData.capability | Recorder, SewedError> =
+  TestingNativeTheme.memory({ allowSetSource: true });
 void themeMemory;
 
 // An operation carries no runtime requirement: acquiring the capability is what proved it.
@@ -216,7 +223,7 @@ void Effect.gen(function* () {
 });
 
 // @ts-expect-error The removed hosted owner is gone; there is no NativeTheme.host.
-NativeTheme.host({ allowSetSource: true });
+void NativeTheme.host;
 
 // @ts-expect-error Safe storage plaintext only enters as a redacted value.
 SafeStorage.encrypt("secret");
@@ -276,8 +283,8 @@ const powerNativeWithoutMain: Layer.Layer<typeof PowerMonitorData.capability, Se
 void powerNativeWithoutMain;
 
 // The memory Layer provides the same capability plus its recorder, and needs no runtime at all.
-const powerMemory: Layer.Layer<typeof PowerMonitorData.capability | Testing.Recorder, SewedError> =
-  Testing.PowerMonitor.memory();
+const powerMemory: Layer.Layer<typeof PowerMonitorData.capability | Recorder, SewedError> =
+  TestingPowerMonitor.memory();
 void powerMemory;
 
 // An operation carries no runtime requirement: acquiring the capability is what proved it.
@@ -304,7 +311,7 @@ void Effect.gen(function* () {
 });
 
 // @ts-expect-error The removed hosted owner is gone; there is no PowerMonitor.host.
-PowerMonitor.host();
+void PowerMonitor.host;
 
 // The clipboard is one capability. Its native Layer carries the format policy and keeps the main
 // requirement; the main-only read, write, formats, and clear operations above it are untouched.
@@ -318,8 +325,8 @@ const clipboardNativeWithoutMain: Layer.Layer<typeof ClipboardData.capability, S
 void clipboardNativeWithoutMain;
 
 // The memory Layer provides the same capability plus its recorder, and needs no runtime at all.
-const clipboardMemory: Layer.Layer<typeof ClipboardData.capability | Testing.Recorder, SewedError> =
-  Testing.Clipboard.memory(policy);
+const clipboardMemory: Layer.Layer<typeof ClipboardData.capability | Recorder, SewedError> =
+  TestingClipboard.memory(policy);
 void clipboardMemory;
 
 // An operation carries no runtime requirement: acquiring the capability is what proved it.
@@ -344,7 +351,7 @@ void Effect.gen(function* () {
 });
 
 // @ts-expect-error The removed hosted owner is gone; there is no Clipboard.host.
-Clipboard.host(policy);
+void Clipboard.host;
 
 // Notifications are one capability. The native Layer takes no options and keeps the main
 // requirement; the main-only supported query and scoped show handle above it are untouched.
@@ -358,10 +365,8 @@ const notificationNativeWithoutMain: Layer.Layer<typeof NotificationData.capabil
 void notificationNativeWithoutMain;
 
 // The memory Layer provides the same capability plus its recorder, and needs no runtime at all.
-const notificationMemory: Layer.Layer<
-  typeof NotificationData.capability | Testing.Recorder,
-  SewedError
-> = Testing.Notification.memory();
+const notificationMemory: Layer.Layer<typeof NotificationData.capability | Recorder, SewedError> =
+  TestingNotification.memory();
 void notificationMemory;
 
 // One request is one notification, and its events carry no runtime requirement of their own.
@@ -386,4 +391,4 @@ void Effect.gen(function* () {
 });
 
 // @ts-expect-error The removed hosted owner is gone; there is no Notification.host.
-Notification.host();
+void Notification.host;

@@ -9,14 +9,14 @@ import { decodeServer, encode, pair } from "../lib/internal/Transport.js";
 import { waitUntil } from "./wait.ts";
 
 for (const cancellation of ["interrupt", "disconnect", "owner-close"] as const) {
-  test(`${cancellation} finalizes suspended request decoding without running its handler`, async () => {
+  void test(`${cancellation} finalizes suspended request decoding without running its handler`, async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const gate = yield* Deferred.make<void>();
           let decoding = false;
           let finalized = false;
-          const handled: string[] = [];
+          const handled: Array<string> = [];
           const Value = Schema.String.pipe(
             Schema.decodeTo(Schema.String, {
               decode: SchemaGetter.transformEffect((value) =>
@@ -60,7 +60,7 @@ for (const cancellation of ["interrupt", "disconnect", "owner-close"] as const) 
             Scope.provide(ownerScope),
           );
           const [slow, accepted] = pair();
-          const replies: ReturnType<typeof decodeServer>[] = [];
+          const replies: Array<ReturnType<typeof decodeServer>> = [];
           slow.subscribe(
             (message) => replies.push(decodeServer(message)),
             () => {},
@@ -77,9 +77,13 @@ for (const cancellation of ["interrupt", "disconnect", "owner-close"] as const) 
             }),
           );
           yield* Effect.promise(() => waitUntil(() => decoding, "payload decoding to suspend"));
-          if (cancellation === "interrupt") slow.send(encode({ _tag: "Interrupt", requestId: 1 }));
-          else if (cancellation === "disconnect") slow.close();
-          else yield* Scope.close(ownerScope, Exit.void);
+          if (cancellation === "interrupt") {
+            slow.send(encode({ _tag: "Interrupt", requestId: 1 }));
+          } else if (cancellation === "disconnect") {
+            slow.close();
+          } else {
+            yield* Scope.close(ownerScope, Exit.void);
+          }
           yield* Effect.promise(() => waitUntil(() => finalized, "payload decoder's finalizer"));
           assert.deepEqual(handled, []);
           if (cancellation === "interrupt") {
@@ -118,7 +122,7 @@ for (const cancellation of ["interrupt", "disconnect", "owner-close"] as const) 
   });
 }
 
-test("a suspended payload decoder leaves other clients and requests on its own connection usable", async () => {
+void test("a suspended payload decoder leaves other clients and requests on its own connection usable", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -149,10 +153,12 @@ test("a suspended payload decoder leaves other clients and requests on its own c
         const runtime = yield* server(protocol).pipe(Effect.provideContext(services));
         const [slow, slowAccepted] = pair();
         const [fast, fastAccepted] = pair();
-        const replies: (string | number)[] = [];
+        const replies: Array<string | number> = [];
         const receive = (message: unknown) => {
           const reply = decodeServer(message);
-          if (reply._tag === "Exit") replies.push(reply.requestId);
+          if (reply._tag === "Exit") {
+            replies.push(reply.requestId);
+          }
         };
         slow.subscribe(receive, () => {});
         fast.subscribe(receive, () => {});
@@ -193,7 +199,7 @@ test("a suspended payload decoder leaves other clients and requests on its own c
   );
 });
 
-test("an interrupted decoder that finishes an uninterruptible section cannot dispatch a late handler", async () => {
+void test("an interrupted decoder that finishes an uninterruptible section cannot dispatch a late handler", async () => {
   let handled = false;
   await Effect.runPromise(
     Effect.scoped(
@@ -253,11 +259,11 @@ test("an interrupted decoder that finishes an uninterruptible section cannot dis
   assert.equal(handled, false);
 });
 
-test("reusing a cancelled queued request's id cannot dispatch its old payload", async () => {
+void test("reusing a cancelled queued request's id cannot dispatch its old payload", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const handled: string[] = [];
+        const handled: Array<string> = [];
         const protocol = RpcGroup.make(
           Rpc.make("check", {
             payload: { value: Schema.String },
@@ -293,11 +299,11 @@ test("reusing a cancelled queued request's id cannot dispatch its old payload", 
   );
 });
 
-test("a request whose id differs only by type from an open one ends the connection", async () => {
+void test("a request whose id differs only by type from an open one ends the connection", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const handled: string[] = [];
+        const handled: Array<string> = [];
         const protocol = RpcGroup.make(
           Rpc.make("check", {
             payload: { value: Schema.String },
@@ -323,7 +329,7 @@ test("a request whose id differs only by type from an open one ends the connecti
           },
         );
         runtime.accept(accepted);
-        for (const id of [1, "1"])
+        for (const id of [1, "1"]) {
           client.send(
             encode({
               _tag: "Request",
@@ -333,6 +339,7 @@ test("a request whose id differs only by type from an open one ends the connecti
               headers: [],
             }),
           );
+        }
         assert.equal(closed, true);
         assert.ok(!handled.includes("string"));
       }),
@@ -341,11 +348,11 @@ test("a request whose id differs only by type from an open one ends the connecti
 });
 
 for (const encoding of ["json", "binary"] as const) {
-  test(`${encoding} malformed header rows fail only their request before handler dispatch`, async () => {
+  void test(`${encoding} malformed header rows fail only their request before handler dispatch`, async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const handled: string[] = [];
+          const handled: Array<string> = [];
           const base = RpcGroup.make(
             Rpc.make("check", {
               payload: { value: Schema.String },
@@ -369,9 +376,13 @@ for (const encoding of ["json", "binary"] as const) {
           client.subscribe(
             (wire) => {
               const response = decodeServer(wire, encoding);
-              if (response._tag !== "Exit") return;
+              if (response._tag !== "Exit") {
+                return;
+              }
               const waiting = replies.get(response.requestId);
-              if (waiting !== undefined) Deferred.doneUnsafe(waiting, Effect.succeed(response));
+              if (waiting !== undefined) {
+                Deferred.doneUnsafe(waiting, Effect.succeed(response));
+              }
             },
             () => {},
           );
@@ -398,8 +409,9 @@ for (const encoding of ["json", "binary"] as const) {
             );
             const response = yield* Deferred.await(answered);
             assert.equal(response.exit._tag, "Failure");
-            if (response.exit._tag !== "Failure")
+            if (response.exit._tag !== "Failure") {
               assert.fail("Malformed headers reached their handler");
+            }
             const cause = response.exit.cause.find((reason) => reason._tag === "Fail");
             assert.ok(cause?._tag === "Fail");
             const error = yield* Schema.decodeUnknownEffect(SewedError)(cause.error);

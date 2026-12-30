@@ -1,9 +1,10 @@
 import { MessagePort } from "node:worker_threads";
 import { Context, Effect, Schema } from "effect";
-import { makeBound, type Bound } from "../Binding.ts";
+import { makeBound } from "../Binding.ts";
+import type { Bound } from "../Binding.ts";
 import { Event } from "../Diagnostics.ts";
 import { connectPort, nodePort } from "./NodePort.ts";
-import * as DiagnosticsQueue from "./DiagnosticsQueue.ts";
+import { make as diagnosticsQueueMake } from "./DiagnosticsQueue.ts";
 import { serveConnections } from "./BindingRelay.ts";
 
 export const WorkerData = Schema.Struct({
@@ -35,7 +36,7 @@ export const ToWorker = Schema.Union([
 export type DiagnosticsMessage = typeof DiagnosticsBatch.Type;
 export interface DiagnosticsControlMessage {
   readonly _tag: "Diagnostics";
-  readonly events: readonly Event[];
+  readonly events: ReadonlyArray<Event>;
   readonly dropped: number;
 }
 export interface DiagnosticsParent {
@@ -43,14 +44,14 @@ export interface DiagnosticsParent {
 }
 
 export const forwardDiagnostics = (parent: DiagnosticsParent) =>
-  DiagnosticsQueue.make<Event>((events, dropped) => {
+  diagnosticsQueueMake<Event>((events, dropped) => {
     parent.postMessage({ _tag: "Diagnostics", events, dropped });
   });
 
 export const remoteBindings = (
   parent: MessagePort,
   bindings: typeof WorkerData.Type.bindings,
-): readonly Bound[] =>
+): ReadonlyArray<Bound> =>
   bindings.map(({ key, ownerId }) =>
     makeBound(Context.Service(key), ownerId, {
       connect: connectPort((port) => {
@@ -59,7 +60,7 @@ export const remoteBindings = (
     }),
   );
 
-export const serveBindings = (bindings: readonly Bound[]) =>
+export const serveBindings = (bindings: ReadonlyArray<Bound>) =>
   Effect.map(
     serveConnections(bindings),
     (serve) =>

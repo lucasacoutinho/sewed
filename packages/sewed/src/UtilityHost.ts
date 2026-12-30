@@ -5,14 +5,16 @@ import { fileURLToPath } from "node:url";
 import { MessageChannelMain, utilityProcess } from "electron";
 import { Effect, Exit, Match, Schema, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
-import { makeOwner, type Bound, type Complete, type Owner } from "./Binding.ts";
+import { makeOwner } from "./Binding.ts";
+import type { Bound, Complete, Owner } from "./Binding.ts";
 import { MainContext } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
 import type { Entry } from "./Utility.ts";
 import { ownerLifecycle } from "./internal/OwnerLifecycle.ts";
 import { serveConnections } from "./internal/BindingRelay.ts";
 import { connectElectronPort, electronPort } from "./internal/ElectronPort.ts";
-import { FromUtility, ToUtility } from "./internal/UtilityBindings.ts";
+import type { ToUtility } from "./internal/UtilityBindings.ts";
+import { FromUtility } from "./internal/UtilityBindings.ts";
 import type { Connection } from "./internal/Transport.ts";
 
 export { entry } from "./Utility.ts";
@@ -32,7 +34,7 @@ type UtilityProcess = ReturnType<typeof utilityProcess.fork>;
 const bounded = (message: string) => message.slice(0, 256);
 
 const startup = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Startup", message, ...(cause === undefined ? {} : { cause }) });
+  new SewedError({ code: "Startup", message, ...(cause === undefined ? null : { cause }) });
 
 const closed = (message: string) => new SewedError({ code: "Closed", message });
 
@@ -45,7 +47,9 @@ const resolveUtilityLauncher = (): {
 } => {
   try {
     const sibling = fileURLToPath(new URL("./internal/utility-entry.js", import.meta.url));
-    if (existsSync(sibling)) return { scriptPath: sibling };
+    if (existsSync(sibling)) {
+      return { scriptPath: sibling };
+    }
   } catch {
     // Bundled or virtual import.meta.url; fall through to inline bootstrapper.
   }
@@ -95,19 +99,20 @@ parent.on("message", initialize);
 export const spawn = <
   Rpcs extends Rpc.Any,
   Keys extends string,
-  const B extends readonly Bound<Keys>[] = [],
+  const B extends ReadonlyArray<Bound<Keys>> = [],
 >(
   entry: Entry<Rpcs, Keys> & Complete<Keys, B>,
   options?: { readonly bindings: B },
 ): Effect.Effect<Handle<Rpcs>, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
-    if (entry.url.protocol !== "file:")
+    if (entry.url.protocol !== "file:") {
       return yield* startup("Utility entries must use a file URL");
+    }
     const scope = yield* Scope.fork(yield* Effect.scope);
     return yield* Effect.gen(function* () {
       const dependencyScope = yield* Scope.fork(scope);
-      const bindings: Bound[] = [...(options?.bindings ?? [])];
+      const bindings: Array<Bound> = [...(options?.bindings ?? [])];
       const open = yield* serveConnections(bindings).pipe(Scope.provide(dependencyScope));
       const owner = yield* ownerLifecycle("Utility", scope);
       const { id, diagnostics } = owner;
@@ -116,21 +121,28 @@ export const spawn = <
 
       const closePending = (requestId: string) => {
         const request = pending.get(requestId);
-        if (!request) return false;
+        if (!request) {
+          return false;
+        }
         request.close();
         return true;
       };
       const post = (
         message: typeof ToUtility.Type,
-        transfer?: readonly Electron.MessagePortMain[],
+        transfer?: ReadonlyArray<Electron.MessagePortMain>,
       ) => {
-        if (owner.exited) return closed("Utility process has exited");
+        if (owner.exited) {
+          return closed("Utility process has exited");
+        }
         try {
-          if (transfer === undefined) utility.postMessage(message);
-          else utility.postMessage(message, [...transfer]);
+          if (transfer === undefined) {
+            utility.postMessage(message);
+          } else {
+            utility.postMessage(message, [...transfer]);
+          }
           return undefined;
-        } catch (cause) {
-          return native("Could not post utility control message", cause);
+        } catch (error) {
+          return native("Could not post utility control message", error);
         }
       };
       const reject = (requestId: string, reason: SewedError) => {
@@ -169,7 +181,9 @@ export const spawn = <
         const request: { readonly close: () => void; closed: boolean } = {
           closed: false,
           close: () => {
-            if (request.closed) return;
+            if (request.closed) {
+              return;
+            }
             request.closed = true;
             pending.delete(message.requestId);
             source.close();
@@ -221,12 +235,17 @@ export const spawn = <
               closePending(message.requestId);
             }),
             Match.tag("Diagnostics", (message) => {
-              for (const event of message.events) diagnostics?.emit(event);
-              if (message.dropped > 0)
+              for (const event of message.events) {
+                diagnostics?.emit(event);
+              }
+              if (message.dropped > 0) {
                 diagnostics?.emit({ _tag: "EventsDropped", ownerId: id, count: message.dropped });
+              }
               if (!owner.exited) {
                 const error = post({ _tag: "DiagnosticsAck" });
-                if (error) owner.closeScope();
+                if (error) {
+                  owner.closeScope();
+                }
               }
             }),
             Match.tag("Failed", (failure) => {
@@ -237,12 +256,12 @@ export const spawn = <
             }),
             Match.exhaustive,
           );
-        } catch (cause) {
+        } catch (error) {
           owner.fail(
             new SewedError({
               code: "Protocol",
               message: "Invalid utility control message",
-              cause,
+              cause: error,
             }),
             "protocol-error",
           );
@@ -253,19 +272,26 @@ export const spawn = <
       const processError = (type: unknown, location: unknown, report: unknown) => {
         const error = native("Utility process failed", { type, location, report });
         owner.fail(error, "fatal-error");
-        if (!owner.exited) owner.closeScope();
+        if (!owner.exited) {
+          owner.closeScope();
+        }
       };
       const kill = (child: UtilityProcess) => {
-        if (owner.exited) return;
+        if (owner.exited) {
+          return;
+        }
         const pid = child.pid;
-        if (pid === undefined) return;
+        if (pid === undefined) {
+          return;
+        }
         try {
-          if (!child.kill() && child.pid !== undefined)
+          if (!child.kill() && child.pid !== undefined) {
             throw native("Utility process could not be terminated", { pid });
-        } catch (cause) {
-          throw cause instanceof SewedError
-            ? cause
-            : native("Utility process termination failed", cause);
+          }
+        } catch (error) {
+          throw error instanceof SewedError
+            ? error
+            : native("Utility process termination failed", error);
         }
       };
       const launcher = yield* Effect.acquireRelease(
@@ -293,7 +319,9 @@ export const spawn = <
             owner.stop("scope-closed");
             if (!owner.exited) {
               const error = post({ _tag: "Shutdown" });
-              if (error) yield* Effect.sync(() => kill(child));
+              if (error) {
+                yield* Effect.sync(() => kill(child));
+              }
             }
             yield* owner.exit.pipe(
               Effect.timeoutOrElse({
@@ -322,7 +350,9 @@ export const spawn = <
               Effect.sync(() => {
                 child.off("message", receive);
                 child.off("error", processError);
-                if (owner.exited) child.off("exit", exitedBy);
+                if (owner.exited) {
+                  child.off("exit", exitedBy);
+                }
               }),
             ),
           ),
@@ -350,7 +380,9 @@ export const spawn = <
           MainContext,
           Effect.suspend(() => {
             owner.stop("shutdown");
-            if (owner.exited) return Effect.void;
+            if (owner.exited) {
+              return Effect.void;
+            }
             const error = post({ _tag: "Shutdown" });
             return error === undefined ? Effect.void : Effect.fail(error);
           }),
@@ -359,7 +391,9 @@ export const spawn = <
           MainContext,
           Effect.suspend(() => {
             owner.stop("terminated");
-            if (owner.exited) return Effect.void;
+            if (owner.exited) {
+              return Effect.void;
+            }
             try {
               kill(utility);
               return owner.exit.pipe(
@@ -374,11 +408,11 @@ export const spawn = <
                 }),
                 Effect.asVoid,
               );
-            } catch (cause) {
+            } catch (error) {
               return Effect.fail(
-                cause instanceof SewedError
-                  ? cause
-                  : native("Could not terminate utility process", cause),
+                error instanceof SewedError
+                  ? error
+                  : native("Could not terminate utility process", error),
               );
             }
           }),
@@ -393,7 +427,9 @@ export const spawn = <
             () => new MessageChannelMain(),
             (port) => {
               const error = post({ _tag: "Connect" }, [port]);
-              if (error) throw error;
+              if (error) {
+                throw error;
+              }
             },
           ),
         },

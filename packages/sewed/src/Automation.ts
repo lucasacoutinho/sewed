@@ -95,7 +95,9 @@ export const InputEvent = Schema.Union([MouseInput, MouseWheelInput, KeyboardInp
 export type InputEvent = typeof InputEvent.Type;
 
 /** The DevTools methods a declaration allows; none when the declaration has no allowlist. */
-export type DevToolsOf<A extends Declaration> = A extends { readonly devtools: readonly string[] }
+export type DevToolsOf<A extends Declaration> = A extends {
+  readonly devtools: ReadonlyArray<string>;
+}
   ? A["devtools"][number]
   : never;
 

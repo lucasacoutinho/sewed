@@ -44,6 +44,8 @@ export const failureOf = <A, E>(closed: Closed<A, E>): Cause.Cause<E | SewedErro
     Exit.isFailure(closed.exit) && !Cause.hasInterruptsOnly(closed.exit.cause)
       ? closed.exit.cause
       : undefined;
-  if (Exit.isSuccess(closed.scope)) return own;
+  if (Exit.isSuccess(closed.scope)) {
+    return own;
+  }
   return own === undefined ? closed.scope.cause : Cause.combine(own, closed.scope.cause);
 };

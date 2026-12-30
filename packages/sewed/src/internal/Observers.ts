@@ -14,23 +14,32 @@ export const make = <A>(what: string, options: { readonly replayLatest?: boolean
   let finished = false;
   let latest: A | undefined;
   return {
-    publish(value: A) {
-      if (finished) return;
-      if (options.replayLatest === true) latest = value;
+    publish: (value: A) => {
+      if (finished) {
+        return;
+      }
+      if (options.replayLatest === true) {
+        latest = value;
+      }
       for (const queue of observers) {
-        if (!Queue.offerUnsafe(queue, value))
+        if (!Queue.offerUnsafe(queue, value)) {
           Queue.failCauseUnsafe(
             queue,
             Cause.fail(
               new SewedError({ code: "Limit", message: `${what} observer queue is full` }),
             ),
           );
+        }
       }
     },
-    finish() {
-      if (finished) return;
+    finish: () => {
+      if (finished) {
+        return;
+      }
       finished = true;
-      for (const queue of observers) Queue.endUnsafe(queue);
+      for (const queue of observers) {
+        Queue.endUnsafe(queue);
+      }
       observers.clear();
     },
     get finished() {
@@ -45,7 +54,9 @@ export const make = <A>(what: string, options: { readonly replayLatest?: boolean
               finished
                 ? Effect.fail(new SewedError({ code: "Closed", message: `${what} is closed` }))
                 : Effect.sync(() => {
-                    if (latest !== undefined) Queue.offerUnsafe(queue, latest);
+                    if (latest !== undefined) {
+                      Queue.offerUnsafe(queue, latest);
+                    }
                     observers.add(queue);
                   }),
             ),

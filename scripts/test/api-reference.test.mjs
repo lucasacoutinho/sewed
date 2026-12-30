@@ -18,21 +18,23 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const workspace = fileURLToPath(new URL("../../", import.meta.url));
 
-test("the API reference covers every typed public package entry", () => {
+void test("the API reference covers every typed public package entry", () => {
   const reference = readFileSync(join(workspace, "docs/reference.md"), "utf8");
   for (const directory of readdirSync(join(workspace, "packages"))) {
     const pkg = JSON.parse(
       readFileSync(join(workspace, "packages", directory, "package.json"), "utf8"),
     );
     for (const [entry, target] of Object.entries(pkg.exports ?? {})) {
-      if (typeof target !== "object" || target.types === undefined) continue;
+      if (typeof target !== "object" || target.types === undefined) {
+        continue;
+      }
       const name = pkg.name + (entry === "." ? "" : entry.slice(1));
       assert.ok(reference.includes(`## \`${name}\`\n`), `missing ${name}`);
     }
   }
 });
 
-test("a note for a removed export fails before replacing the accepted reference", () => {
+void test("a note for a removed export fails before replacing the accepted reference", () => {
   fixture(({ root, run }) => {
     writeFileSync(join(root, "packages/fixture/lib/index.d.ts"), "export type Renamed = string;\n");
     const result = run();
@@ -42,7 +44,7 @@ test("a note for a removed export fails before replacing the accepted reference"
   });
 });
 
-test("reference generation preserves the existing guide when formatting fails", () => {
+void test("reference generation preserves the existing guide when formatting fails", () => {
   fixture(({ root, run }) => {
     const file = join(root, "docs/reference.md");
     const before = readFileSync(file, "utf8");
@@ -61,7 +63,7 @@ test("reference generation preserves the existing guide when formatting fails", 
   });
 });
 
-test("reference generation rejects unexpected arguments before reading or writing files", () => {
+void test("reference generation rejects unexpected arguments before reading or writing files", () => {
   fixture(({ root, run }) => {
     rmSync(join(root, "tsconfig.json"));
     for (const args of [["--unknown"], ["--check", "--unknown"], ["--check", "--check"]]) {
@@ -73,7 +75,7 @@ test("reference generation rejects unexpected arguments before reading or writin
   });
 });
 
-test("reference publication failure keeps the guide and removes the temporary candidate", () => {
+void test("reference publication failure keeps the guide and removes the temporary candidate", () => {
   fixture(({ root }) => {
     rmSync(join(root, "node_modules/oxfmt"), { recursive: true });
     symlinkSync(
@@ -108,7 +110,7 @@ test("reference publication failure keeps the guide and removes the temporary ca
   });
 });
 
-test("reference generation and checking own their paths when called from another directory", () => {
+void test("reference generation and checking own their paths when called from another directory", () => {
   fixture(({ root }) => {
     rmSync(join(root, "node_modules/oxfmt"), { recursive: true });
     symlinkSync(
@@ -146,7 +148,7 @@ test("reference generation and checking own their paths when called from another
   });
 });
 
-test("formatter uses its declared Node entry without a shell shim or executable bit", () => {
+void test("formatter uses its declared Node entry without a shell shim or executable bit", () => {
   fixture(({ root, run }) => {
     const bin = "format entry.mjs";
     writeFileSync(
@@ -172,7 +174,7 @@ test("formatter uses its declared Node entry without a shell shim or executable 
   });
 });
 
-test("an absent formatter bin preserves the accepted reference and removes the candidate", () => {
+void test("an absent formatter bin preserves the accepted reference and removes the candidate", () => {
   fixture(({ root, run }) => {
     writeFileSync(
       join(root, "node_modules/oxfmt/package.json"),
@@ -186,7 +188,7 @@ test("an absent formatter bin preserves the accepted reference and removes the c
   });
 });
 
-test("reference formatting retains the project's formatter configuration", () => {
+void test("reference formatting retains the project's formatter configuration", () => {
   fixture(({ root, run }) => {
     rmSync(join(root, "node_modules/oxfmt"), { recursive: true });
     symlinkSync(
@@ -209,8 +211,9 @@ function fixture(runTest) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sewed-reference tools & (space) ! $;%-")));
   try {
     mkdirSync(join(root, "scripts/internal"), { recursive: true });
-    for (const file of ["api-reference.mjs", "internal/package-manifest.mjs"])
+    for (const file of ["api-reference.mjs", "internal/package-manifest.mjs"]) {
       cpSync(join(workspace, "scripts", file), join(root, "scripts", file));
+    }
     writeFileSync(
       join(root, "scripts/internal/reference-notes.mjs"),
       'export const referenceNotes = new Map([["fixture:Value", ["A fixture value."]]]);\n',

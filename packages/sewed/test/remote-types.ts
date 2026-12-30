@@ -1,10 +1,12 @@
-import { Context, Effect, Layer, Schema, SchemaGetter, Scope, Stream } from "effect";
+import type { Scope } from "effect";
+import { Context, Effect, Layer, Schema, SchemaGetter, Stream } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcMiddleware } from "effect/rpc";
-import * as Binding from "../src/Binding.ts";
+import { slot as bindingSlot } from "../src/Binding.ts";
 import type { ClientContext } from "../src/RuntimeContext.ts";
 import type { HandlerServices } from "../src/Runtime.ts";
-import { SewedError } from "../src/SewedError.ts";
-import * as Remote from "../src/Remote.ts";
+import type { SewedError } from "../src/SewedError.ts";
+import { make as remoteMake, layer as remoteLayer, acquire } from "../src/Remote.ts";
+import type { Handle } from "../src/Remote.ts";
 
 class CodecEncode extends Context.Service<CodecEncode, { readonly direction: "encode" }>()(
   "remote-types/CodecEncode",
@@ -47,16 +49,16 @@ const Methods = RpcGroup.make(
 );
 type MethodsRpcs = RpcGroup.Rpcs<typeof Methods>;
 
-const Reader = Remote.make({
+const Reader = remoteMake({
   payload: Schema.Struct({ path: CodedString }),
   protocol: Methods,
   error: CodedFailure,
 });
 type ReaderWireRpcs = RpcGroup.Rpcs<typeof Reader.protocol>;
-const Readers = Binding.slot("remote-types/readers", Reader.protocol);
+const Readers = bindingSlot("remote-types/readers", Reader.protocol);
 const authMiddleware = Layer.succeed(Auth, (effect) => effect);
 
-const resourceLayer = Remote.layer(Reader, ({ path }) =>
+const resourceLayer = remoteLayer(Reader, ({ path }) =>
   Layer.mergeAll(
     Methods.toLayer(
       Effect.gen(function* () {
@@ -86,9 +88,9 @@ const missingResourceServices: Layer.Layer<
 > = resourceLayer;
 void missingResourceServices;
 
-const acquired = Remote.acquire(Reader, Readers, { path: "/tmp/example" });
+const acquired = acquire(Reader, Readers, { path: "/tmp/example" });
 const acquiredShape: Effect.Effect<
-  Remote.Handle<MethodsRpcs, typeof CodedFailure>,
+  Handle<MethodsRpcs, typeof CodedFailure>,
   AcquisitionFailure | SewedError,
   ClientContext | Scope.Scope | Rpc.MiddlewareClient<ReaderWireRpcs> | CodecEncode | CodecDecode
 > = acquired;
@@ -111,7 +113,7 @@ const useReader = Effect.gen(function* () {
 void useReader;
 
 const releaseOnly = (
-  handle: Remote.Handle<MethodsRpcs, typeof CodedFailure>,
+  handle: Handle<MethodsRpcs, typeof CodedFailure>,
 ): Effect.Effect<
   void,
   AcquisitionFailure | SewedError,
@@ -121,12 +123,12 @@ void releaseOnly;
 
 // @ts-expect-error Releasing a lease still requires the caller's ClientContext.
 const missingReleaseContext: (
-  handle: Remote.Handle<MethodsRpcs, typeof CodedFailure>,
+  handle: Handle<MethodsRpcs, typeof CodedFailure>,
 ) => Effect.Effect<void, unknown, Rpc.MiddlewareClient<MethodsRpcs>> = releaseOnly;
 void missingReleaseContext;
 
 // The opaque handle exposes only the declared client and release operation.
-const inspectHandle = (opaque: Remote.Handle<MethodsRpcs, typeof CodedFailure>) => {
+const inspectHandle = (opaque: Handle<MethodsRpcs, typeof CodedFailure>) => {
   void opaque.client.read;
   void opaque.release;
   // @ts-expect-error Raw lease fields are not part of the handle.
@@ -144,13 +146,13 @@ const missingAuth: Effect.Effect<
 void missingAuth;
 
 const OtherMethods = RpcGroup.make(Rpc.make("other", { success: Schema.String }));
-const OtherReader = Remote.make({
+const OtherReader = remoteMake({
   payload: Schema.Struct({ path: Schema.String }),
   protocol: OtherMethods,
 });
-const OtherSlot = Binding.slot("remote-types/other", OtherReader.protocol);
+const OtherSlot = bindingSlot("remote-types/other", OtherReader.protocol);
 // @ts-expect-error A method slot with another protocol cannot satisfy the reader definition.
-const mismatchedSlot = Remote.acquire(Reader, OtherSlot, { path: "/tmp/example" });
+const mismatchedSlot = acquire(Reader, OtherSlot, { path: "/tmp/example" });
 void mismatchedSlot;
 
 void Auth;

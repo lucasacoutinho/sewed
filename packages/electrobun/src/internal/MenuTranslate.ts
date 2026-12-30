@@ -19,15 +19,15 @@ type AnySewedItem = Menu.Item | Menu.ApplicationItem;
 
 /** Translates Sewed menu trees into Electrobun `MenuItemConfig[]` and tracks mutable item states. */
 export const translateMenu = (
-  items: readonly AnySewedItem[],
+  items: ReadonlyArray<AnySewedItem>,
   actionPrefix: string,
 ): {
-  readonly config: ElectrobunMenuItemConfig[];
+  readonly config: Array<ElectrobunMenuItemConfig>;
   readonly tracked: Map<string, TrackedMenuItem>;
 } => {
   const tracked = new Map<string, TrackedMenuItem>();
 
-  const convert = (entries: readonly AnySewedItem[]): ElectrobunMenuItemConfig[] =>
+  const convert = (entries: ReadonlyArray<AnySewedItem>): Array<ElectrobunMenuItemConfig> =>
     entries.map((entry): ElectrobunMenuItemConfig => {
       switch (entry.kind) {
         case "separator":
@@ -37,9 +37,9 @@ export const translateMenu = (
         case "submenu": {
           const submenu = convert(entry.items);
           return {
-            ...(entry.label === undefined ? {} : { label: entry.label }),
-            ...("role" in entry && entry.role !== undefined ? { role: entry.role } : {}),
-            ...(entry.enabled === undefined ? {} : { enabled: entry.enabled }),
+            ...(entry.label === undefined ? null : { label: entry.label }),
+            ...("role" in entry && entry.role !== undefined ? { role: entry.role } : null),
+            ...(entry.enabled === undefined ? null : { enabled: entry.enabled }),
             submenu,
           };
         }
@@ -51,8 +51,8 @@ export const translateMenu = (
             enabled: entry.enabled ?? true,
             checked: false,
             visible: true,
-            ...(entry.sublabel === undefined ? {} : { sublabel: entry.sublabel }),
-            ...(entry.toolTip === undefined ? {} : { toolTip: entry.toolTip }),
+            ...(entry.sublabel === undefined ? null : { sublabel: entry.sublabel }),
+            ...(entry.toolTip === undefined ? null : { toolTip: entry.toolTip }),
           };
           tracked.set(entry.id, item);
           return {
@@ -62,8 +62,8 @@ export const translateMenu = (
             enabled: item.enabled,
             ...("accelerator" in entry && entry.accelerator !== undefined
               ? { accelerator: entry.accelerator }
-              : {}),
-            ...(entry.toolTip === undefined ? {} : { tooltip: entry.toolTip }),
+              : null),
+            ...(entry.toolTip === undefined ? null : { tooltip: entry.toolTip }),
           };
         }
         case "checkbox":
@@ -75,8 +75,8 @@ export const translateMenu = (
             enabled: entry.enabled ?? true,
             checked: entry.checked,
             visible: true,
-            ...(entry.sublabel === undefined ? {} : { sublabel: entry.sublabel }),
-            ...(entry.toolTip === undefined ? {} : { toolTip: entry.toolTip }),
+            ...(entry.sublabel === undefined ? null : { sublabel: entry.sublabel }),
+            ...(entry.toolTip === undefined ? null : { toolTip: entry.toolTip }),
           };
           tracked.set(entry.id, item);
           return {
@@ -87,9 +87,13 @@ export const translateMenu = (
             checked: item.checked,
             ...("accelerator" in entry && entry.accelerator !== undefined
               ? { accelerator: entry.accelerator }
-              : {}),
-            ...(entry.toolTip === undefined ? {} : { tooltip: entry.toolTip }),
+              : null),
+            ...(entry.toolTip === undefined ? null : { tooltip: entry.toolTip }),
           };
+        }
+        default: {
+          const exhaustive: never = entry;
+          return exhaustive;
         }
       }
     });
@@ -103,11 +107,17 @@ export const selectionFromAction = (
   tracked: ReadonlyMap<string, TrackedMenuItem>,
 ): Menu.Selection | undefined => {
   const prefix = `${actionPrefix}:`;
-  if (!action.startsWith(prefix)) return undefined;
+  if (!action.startsWith(prefix)) {
+    return undefined;
+  }
   const id = action.slice(prefix.length);
   const item = tracked.get(id);
-  if (item === undefined) return undefined;
-  if (item.kind === "command") return { kind: "command", id };
+  if (item === undefined) {
+    return undefined;
+  }
+  if (item.kind === "command") {
+    return { kind: "command", id };
+  }
   if (item.kind === "checkbox") {
     item.checked = !item.checked;
     return { kind: "checkbox", id, checked: item.checked };
@@ -122,8 +132,9 @@ export const readItemState = (
 ): Effect.Effect<Menu.ItemState, SewedError> =>
   Effect.suspend(() => {
     const item = tracked.get(id);
-    if (item === undefined)
+    if (item === undefined) {
       return Effect.fail(new SewedError({ code: "Protocol", message: `Unknown menu item: ${id}` }));
+    }
     return Effect.succeed({
       id: item.id,
       label: item.label,
@@ -144,13 +155,24 @@ export const applyItemUpdate = (
     try: () => {
       const valid = decodeUpdate(change);
       const item = tracked.get(id);
-      if (item === undefined)
+      if (item === undefined) {
         throw new SewedError({ code: "Protocol", message: `Unknown menu item: ${id}` });
-      if (valid.label !== undefined) item.label = valid.label;
-      if (valid.enabled !== undefined) item.enabled = valid.enabled;
-      if (valid.visible !== undefined) item.visible = valid.visible;
-      if (valid.checked !== undefined) item.checked = valid.checked;
-      if (valid.sublabel !== undefined) item.sublabel = valid.sublabel;
+      }
+      if (valid.label !== undefined) {
+        item.label = valid.label;
+      }
+      if (valid.enabled !== undefined) {
+        item.enabled = valid.enabled;
+      }
+      if (valid.visible !== undefined) {
+        item.visible = valid.visible;
+      }
+      if (valid.checked !== undefined) {
+        item.checked = valid.checked;
+      }
+      if (valid.sublabel !== undefined) {
+        item.sublabel = valid.sublabel;
+      }
       return item;
     },
     catch: (cause) =>

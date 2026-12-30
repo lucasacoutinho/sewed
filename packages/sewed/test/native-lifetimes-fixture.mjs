@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { mock, test } from "node:test";
 import { Context, Deferred, Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Binding from "../lib/Binding.js";
+import { slot as bindingSlot, makeBound, factoryOf, to as bindingTo } from "../lib/Binding.js";
 import { SewedError } from "../lib/SewedError.js";
 import { MainContext, mainIdentity } from "../lib/RuntimeContext.js";
 
@@ -11,12 +11,16 @@ class Port extends EventEmitter {
   closed = false;
   peer;
   postMessage(data) {
-    if (this.closed) throw new Error("port is closed");
+    if (this.closed) {
+      throw new Error("port is closed");
+    }
     this.peer.emit("message", { data: structuredClone(data) });
   }
   start() {}
   close() {
-    if (this.closed) return;
+    if (this.closed) {
+      return;
+    }
     this.closed = true;
     this.emit("close");
     this.peer?.close();
@@ -61,7 +65,7 @@ const { contentsLifecycle } = await import("../lib/internal/View.js");
 const { host } = await import("../lib/Host.js");
 const { make: touchBar } = await import("../lib/internal/TouchBar.js");
 const { show: showNotification } = await import("../lib/internal/Notification.js");
-const slot = Binding.slot(
+const slot = bindingSlot(
   "bridge-lifetime",
   RpcGroup.make(Rpc.make("read", { success: Schema.Void })),
 );
@@ -69,8 +73,12 @@ const id = "00000000-0000-0000-0000-000000000001";
 const waitFor = async (predicate, description) => {
   const deadline = Date.now() + 1000;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out: ${description}`);
-    await new Promise((resolve) => setTimeout(resolve, 2));
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out: ${description}`);
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 2);
+    });
   }
 };
 const setup = (connect, attach) => {
@@ -89,7 +97,7 @@ const setup = (connect, attach) => {
   contents.ipc = ipc;
   const bridge = mainBridge(contents, scope, undefined);
   bridge.configure(new URL(contents.mainFrame.url), [
-    Binding.makeBound(slot, "owner", { connect, ...(attach === undefined ? {} : { attach }) }),
+    makeBound(slot, "owner", { connect, ...(attach === undefined ? null : { attach }) }),
   ]);
   const event = { senderFrame: contents.mainFrame };
   const session = handlers.get("sewed:hello")(event).session;
@@ -106,14 +114,16 @@ const setup = (connect, attach) => {
 };
 const transport = () => ({ send() {}, close() {}, subscribe: () => () => {} });
 
-test("view closure retries a failed native close and detaches once before releasing services", async () => {
+void test("view closure retries a failed native close and detaches once before releasing services", async () => {
   const lifetime = Scope.makeUnsafe();
   const order = [];
   const webContents = new EventEmitter();
   let attempts = 0;
   webContents.isDestroyed = () => attempts === 2;
   webContents.close = () => {
-    if (++attempts === 1) throw new Error("busy");
+    if (++attempts === 1) {
+      throw new Error("busy");
+    }
     webContents.emit("destroyed");
   };
   const view = await Effect.runPromise(
@@ -139,7 +149,7 @@ test("view closure retries a failed native close and detaches once before releas
   assert.equal(webContents.listenerCount("destroyed"), 0);
 });
 
-test("only the live main frame can open a port with the current session token", async () => {
+void test("only the live main frame can open a port with the current session token", async () => {
   const state = setup(Effect.succeed(transport()));
   try {
     state.event.senderFrame = { url: state.contents.mainFrame.url };
@@ -154,7 +164,7 @@ test("only the live main frame can open a port with the current session token", 
 });
 
 for (const boundary of ["connection", "document", "owner"]) {
-  test(`${boundary} closure cancels a pending connection acquisition`, async () => {
+  void test(`${boundary} closure cancels a pending connection acquisition`, async () => {
     const gate = Deferred.makeUnsafe();
     let started = false;
     let continued = false;
@@ -184,10 +194,13 @@ for (const boundary of ["connection", "document", "owner"]) {
     );
     try {
       await waitFor(() => started, "acquisition starts");
-      if (boundary === "connection") state.close();
-      else if (boundary === "document")
+      if (boundary === "connection") {
+        state.close();
+      } else if (boundary === "document") {
         state.ipc.emit("sewed:disconnect", state.event, state.session);
-      else await Effect.runPromise(Scope.close(state.scope, Exit.void));
+      } else {
+        await Effect.runPromise(Scope.close(state.scope, Exit.void));
+      }
       await waitFor(() => settled, "acquisition rejects after closure");
       assert.ok(failure instanceof SewedError && failure.code === "Closed");
       assert.equal(continued, false);
@@ -200,14 +213,16 @@ for (const boundary of ["connection", "document", "owner"]) {
   });
 }
 
-test("a cancelled uninterruptible acquisition cannot replace or close a reused connection id", async () => {
+void test("a cancelled uninterruptible acquisition cannot replace or close a reused connection id", async () => {
   const gate = Deferred.makeUnsafe();
   let attempts = 0;
   let started = false;
   const state = setup(
     Effect.suspend(() => {
       attempts++;
-      if (attempts > 1) return Effect.succeed(transport());
+      if (attempts > 1) {
+        return Effect.succeed(transport());
+      }
       return Effect.sync(() => {
         started = true;
       }).pipe(Effect.andThen(Deferred.await(gate)), Effect.as(transport()), Effect.uninterruptible);
@@ -235,7 +250,7 @@ test("a cancelled uninterruptible acquisition cannot replace or close a reused c
   }
 });
 
-test("a failed acquisition preserves its typed error and allows another connection", async () => {
+void test("a failed acquisition preserves its typed error and allows another connection", async () => {
   const original = new SewedError({ code: "Native", message: "owner acquisition failed" });
   let attempts = 0;
   const state = setup(
@@ -250,7 +265,7 @@ test("a failed acquisition preserves its typed error and allows another connecti
   }
 });
 
-test("a failed renderer close notification cannot prevent connection cleanup", async () => {
+void test("a failed renderer close notification cannot prevent connection cleanup", async () => {
   let released = 0;
   const state = setup(
     Effect.acquireRelease(Effect.succeed(transport()), () =>
@@ -272,7 +287,7 @@ test("a failed renderer close notification cannot prevent connection cleanup", a
   }
 });
 
-test("owner shutdown preserves its exit in acquired resource finalizers", async () => {
+void test("owner shutdown preserves its exit in acquired resource finalizers", async () => {
   let observed;
   const state = setup(
     Effect.addFinalizer((exit) =>
@@ -291,7 +306,7 @@ test("owner shutdown preserves its exit in acquired resource finalizers", async 
   }
 });
 
-test("closing waits for uninterruptible acquisition before releasing its resources", async () => {
+void test("closing waits for uninterruptible acquisition before releasing its resources", async () => {
   const gate = Deferred.makeUnsafe();
   let started = false;
   let released = 0;
@@ -317,7 +332,9 @@ test("closing waits for uninterruptible acquisition before releasing its resourc
   try {
     await waitFor(() => started, "uninterruptible acquisition starts");
     state.close();
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     assert.equal(released, 0);
     assert.equal(settled, false);
     Deferred.doneUnsafe(gate, Effect.void);
@@ -332,7 +349,7 @@ test("closing waits for uninterruptible acquisition before releasing its resourc
   }
 });
 
-test("a stale acquisition failure cannot close the replacement using its old id", async () => {
+void test("a stale acquisition failure cannot close the replacement using its old id", async () => {
   const gate = Deferred.makeUnsafe();
   const failure = new SewedError({ code: "Native", message: "late owner failure" });
   let started = false;
@@ -370,7 +387,7 @@ test("a stale acquisition failure cannot close the replacement using its old id"
   }
 });
 
-test("native main attachments isolate malformed requests and retire pending work on identity violations and owner exit", async () => {
+void test("native main attachments isolate malformed requests and retire pending work on identity violations and owner exit", async () => {
   const ownerScope = Scope.makeUnsafe();
   let started = 0;
   let released = 0;
@@ -391,7 +408,7 @@ test("native main attachments isolate malformed requests and retire pending work
       }),
     ).pipe(Scope.provide(ownerScope), Effect.provideService(MainContext, mainIdentity)),
   );
-  const factory = Binding.factoryOf(Binding.to(slot, owner));
+  const factory = factoryOf(bindingTo(slot, owner));
   const state = setup(factory.connect, factory.attach);
   try {
     await state.open();
@@ -432,7 +449,7 @@ test("native main attachments isolate malformed requests and retire pending work
   }
 });
 
-test("touch bar observers end when their window closes", async () => {
+void test("touch bar observers end when their window closes", async () => {
   const closed = Deferred.makeUnsafe();
   let windowClosed = false;
   const handle = touchBar({}, () => windowClosed, closed);
@@ -444,7 +461,9 @@ test("touch bar observers end when their window closes", async () => {
     completed = true;
   });
   try {
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     windowClosed = true;
     Deferred.doneUnsafe(closed, Effect.void);
     await waitFor(() => completed, "touch bar observation ends");
@@ -453,7 +472,7 @@ test("touch bar observers end when their window closes", async () => {
   }
 });
 
-test("a notification that fails to show releases its native object and listeners immediately", async () => {
+void test("a notification that fails to show releases its native object and listeners immediately", async () => {
   const scope = Scope.makeUnsafe();
   try {
     const result = await Effect.runPromiseExit(
@@ -564,7 +583,7 @@ const stateWindow = async () => {
   return { native, scope, handle };
 };
 
-test("state subscriptions read fresh native state after unobserved mutations", async () => {
+void test("state subscriptions read fresh native state after unobserved mutations", async () => {
   const { native, scope, handle } = await stateWindow();
   try {
     native.fullScreen = true;
@@ -596,7 +615,7 @@ test("state subscriptions read fresh native state after unobserved mutations", a
   }
 });
 
-test("state observation lasts until its final subscriber releases", async () => {
+void test("state observation lasts until its final subscriber releases", async () => {
   const { native, scope, handle } = await stateWindow();
   const first = [];
   const second = [];
@@ -629,7 +648,9 @@ test("state observation lasts until its final subscriber releases", async () => 
       handle.setTitle("no state observers").pipe(Effect.provideService(MainContext, mainIdentity)),
     );
     native.emit("resize");
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     assert.equal(native.reads, reads, "unobserved mutations do not query a snapshot");
     const resumed = await Effect.runPromise(
       handle.state.pipe(
@@ -641,13 +662,17 @@ test("state observation lasts until its final subscriber releases", async () => 
     assert.equal(resumed[0].title, "no state observers");
     assert.equal(resumed[0].bounds.width, 960);
   } finally {
-    if (one) await Effect.runPromise(Fiber.interrupt(one));
-    if (two) await Effect.runPromise(Fiber.interrupt(two));
+    if (one) {
+      await Effect.runPromise(Fiber.interrupt(one));
+    }
+    if (two) {
+      await Effect.runPromise(Fiber.interrupt(two));
+    }
     await Effect.runPromise(Scope.close(scope, Exit.void));
   }
 });
 
-test("a native event burst publishes one final state and releases queued refreshes", async () => {
+void test("a native event burst publishes one final state and releases queued refreshes", async () => {
   const { native, scope, handle } = await stateWindow();
   const values = [];
   let fiber;
@@ -675,15 +700,19 @@ test("a native event burst publishes one final state and releases queued refresh
     native.emit("resize");
     await Effect.runPromise(Fiber.interrupt(fiber));
     const releasedReads = native.reads;
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     assert.equal(native.reads, releasedReads, "released observation cannot refresh later");
   } finally {
-    if (fiber) await Effect.runPromise(Fiber.interrupt(fiber));
+    if (fiber) {
+      await Effect.runPromise(Fiber.interrupt(fiber));
+    }
     await Effect.runPromise(Scope.close(scope, Exit.void));
   }
 });
 
-test("an observed setting cancels the pending native-event refresh", async () => {
+void test("an observed setting cancels the pending native-event refresh", async () => {
   const { native, scope, handle } = await stateWindow();
   const values = [];
   let fiber;
@@ -702,17 +731,21 @@ test("an observed setting cancels the pending native-event refresh", async () =>
       handle.setTitle("synchronous update").pipe(Effect.provideService(MainContext, mainIdentity)),
     );
     await waitFor(() => values.at(-1).title === "synchronous update", "setting state");
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     assert.equal(values.length, 2);
     assert.equal(native.reads - reads, 1);
   } finally {
-    if (fiber) await Effect.runPromise(Fiber.interrupt(fiber));
+    if (fiber) {
+      await Effect.runPromise(Fiber.interrupt(fiber));
+    }
     await Effect.runPromise(Scope.close(scope, Exit.void));
   }
 });
 
 for (const event of ["enter-full-screen", "leave-full-screen", "resize"]) {
-  test(`${event} publishes state after the native event's mutation finishes`, async () => {
+  void test(`${event} publishes state after the native event's mutation finishes`, async () => {
     const native = new Window();
     const entering = event !== "leave-full-screen";
     native.fullScreen = !entering;
@@ -741,7 +774,9 @@ for (const event of ["enter-full-screen", "leave-full-screen", "resize"]) {
       native.contentBounds = entering
         ? { x: 0, y: 0, width: 1920, height: 1080 }
         : { x: 0, y: 26, width: 480, height: 294 };
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
       await waitFor(() => values.length > 1, "native transition state");
       assert.equal(values.at(-1).fullScreen, entering);
       assert.equal(values.at(-1).menuBarVisible, !entering);
@@ -749,11 +784,15 @@ for (const event of ["enter-full-screen", "leave-full-screen", "resize"]) {
       native.emit(event);
       await Effect.runPromise(Scope.close(scope, Exit.void));
       const readsAtClosure = native.reads;
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
       assert.equal(native.reads, readsAtClosure, "queued callbacks cannot read a closed window");
       assert.equal(native.listenerCount(event), 0);
     } finally {
-      if (fiber) await Effect.runPromise(Fiber.interrupt(fiber));
+      if (fiber) {
+        await Effect.runPromise(Fiber.interrupt(fiber));
+      }
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
   });

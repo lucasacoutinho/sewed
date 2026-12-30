@@ -1,5 +1,9 @@
 import { Effect, Layer, PubSub, Schema, Stream } from "effect";
 import { Sink } from "./internal/Diagnostics.ts";
+
+const requestKey = (event: { ownerId: string; clientId: number; requestId: string }) =>
+  JSON.stringify([event.ownerId, event.clientId, event.requestId]);
+
 export { health as runtimeHealth, instrument } from "./internal/Tracing.ts";
 export type { HealthOptions, InstrumentOptions } from "./internal/Tracing.ts";
 
@@ -211,12 +215,12 @@ export interface Record {
   readonly event: Event;
 }
 export interface Snapshot {
-  readonly events: readonly Record[];
-  readonly owners: readonly Extract<Event, { _tag: "OwnerStarted" }>[];
-  readonly bindings: readonly Extract<Event, { _tag: "BindingOpened" }>[];
-  readonly requests: readonly Extract<Event, { _tag: "RequestStarted" }>[];
-  readonly resources: readonly ResourceChanged[];
-  readonly transfers: readonly TransferProgress[];
+  readonly events: ReadonlyArray<Record>;
+  readonly owners: ReadonlyArray<Extract<Event, { _tag: "OwnerStarted" }>>;
+  readonly bindings: ReadonlyArray<Extract<Event, { _tag: "BindingOpened" }>>;
+  readonly requests: ReadonlyArray<Extract<Event, { _tag: "RequestStarted" }>>;
+  readonly resources: ReadonlyArray<ResourceChanged>;
+  readonly transfers: ReadonlyArray<TransferProgress>;
   readonly dropped: number;
   /** Number of live resource records evicted from the bounded active map. */
   readonly resourceDropped: number;
@@ -233,10 +237,11 @@ export const make = (options: { readonly capacity?: number; readonly tracing?: b
     const surrounding = yield* Effect.context<never>();
     const runSync = Effect.runSyncWith(surrounding);
     const capacity = options.capacity ?? 256;
-    if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 65536)
+    if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 65_536) {
       return yield* Effect.die(new RangeError("Diagnostics capacity must be between 1 and 65536"));
+    }
     const updates = yield* PubSub.sliding<Record>({ capacity });
-    const events: Record[] = [];
+    const events: Array<Record> = [];
     let nextEvent = 0;
     const owners = new Map<string, Extract<Event, { _tag: "OwnerStarted" }>>();
     const bindings = new Map<string, Extract<Event, { _tag: "BindingOpened" }>>();
@@ -248,8 +253,7 @@ export const make = (options: { readonly capacity?: number; readonly tracing?: b
     let resourceDropped = 0;
     let transferDropped = 0;
     let closed = false;
-    const requestKey = (event: { ownerId: string; clientId: number; requestId: string }) =>
-      JSON.stringify([event.ownerId, event.clientId, event.requestId]);
+
     const retain = <A>(map: Map<string, A>, key: string, value: A, onDrop: () => void): void => {
       if (!map.has(key) && map.size >= capacity) {
         const oldest = map.keys().next();
@@ -276,14 +280,26 @@ export const make = (options: { readonly capacity?: number; readonly tracing?: b
           return;
         case "OwnerClosed":
           owners.delete(event.ownerId);
-          for (const [key, binding] of bindings)
-            if (binding.runtimeId === event.ownerId) bindings.delete(key);
-          for (const [key, request] of requests)
-            if (request.ownerId === event.ownerId) requests.delete(key);
-          for (const [key, resource] of resources)
-            if (resource.ownerId === event.ownerId) resources.delete(key);
-          for (const [key, transfer] of transfers)
-            if (transfer.ownerId === event.ownerId) transfers.delete(key);
+          for (const [key, binding] of bindings) {
+            if (binding.runtimeId === event.ownerId) {
+              bindings.delete(key);
+            }
+          }
+          for (const [key, request] of requests) {
+            if (request.ownerId === event.ownerId) {
+              requests.delete(key);
+            }
+          }
+          for (const [key, resource] of resources) {
+            if (resource.ownerId === event.ownerId) {
+              resources.delete(key);
+            }
+          }
+          for (const [key, transfer] of transfers) {
+            if (transfer.ownerId === event.ownerId) {
+              transfers.delete(key);
+            }
+          }
           return;
         case "BindingOpened":
           bindings.set(event.bindingId, event);
@@ -310,17 +326,21 @@ export const make = (options: { readonly capacity?: number; readonly tracing?: b
           return;
         case "TransferProgress": {
           const key = requestKey(event);
-          if (event.terminal) transfers.delete(key);
-          else
+          if (event.terminal) {
+            transfers.delete(key);
+          } else {
             retain(transfers, key, event, () => {
               transferDropped += 1;
             });
+          }
           return;
         }
       }
     };
     const emit = (event: Event) => {
-      if (closed) return;
+      if (closed) {
+        return;
+      }
       updateState(event);
       const record = Object.freeze({
         sequence: ++sequence,
@@ -330,7 +350,9 @@ export const make = (options: { readonly capacity?: number; readonly tracing?: b
       events[nextEvent] = record;
       nextEvent = (nextEvent + 1) % capacity;
       // A full subscription needs the sliding strategy to evict its oldest record.
-      if (!PubSub.publishUnsafe(updates, record)) runSync(PubSub.publish(updates, record));
+      if (!PubSub.publishUnsafe(updates, record)) {
+        runSync(PubSub.publish(updates, record));
+      }
     };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {

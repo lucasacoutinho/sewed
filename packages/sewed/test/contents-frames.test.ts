@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { WebContents as NativeContents } from "electron";
 import { Deferred, Effect, Fiber, Stream } from "effect";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
-import * as ContentsFrames from "../src/internal/ContentsFrames.ts";
+import { main } from "../src/Testing.ts";
+import { make as contentsFramesMake } from "../src/internal/ContentsFrames.ts";
+import { contentsDouble } from "./electron-doubles.ts";
 
 type Sink = (image: unknown, dirty: unknown) => void;
 /** A native image with one representation at `scale`; sizes are reported per scale factor. */
@@ -22,7 +22,7 @@ const dirty = { x: 0, y: 0, width: 2, height: 1 };
 
 /** A structural web contents with Electron's single frame subscription slot. */
 const fakeContents = (offscreen: boolean) => {
-  const calls: unknown[][] = [];
+  const calls: Array<Array<unknown>> = [];
   let subscription: Sink | undefined;
   const emitter = Object.assign(new EventEmitter(), {
     isOffscreen: () => offscreen,
@@ -43,20 +43,16 @@ const fakeContents = (offscreen: boolean) => {
     },
   });
   const closed = Deferred.makeUnsafe<void>();
-  const frames = ContentsFrames.make(
-    // Test-only bridge: the module reads these members structurally.
-    emitter as unknown as NativeContents,
-    {
-      closed,
-      isClosed: () => false,
-      closedError: () => new SewedError({ code: "Closed", message: "closed" }),
-      operation: (run) =>
-        Effect.try({
-          try: run,
-          catch: (cause) => new SewedError({ code: "Native", message: "failed", cause }),
-        }),
-    },
-  );
+  const frames = contentsFramesMake(contentsDouble(emitter), {
+    closed,
+    isClosed: () => false,
+    closedError: () => new SewedError({ code: "Closed", message: "closed" }),
+    operation: (run) =>
+      Effect.try({
+        try: run,
+        catch: (cause) => new SewedError({ code: "Native", message: "failed", cause }),
+      }),
+  });
   return {
     emitter,
     calls,
@@ -66,16 +62,18 @@ const fakeContents = (offscreen: boolean) => {
 };
 
 const run = <A, E>(effect: Effect.Effect<A, E, MainContext>) =>
-  Effect.runPromise(Effect.provide(effect, Testing.main));
+  Effect.runPromise(Effect.provide(effect, main));
 
-test("an offscreen page's paints arrive as bitmaps, and the listener goes with the observer", async () => {
+void test("an offscreen page's paints arrive as bitmaps, and the listener goes with the observer", async () => {
   const fake = fakeContents(true);
   const frames = await run(
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(
         Stream.runCollect(Stream.take(fake.frames.frames(), 2)),
       );
-      while (fake.emitter.listenerCount("paint") === 0) yield* Effect.yieldNow;
+      while (fake.emitter.listenerCount("paint") === 0) {
+        yield* Effect.yieldNow;
+      }
       fake.emitter.emit("paint", {}, dirty, image(0, 0));
       fake.emitter.emit("paint", {}, dirty, image(2, 1));
       yield* Effect.yieldNow;
@@ -96,7 +94,7 @@ test("an offscreen page's paints arrive as bitmaps, and the listener goes with t
   assert.deepEqual(fake.calls, [], "an offscreen page needs no frame subscription");
 });
 
-test("observers of an ordinary page share one frame subscription, ended with the last", async () => {
+void test("observers of an ordinary page share one frame subscription, ended with the last", async () => {
   const fake = fakeContents(false);
   await run(
     Effect.gen(function* () {
@@ -106,8 +104,12 @@ test("observers of an ordinary page share one frame subscription, ended with the
       const second = yield* Effect.forkChild(
         Stream.runCollect(Stream.take(fake.frames.frames(), 2)),
       );
-      while (fake.calls.length === 0) yield* Effect.yieldNow;
-      for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow;
+      while (fake.calls.length === 0) {
+        yield* Effect.yieldNow;
+      }
+      for (let turn = 0; turn < 20; turn++) {
+        yield* Effect.yieldNow;
+      }
       const mismatched = yield* Effect.flip(
         Stream.runCollect(Stream.take(fake.frames.frames({ onlyDirty: true }), 1)),
       );
@@ -122,7 +124,7 @@ test("observers of an ordinary page share one frame subscription, ended with the
   assert.deepEqual(fake.calls, [["begin", false], ["end"]]);
 });
 
-test("a slow observer keeps the newest frames instead of failing", async () => {
+void test("a slow observer keeps the newest frames instead of failing", async () => {
   const fake = fakeContents(true);
   const widths = await run(
     Effect.gen(function* () {
@@ -134,9 +136,12 @@ test("a slow observer keeps the newest frames instead of failing", async () => {
           Stream.runCollect,
         ),
       );
-      while (fake.emitter.listenerCount("paint") === 0) yield* Effect.yieldNow;
-      for (let width = 1; width <= 300; width++)
+      while (fake.emitter.listenerCount("paint") === 0) {
+        yield* Effect.yieldNow;
+      }
+      for (let width = 1; width <= 300; width++) {
         fake.emitter.emit("paint", {}, dirty, image(width, 1));
+      }
       yield* Deferred.succeed(gate, undefined);
       return [...(yield* Fiber.join(fiber))].map((frame) => frame.bitmap.width);
     }),
@@ -145,7 +150,7 @@ test("a slow observer keeps the newest frames instead of failing", async () => {
   assert.equal(widths[1], 300, "the newest frame survives");
 });
 
-test("offscreen controls reach the native contents with decoded input", async () => {
+void test("offscreen controls reach the native contents with decoded input", async () => {
   const fake = fakeContents(true);
   assert.deepEqual(await run(fake.frames.painting), {
     offscreen: true,

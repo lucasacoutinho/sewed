@@ -1,7 +1,7 @@
 import { SewedError } from "@sewed/core";
 import type { Connection, ConnectionBridge, Wire } from "@sewed/core/desktop";
 
-import { headerSize, makeFramer, readChannel } from "./ChannelFrame.ts";
+import { headerSize, isArrayBuffer, makeFramer, readChannel } from "./ChannelFrame.ts";
 
 interface PendingRequest {
   readonly resolve: (value: { readonly result: unknown; readonly chan?: number }) => void;
@@ -13,7 +13,7 @@ interface ChannelEntry {
   readonly chan: number;
   receive?: ((message: unknown) => void) | undefined;
   onClose?: ((reason: SewedError) => void) | undefined;
-  pending: Wire[];
+  pending: Array<Wire>;
   closed: boolean;
 }
 
@@ -24,8 +24,25 @@ export interface WebSocketBridgeOptions {
   readonly WebSocket?: typeof globalThis.WebSocket;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
+type BridgeJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<BridgeJsonValue>
+  | BridgeJsonObject;
+
+interface BridgeJsonObject {
+  readonly [key: string]: BridgeJsonValue | undefined;
+}
+
+type BridgeRequestPayload =
+  | { readonly t: "hello"; readonly pageUrl: string }
+  | { readonly t: "open"; readonly session: string; readonly slot: string; readonly connId: string }
+  | { readonly t: "observe"; readonly session: string; readonly batch: string };
+
+const isRecord = (value: unknown): value is BridgeJsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const errorOfCode = (code: unknown, message: string): SewedError =>
   new SewedError({
@@ -67,7 +84,9 @@ export const createWebSocketBridge = (
   const frame = makeFramer(256 * 1024 + 9);
 
   const lookupChannel = (chan: number): ChannelEntry | undefined => {
-    if (chan === lastChan && lastEntry !== undefined && !lastEntry.closed) return lastEntry;
+    if (chan === lastChan && lastEntry !== undefined && !lastEntry.closed) {
+      return lastEntry;
+    }
     const entry = channels.get(chan);
     if (entry !== undefined && !entry.closed) {
       lastChan = chan;
@@ -78,10 +97,14 @@ export const createWebSocketBridge = (
   };
 
   const failAll = (reason: SewedError) => {
-    for (const waiter of pending.values()) waiter.reject(reason);
+    for (const waiter of pending.values()) {
+      waiter.reject(reason);
+    }
     pending.clear();
     for (const entry of channels.values()) {
-      if (entry.closed) continue;
+      if (entry.closed) {
+        continue;
+      }
       entry.closed = true;
       entry.pending.length = 0;
       entry.onClose?.(reason);
@@ -94,8 +117,12 @@ export const createWebSocketBridge = (
   };
 
   const ensureSocket = (): Promise<WebSocket> => {
-    if (socket !== undefined && socket.readyState === WS.OPEN) return Promise.resolve(socket);
-    if (openPromise !== undefined) return openPromise;
+    if (socket !== undefined && socket.readyState === WS.OPEN) {
+      return Promise.resolve(socket);
+    }
+    if (openPromise !== undefined) {
+      return openPromise;
+    }
     openPromise = new Promise<WebSocket>((resolve, reject) => {
       const ws = new WS(`ws://127.0.0.1:${options.port}/sewed`, `sewed.${options.token}`);
       ws.binaryType = "arraybuffer";
@@ -108,7 +135,7 @@ export const createWebSocketBridge = (
       });
 
       ws.addEventListener("message", (event) => {
-        const data = event.data;
+        const data: unknown = event.data;
         if (typeof data === "string") {
           if (data.length > 3 && data.charCodeAt(0) === 68 && data.charCodeAt(1) === 58) {
             let sep = 2;
@@ -116,34 +143,49 @@ export const createWebSocketBridge = (
             const len = data.length;
             while (sep < len) {
               const code = data.charCodeAt(sep);
-              if (code === 58) break;
-              if (code < 48 || code > 57) return;
+              if (code === 58) {
+                break;
+              }
+              if (code < 48 || code > 57) {
+                return;
+              }
               chan = chan * 10 + (code - 48);
               sep++;
             }
-            if (sep < 3 || sep >= len) return;
+            if (sep < 3 || sep >= len) {
+              return;
+            }
             const entry = lookupChannel(chan);
-            if (entry === undefined) return;
+            if (entry === undefined) {
+              return;
+            }
             const payload = data.slice(sep + 1);
-            if (entry.receive !== undefined) entry.receive(payload);
-            else entry.pending.push(payload);
+            if (entry.receive !== undefined) {
+              entry.receive(payload);
+            } else {
+              entry.pending.push(payload);
+            }
             return;
           }
-          if (!data.startsWith("C:")) return;
+          if (!data.startsWith("C:")) {
+            return;
+          }
           let parsed: unknown;
           try {
             parsed = JSON.parse(data.slice(2));
           } catch {
             return;
           }
-          if (!isRecord(parsed) || typeof parsed.t !== "string") return;
+          if (!isRecord(parsed) || typeof parsed.t !== "string") {
+            return;
+          }
           if (parsed.t === "ok" && typeof parsed.id === "number") {
             const waiter = pending.get(parsed.id);
             if (waiter !== undefined) {
               pending.delete(parsed.id);
               waiter.resolve({
                 result: parsed.result,
-                ...(typeof parsed.chan === "number" ? { chan: parsed.chan } : {}),
+                ...(typeof parsed.chan === "number" ? { chan: parsed.chan } : null),
               });
             }
           } else if (parsed.t === "err" && typeof parsed.id === "number") {
@@ -178,15 +220,22 @@ export const createWebSocketBridge = (
           }
           return;
         }
-        if (data instanceof ArrayBuffer) {
+        if (isArrayBuffer(data)) {
           const bytes = new Uint8Array(data);
           const chan = readChannel(bytes);
-          if (chan === undefined) return;
+          if (chan === undefined) {
+            return;
+          }
           const entry = lookupChannel(chan);
-          if (entry === undefined) return;
+          if (entry === undefined) {
+            return;
+          }
           const payload = bytes.subarray(headerSize(chan));
-          if (entry.receive !== undefined) entry.receive(payload);
-          else entry.pending.push(new Uint8Array(payload));
+          if (entry.receive !== undefined) {
+            entry.receive(payload);
+          } else {
+            entry.pending.push(new Uint8Array(payload));
+          }
         }
       });
 
@@ -224,7 +273,7 @@ export const createWebSocketBridge = (
   };
 
   const request = async (
-    payload: Record<string, unknown>,
+    payload: BridgeRequestPayload,
   ): Promise<{ readonly result: unknown; readonly chan?: number }> => {
     const ws = await ensureSocket();
     const id = nextId++;
@@ -232,9 +281,9 @@ export const createWebSocketBridge = (
       pending.set(id, { resolve, reject });
       try {
         ws.send(`C:${JSON.stringify({ ...payload, id })}`);
-      } catch (cause) {
+      } catch (error) {
         pending.delete(id);
-        reject(new SewedError({ code: "Closed", message: "Renderer socket closed", cause }));
+        reject(new SewedError({ code: "Closed", message: "Renderer socket closed", cause: error }));
       }
     });
   };
@@ -244,26 +293,32 @@ export const createWebSocketBridge = (
     async hello() {
       failAll(new SewedError({ code: "Closed", message: "Renderer reconnecting" }));
       const { result } = await request({ t: "hello", pageUrl: pageUrl() });
-      if (isRecord(result) && typeof result.session === "string") session = result.session;
+      if (isRecord(result) && typeof result.session === "string") {
+        session = result.session;
+      }
       return result;
     },
     async open(token, slot, connId) {
-      if (token !== session || channels.size >= 128 || channelById.has(connId))
+      if (token !== session || channels.size >= 128 || channelById.has(connId)) {
         throw new SewedError({ code: "Protocol", message: "Invalid binding connection request" });
+      }
       const { chan } = await request({ t: "open", session: token, slot, connId });
       if (
         typeof chan !== "number" ||
         !Number.isSafeInteger(chan) ||
         chan <= 0 ||
         channels.has(chan)
-      )
+      ) {
         throw new SewedError({ code: "Protocol", message: "Host did not assign a channel" });
+      }
       const entry: ChannelEntry = { connId, chan, pending: [], closed: false };
       channels.set(chan, entry);
       channelById.set(connId, chan);
 
       const close = () => {
-        if (entry.closed) return;
+        if (entry.closed) {
+          return;
+        }
         entry.closed = true;
         entry.pending.length = 0;
         channels.delete(chan);
@@ -282,8 +337,9 @@ export const createWebSocketBridge = (
       const connection: Connection = {
         binaryHeadroom: headerSize(chan),
         send(wire) {
-          if (entry.closed || socket === undefined || socket.readyState !== WS.OPEN)
+          if (entry.closed || socket === undefined || socket.readyState !== WS.OPEN) {
             throw new SewedError({ code: "Closed", message: "Binding connection closed" });
+          }
           if (typeof wire === "string") {
             socket.send(`${textPrefix}${wire}`);
           } else {
@@ -299,7 +355,9 @@ export const createWebSocketBridge = (
           entry.onClose = onClose;
           if (entry.pending.length > 0) {
             const queued = entry.pending.splice(0, entry.pending.length);
-            for (const item of queued) receive(item);
+            for (const item of queued) {
+              receive(item);
+            }
           }
           return () => {
             entry.receive = undefined;
@@ -311,8 +369,14 @@ export const createWebSocketBridge = (
       return connection;
     },
     async observe(token, batch) {
-      if (token !== session || observing || typeof batch !== "string" || batch.length > 256 * 1024)
+      if (
+        token !== session ||
+        observing ||
+        typeof batch !== "string" ||
+        batch.length > 256 * 1024
+      ) {
         throw new SewedError({ code: "Protocol", message: "Invalid diagnostic batch" });
+      }
       observing = true;
       try {
         await request({ t: "observe", session: token, batch });
@@ -321,7 +385,9 @@ export const createWebSocketBridge = (
       }
     },
     disconnect(token) {
-      if (token !== session) return;
+      if (token !== session) {
+        return;
+      }
       if (socket !== undefined && socket.readyState === WS.OPEN) {
         try {
           socket.send(`C:${JSON.stringify({ t: "disconnect", session: token })}`);

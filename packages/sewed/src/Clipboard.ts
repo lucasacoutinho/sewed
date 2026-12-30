@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Binary from "./Binary.ts";
-import * as Capability from "./Capability.ts";
+import { Bytes, protocol as binaryProtocol } from "./Binary.ts";
+import { define as capabilityDefine } from "./Capability.ts";
 import { SewedError } from "./SewedError.ts";
 
 export const Format = Schema.Literals(["text", "html", "rtf", "image", "bookmark"]);
@@ -15,7 +15,7 @@ const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
  * A check is a runtime filter and rebuilds the same schema type, so naming that type here loses
  * nothing and keeps every protocol carrying this field readable.
  */
-export const Png: Binary.Bytes = Binary.Bytes.check(
+export const Png: Bytes = Bytes.check(
   Schema.makeFilter(
     (bytes) =>
       (bytes.length > pngSignature.length &&
@@ -41,7 +41,7 @@ export type Content = typeof Content.Type;
 export const Policy = Schema.Struct({ read: Schema.Array(Format), write: Schema.Array(Format) });
 export type Policy = typeof Policy.Type;
 
-export const protocol = Binary.protocol(
+export const protocol = binaryProtocol(
   RpcGroup.make(
     Rpc.make("read", {
       payload: { format: Format },
@@ -59,4 +59,4 @@ export const protocol = Binary.protocol(
  * format policy, `Capability.client` reaches it from a document, and `Testing.Clipboard.memory`
  * stands in for tests.
  */
-export const capability = Capability.define("clipboard", protocol);
+export const capability = capabilityDefine("clipboard", protocol);

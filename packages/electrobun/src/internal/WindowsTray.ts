@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { Menu, SewedError } from "@sewed/core";
+import type { Menu } from "@sewed/core";
+import { SewedError } from "@sewed/core";
 
 export type WindowsMenuItem =
   | { readonly kind: "separator" }
@@ -27,10 +28,12 @@ export type WindowsMenuItem =
       readonly kind: "submenu";
       readonly label: string;
       readonly enabled: boolean;
-      readonly items: readonly WindowsMenuItem[];
+      readonly items: ReadonlyArray<WindowsMenuItem>;
     };
 
-export const toWindowsMenuItems = (items: readonly Menu.Item[]): readonly WindowsMenuItem[] =>
+export const toWindowsMenuItems = (
+  items: ReadonlyArray<Menu.Item>,
+): ReadonlyArray<WindowsMenuItem> =>
   items.map((entry): WindowsMenuItem => {
     switch (entry.kind) {
       case "separator":
@@ -65,11 +68,15 @@ export const toWindowsMenuItems = (items: readonly Menu.Item[]): readonly Window
           enabled: entry.enabled ?? true,
           items: toWindowsMenuItems(entry.items),
         };
+      default: {
+        const exhaustive: never = entry;
+        return exhaustive;
+      }
     }
   });
 
 /** Returns true when this menu level includes checkboxes or radios that need a check gutter. */
-export const menuNeedsCheckColumn = (items: readonly WindowsMenuItem[]): boolean =>
+export const menuNeedsCheckColumn = (items: ReadonlyArray<WindowsMenuItem>): boolean =>
   items.some((item) => item.kind === "checkbox" || item.kind === "radio");
 
 /**
@@ -77,13 +84,16 @@ export const menuNeedsCheckColumn = (items: readonly WindowsMenuItem[]): boolean
  * contiguous radio groups so subsequent popup menus reflect the new state.
  */
 export const updateWindowsMenuSelection = (
-  items: readonly WindowsMenuItem[],
+  items: ReadonlyArray<WindowsMenuItem>,
   id: string,
 ):
-  | { readonly items: readonly WindowsMenuItem[]; readonly selection: Menu.Selection }
+  | { readonly items: ReadonlyArray<WindowsMenuItem>; readonly selection: Menu.Selection }
   | undefined => {
   for (let i = 0; i < items.length; i++) {
-    const entry = items[i]!;
+    const entry = items[i];
+    if (entry === undefined) {
+      continue;
+    }
     if (entry.kind === "command" && entry.id === id) {
       return { items, selection: { kind: "command", id } };
     }
@@ -95,13 +105,17 @@ export const updateWindowsMenuSelection = (
     }
     if (entry.kind === "radio" && entry.id === id) {
       let groupStart = i;
-      while (groupStart > 0 && items[groupStart - 1]?.kind === "radio") groupStart--;
+      while (groupStart > 0 && items[groupStart - 1]?.kind === "radio") {
+        groupStart--;
+      }
       let groupEnd = i;
-      while (groupEnd + 1 < items.length && items[groupEnd + 1]?.kind === "radio") groupEnd++;
+      while (groupEnd + 1 < items.length && items[groupEnd + 1]?.kind === "radio") {
+        groupEnd++;
+      }
       const next = items.slice();
       for (let j = groupStart; j <= groupEnd; j++) {
-        const radio = items[j]!;
-        if (radio.kind === "radio") {
+        const radio = items[j];
+        if (radio?.kind === "radio") {
           next[j] = { ...radio, checked: j === i };
         }
       }
@@ -123,7 +137,9 @@ export const updateWindowsMenuSelection = (
 export const encodeUtf16Z = (text: string, maxUnits?: number): Uint16Array => {
   const length = maxUnits === undefined ? text.length : Math.min(text.length, maxUnits);
   const out = new Uint16Array(length + 1);
-  for (let i = 0; i < length; i++) out[i] = text.charCodeAt(i);
+  for (let i = 0; i < length; i++) {
+    out[i] = text.charCodeAt(i);
+  }
   return out;
 };
 
@@ -143,13 +159,22 @@ interface BunFfiPostMessage {
   };
 }
 
+const isBunFfiPostMessage = (value: unknown): value is BunFfiPostMessage =>
+  typeof value === "object" &&
+  value !== null &&
+  "dlopen" in value &&
+  typeof value.dlopen === "function";
+
 const loadBunFfi = (): BunFfiPostMessage | undefined => {
-  if (typeof (globalThis as { readonly Bun?: unknown }).Bun === "undefined") return undefined;
-  const getter = (process as { readonly getBuiltinModule?: (specifier: string) => unknown })
-    .getBuiltinModule;
-  if (typeof getter !== "function") return undefined;
-  const mod = getter("bun:ffi") as Partial<BunFfiPostMessage> | undefined;
-  return typeof mod?.dlopen === "function" ? (mod as BunFfiPostMessage) : undefined;
+  const bunGlobal: unknown = Object.getOwnPropertyDescriptor(globalThis, "Bun")?.value;
+  if (bunGlobal === undefined) {
+    return undefined;
+  }
+  if (typeof process.getBuiltinModule !== "function") {
+    return undefined;
+  }
+  const mod: unknown = process.getBuiltinModule("bun:ffi");
+  return isBunFfiPostMessage(mod) ? mod : undefined;
 };
 
 /**
@@ -157,14 +182,19 @@ const loadBunFfi = (): BunFfiPostMessage | undefined => {
  * Used to activate the native Windows Win32 tray backend only against real Electrobun on Win32.
  */
 export const isRealElectrobunTray = (ctor: unknown): boolean => {
-  if (typeof ctor !== "function") return false;
-  const proto = (ctor as { readonly prototype?: { readonly resolveImagePath?: unknown } })
-    .prototype;
-  const statics = ctor as { readonly getById?: unknown; readonly removeById?: unknown };
+  if (typeof ctor !== "function") {
+    return false;
+  }
+  const proto: unknown = Object.getOwnPropertyDescriptor(ctor, "prototype")?.value;
+  const getById: unknown = Object.getOwnPropertyDescriptor(ctor, "getById")?.value;
+  const removeById: unknown = Object.getOwnPropertyDescriptor(ctor, "removeById")?.value;
   return (
-    typeof proto?.resolveImagePath === "function" &&
-    typeof statics.getById === "function" &&
-    typeof statics.removeById === "function"
+    typeof proto === "object" &&
+    proto !== null &&
+    "resolveImagePath" in proto &&
+    typeof proto.resolveImagePath === "function" &&
+    typeof getById === "function" &&
+    typeof removeById === "function"
   );
 };
 
@@ -177,8 +207,8 @@ export const canUseWindowsNativeTray = (trayCtor: unknown): boolean =>
 
 const SAB_SIZE = 512 * 1024;
 const HEADER_BYTES = 32;
-const WM_APP_CMD = 0x8001;
-const WM_APP_CANCEL = 0x8002;
+const WM_APP_CMD = 0x80_01;
+const WM_APP_CANCEL = 0x80_02;
 
 const WINDOWS_MENU_HELPERS_SOURCE = `
 const u16 = (text, maxUnits) => {
@@ -829,7 +859,7 @@ export interface WindowsTrayBounds {
 export interface WindowsNativeTray {
   readonly setTooltip: (tooltip: string) => void;
   readonly setImage: (imagePath: string) => void;
-  readonly setMenu: (items: readonly WindowsMenuItem[] | null) => void;
+  readonly setMenu: (items: ReadonlyArray<WindowsMenuItem> | null) => void;
   readonly setVisible: (visible: boolean) => void;
   readonly getBounds: () => WindowsTrayBounds;
   readonly remove: () => void;
@@ -862,7 +892,7 @@ const postWindowMessage = (hwnd: bigint, msg: number, wParam = 0n, lParam = 0n):
 export const createWindowsNativeTray = (options: {
   readonly title: string;
   readonly imagePath: string;
-  readonly menu: readonly WindowsMenuItem[] | null;
+  readonly menu: ReadonlyArray<WindowsMenuItem> | null;
   readonly onEvent: (event: WindowsTrayWorkerEvent) => void;
 }): WindowsNativeTray => {
   const sab = new SharedArrayBuffer(SAB_SIZE);
@@ -878,7 +908,9 @@ export const createWindowsNativeTray = (options: {
   let closed = false;
 
   const cleanupWorker = () => {
-    if (closed) return;
+    if (closed) {
+      return;
+    }
     closed = true;
     try {
       worker.terminate();
@@ -889,7 +921,9 @@ export const createWindowsNativeTray = (options: {
   };
 
   worker.onmessage = (event: MessageEvent<WindowsTrayWorkerEvent>) => {
-    if (!closed) options.onEvent(event.data);
+    if (!closed) {
+      options.onEvent(event.data);
+    }
   };
   worker.onerror = () => {
     if (Atomics.load(ctrl, 3) === 0) {
@@ -916,8 +950,15 @@ export const createWindowsNativeTray = (options: {
     let detail = "Could not create Windows tray";
     if (errLen > 0 && errLen <= payload.byteLength) {
       try {
-        const parsed = JSON.parse(decoder.decode(payload.slice(0, errLen))) as { error?: string };
-        if (typeof parsed.error === "string") detail = parsed.error;
+        const parsed: unknown = JSON.parse(decoder.decode(payload.slice(0, errLen)));
+        if (
+          typeof parsed === "object" &&
+          parsed !== null &&
+          "error" in parsed &&
+          typeof parsed.error === "string"
+        ) {
+          detail = parsed.error;
+        }
       } catch {
         // Keep fallback error message.
       }
@@ -928,11 +969,18 @@ export const createWindowsNativeTray = (options: {
 
   const hwnd = BigInt((ctrl[4] ?? 0) >>> 0) | (BigInt((ctrl[5] ?? 0) >>> 0) << 32n);
 
-  const sendCommand = <A extends Record<string, unknown>>(
-    command: Record<string, unknown>,
-    timeoutMs = 2000,
-  ): A => {
-    if (closed) throw new SewedError({ code: "Closed", message: "Tray is closed" });
+  type TrayCommand =
+    | { readonly op: "setTooltip"; readonly tooltip: string }
+    | { readonly op: "setImage"; readonly imagePath: string }
+    | { readonly op: "setMenu"; readonly items: ReadonlyArray<WindowsMenuItem> }
+    | { readonly op: "setVisible"; readonly visible: boolean }
+    | { readonly op: "getBounds" }
+    | { readonly op: "remove" };
+
+  const sendCommand = (command: TrayCommand, timeoutMs = 2000): { readonly bounds?: unknown } => {
+    if (closed) {
+      throw new SewedError({ code: "Closed", message: "Tray is closed" });
+    }
     const encoded = encoder.encode(JSON.stringify(command));
     if (encoded.byteLength > payload.byteLength) {
       throw new SewedError({ code: "Limit", message: "Tray command exceeds IPC buffer size" });
@@ -951,13 +999,14 @@ export const createWindowsNativeTray = (options: {
     if (status === "timed-out" || resLen === 0 || resLen > payload.byteLength) {
       throw new SewedError({ code: "Native", message: "Windows tray command timed out" });
     }
-    const parsed = JSON.parse(decoder.decode(payload.slice(0, resLen))) as A & {
-      readonly error?: string;
-    };
-    if (typeof parsed.error === "string") {
+    const parsed: unknown = JSON.parse(decoder.decode(payload.slice(0, resLen)));
+    if (typeof parsed !== "object" || parsed === null) {
+      throw new SewedError({ code: "Native", message: "Invalid Windows tray command response" });
+    }
+    if ("error" in parsed && typeof parsed.error === "string") {
       throw new SewedError({ code: "Native", message: parsed.error });
     }
-    return parsed;
+    return "bounds" in parsed ? { bounds: parsed.bounds } : {};
   };
 
   return {
@@ -973,10 +1022,28 @@ export const createWindowsNativeTray = (options: {
     setVisible: (visible) => {
       sendCommand({ op: "setVisible", visible });
     },
-    getBounds: () =>
-      sendCommand<{ readonly bounds: WindowsTrayBounds }>({ op: "getBounds" }).bounds,
+    getBounds: () => {
+      const { bounds } = sendCommand({ op: "getBounds" });
+      if (
+        typeof bounds === "object" &&
+        bounds !== null &&
+        "x" in bounds &&
+        "y" in bounds &&
+        "width" in bounds &&
+        "height" in bounds &&
+        typeof bounds.x === "number" &&
+        typeof bounds.y === "number" &&
+        typeof bounds.width === "number" &&
+        typeof bounds.height === "number"
+      ) {
+        return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+      }
+      throw new SewedError({ code: "Native", message: "Invalid Windows tray bounds response" });
+    },
     remove: () => {
-      if (closed) return;
+      if (closed) {
+        return;
+      }
       try {
         sendCommand({ op: "remove" }, 1000);
       } catch {
@@ -995,7 +1062,7 @@ type WindowsContextMenuMessage =
   | { readonly kind: "error"; readonly message: string };
 
 export const showWindowsNativeContextMenu = (
-  items: readonly WindowsMenuItem[],
+  items: ReadonlyArray<WindowsMenuItem>,
   onResult: (
     result: { readonly kind: "selected"; readonly id: string } | { readonly kind: "dismissed" },
   ) => void,
@@ -1023,7 +1090,9 @@ export const showWindowsNativeContextMenu = (
       hwnd = BigInt(msg.hwnd);
       return;
     }
-    if (settled) return;
+    if (settled) {
+      return;
+    }
     settled = true;
     dispose();
     if (msg.kind === "error") {
@@ -1034,7 +1103,9 @@ export const showWindowsNativeContextMenu = (
   };
 
   worker.onerror = (event) => {
-    if (settled) return;
+    if (settled) {
+      return;
+    }
     settled = true;
     dispose();
     onError(
@@ -1048,7 +1119,9 @@ export const showWindowsNativeContextMenu = (
   });
 
   return () => {
-    if (settled) return;
+    if (settled) {
+      return;
+    }
     settled = true;
     if (hwnd !== undefined) {
       try {

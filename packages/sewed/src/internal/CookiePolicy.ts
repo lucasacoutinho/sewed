@@ -1,12 +1,13 @@
 import { Effect, Schema, Stream } from "effect";
-import * as Cookie from "../Cookie.ts";
+import { Policy, Filter, Details } from "../Cookie.ts";
+import type { Cookie, Change } from "../Cookie.ts";
 import type { SewedError } from "../SewedError.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
-import * as UrlRule from "../UrlRule.ts";
+import { compile } from "../UrlRule.ts";
 
-const decodePolicy = Schema.decodeUnknownSync(Cookie.Policy);
-const decodeFilter = Schema.decodeUnknownSync(Cookie.Filter);
-const decodeDetails = Schema.decodeUnknownSync(Cookie.Details);
+const decodePolicy = Schema.decodeUnknownSync(Policy);
+const decodeFilter = Schema.decodeUnknownSync(Filter);
+const decodeDetails = Schema.decodeUnknownSync(Details);
 
 /**
  * The cookie store a capability reaches once its policy has allowed the call. `native` supplies an
@@ -14,11 +15,11 @@ const decodeDetails = Schema.decodeUnknownSync(Cookie.Details);
  * so the policy above it stays free of any runtime requirement of its own.
  */
 export interface Core<R> {
-  readonly get: (filter: Cookie.Filter) => Effect.Effect<readonly Cookie.Cookie[], SewedError, R>;
-  readonly set: (details: Cookie.Details) => Effect.Effect<void, SewedError, R>;
+  readonly get: (filter: Filter) => Effect.Effect<ReadonlyArray<Cookie>, SewedError, R>;
+  readonly set: (details: Details) => Effect.Effect<void, SewedError, R>;
   readonly remove: (url: string, name: string) => Effect.Effect<void, SewedError, R>;
   readonly flush: Effect.Effect<void, SewedError, R>;
-  readonly changes: Stream.Stream<Cookie.Change, SewedError, R>;
+  readonly changes: Stream.Stream<Change, SewedError, R>;
 }
 
 /**
@@ -36,13 +37,13 @@ export type Operations<R> = Core<R>;
  * the policy nothing. An invalid policy fails here, while the Layer is building.
  */
 export const operations = <R>(
-  policy: Cookie.Policy,
+  policy: Policy,
   core: Core<R>,
 ): Effect.Effect<Operations<R>, SewedError> =>
   Effect.map(
     decoded("Invalid cookie policy", () =>
       decodePolicy(policy).map((rule) => ({
-        matches: UrlRule.compile(rule),
+        matches: compile(rule),
         host: new URL(rule.origin).hostname.toLowerCase(),
       })),
     ),
@@ -54,7 +55,7 @@ export const operations = <R>(
             ? Effect.succeed(url.href)
             : Effect.fail(protocolError("Cookie URL is outside the capability's policy"));
         });
-      const allowedCookie = (cookie: Cookie.Cookie) => {
+      const allowedCookie = (cookie: Cookie) => {
         const domain = (cookie.domain ?? "").replace(/^\./, "").toLowerCase();
         return (
           domain !== "" &&

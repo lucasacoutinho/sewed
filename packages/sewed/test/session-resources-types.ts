@@ -1,11 +1,8 @@
-import { Effect, Scope, Stream, Context } from "effect";
+import type { Scope, Stream } from "effect";
+import { Effect, Context } from "effect";
 import { HttpServerResponse } from "effect/http";
-import {
-  Download as DownloadContract,
-  MainContext,
-  Protocol as ProtocolContract,
-  SewedError,
-} from "@sewed/core";
+import type { MainContext, SewedError } from "@sewed/core";
+import { Download as DownloadContract, Protocol as ProtocolContract } from "@sewed/core";
 import { App, Download, Protocol, Session } from "@sewed/core/main";
 
 class HandlerService extends Context.Service<HandlerService, { readonly body: string }>()(
@@ -68,6 +65,9 @@ const mainProgram = Effect.gen(function* () {
     SewedError,
     MainContext | Scope.Scope
   > = download;
+  // @ts-expect-error Download acquisition cannot erase MainContext.
+  const missingMain: Effect.Effect<DownloadContract.Handle, SewedError, Scope.Scope> = download;
+  void missingMain;
   const progress: Stream.Stream<DownloadContract.State, SewedError, MainContext> =
     yield* Effect.map(download, (handle) => handle.progress);
   const response: Effect.Effect<void, SewedError, MainContext | HandlerService | Scope.Scope> =
@@ -97,20 +97,12 @@ void wrappedWebHandler;
 App.run([Protocol.declare(scheme)], Effect.void);
 
 // @ts-expect-error registerSchemes is no longer public; Protocol.declare is the only door.
-Protocol.registerSchemes([scheme]);
+void Protocol.registerSchemes;
 
 // Shared contracts expose definitions only. Native acquisition stays in `@sewed/core/main`.
 // @ts-expect-error Renderer-safe Download has no native start operation.
-DownloadContract.start({} as Session.Handle, options);
+void DownloadContract.start;
 // @ts-expect-error Renderer-safe Protocol has no native handler operation.
-ProtocolContract.handle({} as Session.Handle, scheme, handler);
+void ProtocolContract.handle;
 // @ts-expect-error Renderer-safe Protocol has no native web-shaped handler operation either.
-ProtocolContract.handleWeb({} as Session.Handle, scheme, webHandler);
-
-// Main operations retain their capability and scope requirements.
-// @ts-expect-error Download acquisition cannot erase MainContext.
-const missingMain: Effect.Effect<DownloadContract.Handle, SewedError, Scope.Scope> = Download.start(
-  {} as Session.Handle,
-  options,
-);
-void missingMain;
+void ProtocolContract.handleWeb;

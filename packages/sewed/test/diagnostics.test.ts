@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Cause, Deferred, Effect, Fiber, Schema, Stream, Tracer } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding, Diagnostics, SewedError } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { Worker, main, host } from "@sewed/core/testing";
 import { Protocol as WorkerProtocol } from "./protocol.mjs";
 import { CrashProtocol } from "./diagnostic-crash.mjs";
 
@@ -17,9 +17,9 @@ const Protocol = RpcGroup.make(
 );
 const Service = Binding.slot("diagnostics/service", Protocol);
 
-test(
+void test(
   "an injected failure after worker startup is reported as an exit",
-  { timeout: 10000 },
+  { timeout: 10_000 },
   async () => {
     await Effect.runPromise(
       Effect.scoped(
@@ -28,11 +28,8 @@ test(
           const Crash = Binding.slot("diagnostics/crash", CrashProtocol);
           yield* Effect.scoped(
             Effect.gen(function* () {
-              const worker = yield* Testing.Worker.spawn(
-                Testing.Worker.entry(
-                  new URL("./diagnostic-crash.mjs", import.meta.url),
-                  CrashProtocol,
-                ),
+              const worker = yield* Worker.spawn(
+                Worker.entry(new URL("./diagnostic-crash.mjs", import.meta.url), CrashProtocol),
               );
               yield* Effect.gen(function* () {
                 const client = yield* Crash();
@@ -70,7 +67,7 @@ test(
                 assert.equal(snapshot.owners.length, 0);
               }).pipe(Effect.provide(Binding.layer([Binding.to(Crash, worker)])));
             }),
-          ).pipe(Effect.provide([Testing.main, diagnostics.layer]));
+          ).pipe(Effect.provide([main, diagnostics.layer]));
         }),
       ),
     );
@@ -84,17 +81,19 @@ const eventually = (
   Effect.gen(function* () {
     for (let attempt = 0; attempt < 100; attempt++) {
       const snapshot = yield* collector.snapshot;
-      if (predicate(snapshot)) return snapshot;
+      if (predicate(snapshot)) {
+        return snapshot;
+      }
       yield* Effect.sleep(10);
     }
     assert.fail("Diagnostic state did not settle");
   });
 
-test(
+void test(
   "diagnostics record owners, active calls, typed failure and interruption without payloads",
-  { timeout: 10000 },
+  { timeout: 10_000 },
   async () => {
-    const spans: Tracer.Span[] = [];
+    const spans: Array<Tracer.Span> = [];
     const collector = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -104,7 +103,7 @@ test(
             Effect.gen(function* () {
               const released = yield* Deferred.make<void>();
               const subscribed = yield* Deferred.make<void>();
-              const owner = yield* Testing.host(Protocol, (implement) =>
+              const owner = yield* host(Protocol, (implement) =>
                 implement({
                   echo: ({ secret }) => Effect.succeed(secret),
                   reject: () => Effect.fail(new Rejected({ message: "private failure" })),
@@ -122,7 +121,7 @@ test(
                 const service = yield* Service();
                 assert.equal(yield* service.echo({ secret: "private payload" }), "private payload");
                 const failure = yield* service.reject().pipe(Effect.flip);
-                assert.ok(failure instanceof Rejected);
+                assert.ok(Schema.is(Rejected)(failure));
                 const pending = yield* service.events().pipe(Stream.runDrain, Effect.forkScoped);
                 yield* Deferred.await(subscribed);
                 const running = yield* diagnostics.snapshot;
@@ -138,17 +137,19 @@ test(
                 yield* Deferred.await(released);
                 yield* eventually(diagnostics, (snapshot) => snapshot.requests.length === 0);
                 const snapshot = yield* diagnostics.snapshot;
-                const endings = snapshot.events.flatMap(({ event }) =>
-                  event._tag === "RequestEnded" ? [event.outcome] : [],
+                const endings = new Set(
+                  snapshot.events.flatMap(({ event }) =>
+                    event._tag === "RequestEnded" ? [event.outcome] : [],
+                  ),
                 );
-                assert.ok(endings.includes("success"));
-                assert.ok(endings.includes("failure"));
-                assert.ok(endings.includes("interrupted"));
+                assert.ok(endings.has("success"));
+                assert.ok(endings.has("failure"));
+                assert.ok(endings.has("interrupted"));
                 assert.equal(JSON.stringify(snapshot).includes("private"), false);
               }).pipe(Effect.provide(Binding.layer([Binding.to(Service, owner)])));
             }),
           ).pipe(
-            Effect.provide([diagnostics.layer, Testing.main]),
+            Effect.provide([diagnostics.layer, main]),
             Effect.withTracer(
               Tracer.make({
                 span(options) {
@@ -184,12 +185,12 @@ test(
   },
 );
 
-test("diagnostic history is bounded while live state survives eviction and changes are observable", async () => {
+void test("diagnostic history is bounded while live state survives eviction and changes are observable", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const diagnostics = yield* Diagnostics.make({ capacity: 4 });
-        const observed: Diagnostics.Record[] = [];
+        const observed: Array<Diagnostics.Record> = [];
         yield* diagnostics.changes.pipe(
           Stream.runForEach((record) => Effect.sync(() => observed.push(record))),
           Effect.forkScoped,
@@ -197,7 +198,7 @@ test("diagnostic history is bounded while live state survives eviction and chang
         yield* Effect.yieldNow;
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const owner = yield* Testing.host(
+            const owner = yield* host(
               Protocol,
               Protocol.toLayer({
                 echo: ({ secret }) => Effect.succeed(secret),
@@ -207,8 +208,9 @@ test("diagnostic history is bounded while live state survives eviction and chang
             );
             yield* Effect.gen(function* () {
               const service = yield* Service();
-              for (let index = 0; index < 20; index++)
+              for (let index = 0; index < 20; index++) {
                 yield* service.echo({ secret: String(index) });
+              }
               const snapshot = yield* diagnostics.snapshot;
               assert.equal(snapshot.events.length, 4);
               assert.equal(snapshot.owners.length, 1);
@@ -219,15 +221,15 @@ test("diagnostic history is bounded while live state survives eviction and chang
               assert.ok(observed.length > 4);
             }).pipe(Effect.provide(Binding.layer([Binding.to(Service, owner)])));
           }),
-        ).pipe(Effect.provide([diagnostics.layer, Testing.main]));
+        ).pipe(Effect.provide([diagnostics.layer, main]));
       }),
     ),
   );
 });
 
-test(
+void test(
   "actual workers report their thread and pending calls disappear on termination",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await Effect.runPromise(
       Effect.scoped(
@@ -236,8 +238,8 @@ test(
           const Tasks = Binding.slot("diagnostics/worker", WorkerProtocol);
           yield* Effect.scoped(
             Effect.gen(function* () {
-              const worker = yield* Testing.Worker.spawn(
-                Testing.Worker.entry(new URL("./worker.mjs", import.meta.url), WorkerProtocol),
+              const worker = yield* Worker.spawn(
+                Worker.entry(new URL("./worker.mjs", import.meta.url), WorkerProtocol),
               );
               yield* Effect.gen(function* () {
                 const tasks = yield* Tasks();
@@ -248,7 +250,7 @@ test(
                 assert.equal(owner?.threadId, info.thread);
                 assert.equal(owner?.runtime, "worker");
                 assert.ok(info.thread > 0);
-                const pending = yield* tasks.wait({ milliseconds: 10000 }).pipe(Effect.forkScoped);
+                const pending = yield* tasks.wait({ milliseconds: 10_000 }).pipe(Effect.forkScoped);
                 yield* eventually(diagnostics, (snapshot) =>
                   snapshot.requests.some((request) => request.procedure === "wait"),
                 );
@@ -268,7 +270,7 @@ test(
                 );
               }).pipe(Effect.provide(Binding.layer([Binding.to(Tasks, worker)])));
             }),
-          ).pipe(Effect.provide([diagnostics.layer, Testing.main]));
+          ).pipe(Effect.provide([diagnostics.layer, main]));
         }),
       ),
     );

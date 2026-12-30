@@ -1,9 +1,16 @@
 import { Context, Effect, Layer, Stream } from "effect";
 import type { Rpc, RpcGroup, RpcSchema } from "effect/rpc";
-import * as Binding from "./Binding.ts";
+import {
+  propsOf,
+  slot as bindingSlot,
+  pending as bindingPending,
+  table as bindingTable,
+  methods,
+} from "./Binding.ts";
+import type { Slot, Connection, Declaration } from "./Binding.ts";
 import { ClientContext } from "./RuntimeContext.ts";
-import * as CapabilityClient from "./internal/CapabilityClient.ts";
-import * as CapabilityDispatch from "./internal/CapabilityDispatch.ts";
+import { operations } from "./internal/CapabilityClient.ts";
+import { dispatch } from "./internal/CapabilityDispatch.ts";
 import type { HandlerLayer } from "./internal/HandlerLayer.ts";
 import { SewedError } from "./SewedError.ts";
 
@@ -41,7 +48,7 @@ export interface Capability<
 > extends Context.Service<Capability<Rpcs, Key>, Operations<Rpcs>> {
   readonly key: Key;
   readonly protocol: RpcGroup.RpcGroup<Rpcs>;
-  readonly slot: Binding.Slot<Rpcs, Key>;
+  readonly slot: Slot<Rpcs, Key>;
 }
 
 // The shape `Client` and `Implementation` need of their type parameter: the capability's nominal
@@ -98,7 +105,9 @@ const refuseMiddleware = <Rpcs extends Rpc.Any>(
   protocol: RpcGroup.RpcGroup<Rpcs>,
 ): void => {
   for (const [tag, request] of protocol.requests) {
-    if (Binding.propsOf(request).middlewares.size === 0) continue;
+    if (propsOf(request).middlewares.size === 0) {
+      continue;
+    }
     throw new SewedError({
       code: "Protocol",
       message:
@@ -111,7 +120,7 @@ export const define = <const Name extends string, Rpcs extends Rpc.Any>(
   name: Name,
   protocol: RpcGroup.RpcGroup<Rpcs>,
 ): Capability<Rpcs, `sewed/binding/${Name}`> => {
-  const slot = Binding.slot(name, protocol);
+  const slot = bindingSlot(name, protocol);
   refuseMiddleware(slot.key, protocol);
   const tag = Context.Service<Capability<Rpcs, typeof slot.key>, Operations<Rpcs>>(slot.key);
   return Object.assign(tag, { key: slot.key, protocol, slot });
@@ -132,9 +141,9 @@ export const withKey = <const Name extends string, Rpcs extends Rpc.Any, Key ext
 // composing with Layer.provide is enough, and a caller needs no scope of its own.
 export const client = <Rpcs extends Rpc.Any, Key extends string>(
   capability: Capability<Rpcs, Key>,
-  options: { readonly connection?: Binding.Connection } = {},
+  options: { readonly connection?: Connection } = {},
 ): Layer.Layer<Capability<Rpcs, Key>, never, ClientContext> =>
-  Layer.effect(capability, CapabilityClient.operations(capability.slot, options));
+  Layer.effect(capability, operations(capability.slot, options));
 
 /**
  * A capability's operations over a `ClientContext` that may not exist yet (for example, a
@@ -145,12 +154,12 @@ export const pending = <Rpcs extends Rpc.Any, Key extends string>(
   capability: Capability<Rpcs, Key>,
   options: {
     readonly context: Effect.Effect<ClientContext["Service"], SewedError>;
-    readonly connection?: Binding.Connection;
+    readonly connection?: Connection;
   },
 ): Operations<Rpcs> => {
-  const bound = Binding.pending(capability.slot, options);
-  const table = Binding.table(bound);
-  return Binding.methods<Rpcs, Operations<Rpcs>>(capability.protocol, (tag) => (input) => {
+  const bound = bindingPending(capability.slot, options);
+  const table = bindingTable(bound);
+  return methods<Rpcs, Operations<Rpcs>>(capability.protocol, (tag) => (input) => {
     const method = table[tag];
     if (method === undefined) {
       return Effect.fail(
@@ -189,7 +198,7 @@ export const fromHandlers = <Rpcs extends Rpc.Any, Key extends string, E, R>(
   capability: Capability<Rpcs, Key>,
   handlers: HandlerLayer<Rpcs, E, R>,
 ): Layer.Layer<Capability<Rpcs, Key>, E, R> =>
-  Layer.effect(capability, CapabilityDispatch.dispatch(capability.slot, handlers));
+  Layer.effect(capability, dispatch(capability.slot, handlers));
 
 // `serve` is the document-facing counterpart to `fromHandlers`, and it lives in
 // `internal/CapabilityServe.ts`, which `@sewed/core/main` exports. It builds an RPC server and requires
@@ -203,4 +212,4 @@ export const fromHandlers = <Rpcs extends Rpc.Any, Key extends string, E, R>(
  */
 export const declaration = <Rpcs extends Rpc.Any, Key extends string>(
   capability: Capability<Rpcs, Key>,
-): Binding.Declaration<Key> => capability.slot;
+): Declaration<Key> => capability.slot;

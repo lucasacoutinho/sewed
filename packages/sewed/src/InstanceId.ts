@@ -1,10 +1,10 @@
-import * as Effect from "effect/Effect";
+import { sync } from "effect/Effect";
 
 /**
  * @returns Hex-encoded instance ID (16 random bytes)
  */
 export const generateInstanceId = () =>
-  Effect.sync(() => {
+  sync(() => {
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
     return Array.from(bytes)

@@ -1,6 +1,15 @@
 import { Effect } from "effect";
 import type { Fiber } from "effect";
 
+// Contains a failure log exactly the way `DecisionRegistry.ts`'s own does: the cause being
+// reported is a decider's own answer or defect, and rendering it reads properties a hostile value
+// can make throw. That must never be able to escape this function — it runs after `failed` has
+// already answered the callback, but it is still the only diagnostic a stuck decider leaves.
+const reported = (reason: string, cause: unknown) =>
+  Effect.catchDefect(Effect.logError(reason, cause), () =>
+    Effect.logError(`${reason} (its cause could not be rendered)`),
+  );
+
 /**
  * Answers a native Electron callback exactly once, from a resolution that runs outside any native
  * callback's own stack. Several call sites share this, among them `App.ts`'s `certificate-error` and `login`,
@@ -43,27 +52,22 @@ export const run = <A>(options: {
   readonly reply: (answer: A) => void;
   readonly failed: () => void;
 }): Fiber.Fiber<void> => {
-  // Contains a failure log exactly the way `DecisionRegistry.ts`'s own does: the cause being
-  // reported is a decider's own answer or defect, and rendering it reads properties a hostile value
-  // can make throw. That must never be able to escape this function — it runs after `failed` has
-  // already answered the callback, but it is still the only diagnostic a stuck decider leaves.
-  const reported = (reason: string, cause: unknown) =>
-    Effect.catchDefect(Effect.logError(reason, cause), () =>
-      Effect.logError(`${reason} (its cause could not be rendered)`),
-    );
   return Effect.runFork(
     Effect.gen(function* () {
       const settled = yield* Effect.exit(
         Effect.andThen(options.resolution, (answer) => Effect.sync(() => options.reply(answer))),
       );
-      if (settled._tag === "Success") return;
+      if (settled._tag === "Success") {
+        return;
+      }
       const closed = yield* Effect.exit(Effect.sync(() => options.failed()));
       yield* reported(
         `Native callback for "${options.label}" was not answered; falling back`,
         settled.cause,
       );
-      if (closed._tag === "Failure")
+      if (closed._tag === "Failure") {
         yield* reported(`Native fallback reply for "${options.label}" itself failed`, closed.cause);
+      }
     }),
   );
 };

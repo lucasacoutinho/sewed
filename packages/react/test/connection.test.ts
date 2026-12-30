@@ -2,14 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Context, Effect } from "effect";
 import { Renderer, RendererContext, SewedError } from "@sewed/core";
-import * as Connection from "../src/internal/Connection.ts";
+import { watchUnavailable } from "../src/internal/Connection.ts";
+import type { RuntimeState } from "../src/internal/Connection.ts";
 import { connect } from "../src/index.ts";
 
 const waitFor = async (predicate: () => boolean, description: string): Promise<void> => {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + 2000;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
-    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${description}`);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2);
+    });
   }
 };
 
@@ -19,18 +24,19 @@ const installWindow = (value: object) => {
 };
 const listeners = { addEventListener: () => {}, removeEventListener: () => {} };
 
-test("a page without the Sewed preload reports unavailable with its cause", async () => {
+void test("a page without the Sewed preload reports unavailable with its cause", async () => {
   installWindow({ ...listeners });
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "unavailable", "unavailable state");
   const state = store.getSnapshot();
   assert.equal(state.status, "unavailable");
-  if (state.status === "unavailable")
+  if (state.status === "unavailable") {
     assert.match(Cause.pretty(state.cause), /Sewed preload is missing/);
+  }
 });
 
-test("a bound page reports ready, notifies subscribers, and disconnects when closed", async () => {
-  const disconnected: string[] = [];
+void test("a bound page reports ready, notifies subscribers, and disconnects when closed", async () => {
+  const disconnected: Array<string> = [];
   installWindow({
     ...listeners,
     sewed: {
@@ -57,8 +63,9 @@ test("a bound page reports ready, notifies subscribers, and disconnects when clo
   stop();
 });
 
+const noop = (): void => {};
 const helloResult = { session: "s1", runtimeId: "r1", tracing: false, bindings: [] };
-const bridge = (hello: () => Promise<unknown>) => ({
+const bridge = (hello: () => Promise<typeof helloResult>) => ({
   ...listeners,
   sewed: {
     hello,
@@ -72,7 +79,7 @@ const bridge = (hello: () => Promise<unknown>) => ({
 });
 const closedFailure = (error: unknown) => error instanceof SewedError && error.code === "Closed";
 
-test("a stale connection unsubscribe does not remove the current listener", async () => {
+void test("a stale connection unsubscribe does not remove the current listener", async () => {
   installWindow(bridge(async () => helloResult));
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "ready", "ready state");
@@ -90,7 +97,7 @@ test("a stale connection unsubscribe does not remove the current listener", asyn
   stop();
 });
 
-test("run executes an effect with the connected renderer runtime", async () => {
+void test("run executes an effect with the connected renderer runtime", async () => {
   installWindow(bridge(async () => helloResult));
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "ready", "ready state");
@@ -102,8 +109,8 @@ test("run executes an effect with the connected renderer runtime", async () => {
   store.close();
 });
 
-test("run waits while the handshake is still in progress", async () => {
-  let answer: (value: unknown) => void = () => {};
+void test("run waits while the handshake is still in progress", async () => {
+  let answer: (value: typeof helloResult) => void = noop;
   let asked = false;
   installWindow(
     bridge(
@@ -123,13 +130,13 @@ test("run waits while the handshake is still in progress", async () => {
   store.close();
 });
 
-test("run rejects with Closed when the page has no Sewed preload", async () => {
+void test("run rejects with Closed when the page has no Sewed preload", async () => {
   installWindow({ ...listeners });
   const store = connect(entry);
   await assert.rejects(store.run(Effect.succeed(1)), closedFailure);
 });
 
-test("run rejects with Closed after the store closes", async () => {
+void test("run rejects with Closed after the store closes", async () => {
   installWindow(bridge(async () => helloResult));
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "ready", "ready state");
@@ -138,7 +145,7 @@ test("run rejects with Closed after the store closes", async () => {
   await assert.rejects(store.run(Effect.succeed(1)), closedFailure);
 });
 
-test("closing a connected renderer interrupts pending plain run work and releases its scope", async () => {
+void test("closing a connected renderer interrupts pending plain run work and releases its scope", async () => {
   installWindow(bridge(async () => helloResult));
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "ready", "ready state");
@@ -156,7 +163,7 @@ test("closing a connected renderer interrupts pending plain run work and release
   assert.equal(released, true);
 });
 
-test("store.runtime succeeds at once once the store is ready", async () => {
+void test("store.runtime succeeds at once once the store is ready", async () => {
   installWindow(bridge(async () => helloResult));
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "ready", "ready state");
@@ -165,8 +172,8 @@ test("store.runtime succeeds at once once the store is ready", async () => {
   store.close();
 });
 
-test("store.runtime waits while connecting and succeeds once the handshake resolves", async () => {
-  let answer: (value: unknown) => void = () => {};
+void test("store.runtime waits while connecting and succeeds once the handshake resolves", async () => {
+  let answer: (value: typeof helloResult) => void = noop;
   let asked = false;
   installWindow(
     bridge(
@@ -187,15 +194,15 @@ test("store.runtime waits while connecting and succeeds once the handshake resol
   store.close();
 });
 
-test("store.runtime fails Closed with the cause when the store is unavailable", async () => {
+void test("store.runtime fails Closed with the cause when the store is unavailable", async () => {
   installWindow({ ...listeners });
   const store = connect(entry);
   await assert.rejects(Effect.runPromise(store.runtime), closedFailure);
 });
 
-test("watchUnavailable checks after subscribing and reports a terminal snapshot once", () => {
+void test("watchUnavailable checks after subscribing and reports a terminal snapshot once", () => {
   const cause = Cause.fail(new Error("already closed"));
-  const state: Connection.RuntimeState = { status: "unavailable", cause };
+  const state: RuntimeState = { status: "unavailable", cause };
   let subscribed = false;
   let unsubscribed = 0;
   const received: Array<Cause.Cause<unknown>> = [];
@@ -209,7 +216,7 @@ test("watchUnavailable checks after subscribing and reports a terminal snapshot 
     },
   };
 
-  const stop = Connection.watchUnavailable(store, (failure) => received.push(failure));
+  const stop = watchUnavailable(store, (failure) => received.push(failure));
   assert.equal(subscribed, true);
   assert.deepEqual(received, [cause]);
   stop();
@@ -217,12 +224,12 @@ test("watchUnavailable checks after subscribing and reports a terminal snapshot 
   assert.equal(unsubscribed, 1);
 });
 
-test("runtime loss during subscribe cannot notify twice or reenter after stop", () => {
+void test("runtime loss during subscribe cannot notify twice or reenter after stop", () => {
   const cause = Cause.fail("lost");
-  let notify = () => {};
+  let notify: () => void = noop;
   let calls = 0;
   let stops = 0;
-  const stop = Connection.watchUnavailable(
+  const stop = watchUnavailable(
     {
       getSnapshot: () => ({ status: "unavailable", cause }),
       subscribe: (listener) => {
@@ -245,9 +252,9 @@ test("runtime loss during subscribe cannot notify twice or reenter after stop", 
   assert.deepEqual({ calls, stops }, { calls: 1, stops: 1 });
 });
 
-test("watchUnavailable observes a later transition and unsubscribes", () => {
-  let state: Connection.RuntimeState = { status: "connecting" };
-  let notify = () => {};
+void test("watchUnavailable observes a later transition and unsubscribes", () => {
+  let state: RuntimeState = { status: "connecting" };
+  let notify: () => void = noop;
   let unsubscribed = false;
   const cause = Cause.fail(new Error("closed after binding"));
   const store = {
@@ -261,7 +268,7 @@ test("watchUnavailable observes a later transition and unsubscribes", () => {
   };
   const received: Array<Cause.Cause<unknown>> = [];
 
-  const stop = Connection.watchUnavailable(store, (failure) => received.push(failure));
+  const stop = watchUnavailable(store, (failure) => received.push(failure));
   assert.deepEqual(received, []);
   state = { status: "unavailable", cause };
   notify();
@@ -271,7 +278,7 @@ test("watchUnavailable observes a later transition and unsubscribes", () => {
   assert.equal(unsubscribed, true);
 });
 
-test("run(effect, { signal }) interrupts the fiber it started; the host finalizer runs", async () => {
+void test("run(effect, { signal }) interrupts the fiber it started; the host finalizer runs", async () => {
   installWindow(bridge(async () => helloResult));
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "ready", "ready state");
@@ -296,7 +303,7 @@ test("run(effect, { signal }) interrupts the fiber it started; the host finalize
   store.close();
 });
 
-test("run(effect, { signal }) with an already-aborted signal never runs the effect", async () => {
+void test("run(effect, { signal }) with an already-aborted signal never runs the effect", async () => {
   installWindow(bridge(async () => helloResult));
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "ready", "ready state");
@@ -314,26 +321,31 @@ test("run(effect, { signal }) with an already-aborted signal never runs the effe
   store.close();
 });
 
-test("run(effect, { signal }) removes its abort listener once the fiber settles on its own", async () => {
+void test("run(effect, { signal }) removes its abort listener once the fiber settles on its own", async () => {
   installWindow(bridge(async () => helloResult));
   const store = connect(entry);
   await waitFor(() => store.getSnapshot().status === "ready", "ready state");
 
-  // A fake signal, not a real AbortSignal: it never actually aborts, and it only records what
-  // run() adds and removes on it — the same shape a long-lived, never-aborted AbortController's
-  // signal has across many run() calls over a component's lifetime (a realistic pattern, and the
-  // one the leak showed up under: each call left its own listener behind).
-  const added: Array<() => void> = [];
-  const removed: Array<() => void> = [];
-  const signal = {
-    aborted: false,
-    addEventListener: (_type: string, handler: () => void) => {
-      added.push(handler);
-    },
-    removeEventListener: (_type: string, handler: () => void) => {
-      removed.push(handler);
-    },
-  } as never as AbortSignal;
+  // Observe listener registration and removal on a real never-aborted AbortSignal — the same
+  // shape a long-lived AbortController's signal has across many run() calls over a component's
+  // lifetime (a realistic pattern, and the one the leak showed up under).
+  const added: Array<EventListenerOrEventListenerObject> = [];
+  const removed: Array<EventListenerOrEventListenerObject> = [];
+  const controller = new AbortController();
+  const { signal } = controller;
+  const originalAdd = signal.addEventListener.bind(signal);
+  const originalRemove = signal.removeEventListener.bind(signal);
+  const target: EventTarget = signal;
+  target.addEventListener = (type, handler, options) => {
+    assert.ok(handler);
+    added.push(handler);
+    originalAdd(type, handler, options);
+  };
+  target.removeEventListener = (type, handler, options) => {
+    assert.ok(handler);
+    removed.push(handler);
+    originalRemove(type, handler, options);
+  };
 
   await store.run(Effect.succeed(1), { signal });
   assert.equal(added.length, 1, "run registered exactly one abort listener");

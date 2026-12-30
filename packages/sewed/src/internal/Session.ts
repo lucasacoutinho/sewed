@@ -2,34 +2,90 @@ import type { Session } from "electron";
 import { Effect, Schema } from "effect";
 import type { Scope, Stream } from "effect";
 import { Partition, decodePartition, partitionKey } from "../SessionPartition.ts";
-import * as Decidables from "../Decidables.ts";
-import type * as Decision from "../Decision.ts";
-import type * as Device from "../Device.ts";
-import type * as Download from "../Download.ts";
-import type * as Extension from "../Extension.ts";
-import * as Net from "../Net.ts";
-import type * as Proxy from "../Proxy.ts";
+import { Session as DecidablesSession } from "../Decidables.ts";
+import type { Owner, Requests } from "../Decision.ts";
+import type { Change, UsbClass } from "../Device.ts";
+import type { Resume, Handle as DownloadHandle } from "../Download.ts";
+import type { Options, Info, Event } from "../Extension.ts";
+import { ResolveHostOptions } from "../Net.ts";
+import type { ResolvedHost, Emulation, SSLConfig } from "../Net.ts";
+import type { Config } from "../Proxy.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as SessionStorage from "../SessionStorage.ts";
-import * as UrlRule from "../UrlRule.ts";
-import type * as WebRequestData from "../WebRequest.ts";
-import * as Cookies from "./Cookies.ts";
-import * as Registry from "./DecisionRegistry.ts";
-import * as DeviceSelection from "./DeviceSelection.ts";
-import * as DisplayMedia from "./DisplayMedia.ts";
-import * as Extensions from "./Extensions.ts";
-import * as NativeAnswer from "./NativeAnswer.ts";
+import { ClearOptions } from "../SessionStorage.ts";
+import type {
+  ClearData,
+  SharedDictionaryUsage,
+  SharedDictionaryKey,
+  SharedDictionary,
+  Preconnect,
+  DictionaryEvent,
+  PreloadScript,
+  RegisteredPreloadScript,
+} from "../SessionStorage.ts";
+import { documentKey, originOf, compile } from "../UrlRule.ts";
+import type { Filter, Event as WebRequestDataEvent } from "../WebRequest.ts";
+import { make as cookiesMake } from "./Cookies.ts";
+import type { Handle as CookiesHandle } from "./Cookies.ts";
+import { make as registryMake, hook, decide as registryDecide } from "./DecisionRegistry.ts";
+import type { Resolver } from "./DecisionRegistry.ts";
+import { hooks as deviceSelectionHooks } from "./DeviceSelection.ts";
+import { install } from "./DisplayMedia.ts";
+import { loadExtension as extensionsLoadExtension } from "./Extensions.ts";
+import { run as nativeAnswerRun } from "./NativeAnswer.ts";
 import { originOrNull } from "./Origin.ts";
 import { decoded } from "./ProtocolError.ts";
-import * as SeenCertificates from "./SeenCertificates.ts";
-import * as ServiceWorkers from "./ServiceWorkers.ts";
-import * as SessionData from "./SessionData.ts";
-import * as SessionDevices from "./SessionDevices.ts";
-import * as SessionDownloads from "./SessionDownloads.ts";
-import { register, resolve, sessionHandle, type SessionIdentity } from "./SessionRegistry.ts";
-import * as SessionSettings from "./SessionSettings.ts";
-import * as WebRequest from "./WebRequest.ts";
+import { remember } from "./SeenCertificates.ts";
+import { serviceWorkers as serviceWorkersServiceWorkers } from "./ServiceWorkers.ts";
+import type { ServiceWorkers } from "./ServiceWorkers.ts";
+import {
+  clearData as sessionDataClearData,
+  setCodeCachePath as sessionDataSetCodeCachePath,
+  sharedDictionaryUsage as sessionDataSharedDictionaryUsage,
+  sharedDictionaries as sessionDataSharedDictionaries,
+  clearSharedDictionaries as sessionDataClearSharedDictionaries,
+  allowNtlmCredentialsForDomains as sessionDataAllowNtlmCredentialsForDomains,
+  preconnect as sessionDataPreconnect,
+  spellCheckerDictionaries as sessionDataSpellCheckerDictionaries,
+  setSpellCheckerDictionaryDownloadUrl as sessionDataSetSpellCheckerDictionaryDownloadUrl,
+  extensions as sessionDataExtensions,
+  extensionEvents as sessionDataExtensionEvents,
+  registerPreloadScript as sessionDataRegisterPreloadScript,
+  preloadScripts as sessionDataPreloadScripts,
+  isProtocolHandled as sessionDataIsProtocolHandled,
+} from "./SessionData.ts";
+import {
+  deviceChanges as sessionDevicesDeviceChanges,
+  setUsbProtectedClasses as sessionDevicesSetUsbProtectedClasses,
+} from "./SessionDevices.ts";
+import { resumeDownload as sessionDownloadsResumeDownload } from "./SessionDownloads.ts";
+import { register, resolve, sessionHandle } from "./SessionRegistry.ts";
+import type { SessionIdentity } from "./SessionRegistry.ts";
+import {
+  flushStorage as sessionSettingsFlushStorage,
+  storagePath as sessionSettingsStoragePath,
+  cacheSize as sessionSettingsCacheSize,
+  clearCache as sessionSettingsClearCache,
+  clearAuthCache as sessionSettingsClearAuthCache,
+  clearHostResolverCache as sessionSettingsClearHostResolverCache,
+  clearCodeCaches as sessionSettingsClearCodeCaches,
+  setProxy as sessionSettingsSetProxy,
+  resolveProxy as sessionSettingsResolveProxy,
+  forceReloadProxyConfig as sessionSettingsForceReloadProxyConfig,
+  setNetworkEmulation as sessionSettingsSetNetworkEmulation,
+  clearNetworkEmulation as sessionSettingsClearNetworkEmulation,
+  setSSLConfig as sessionSettingsSetSSLConfig,
+  userAgent as sessionSettingsUserAgent,
+  setUserAgent as sessionSettingsSetUserAgent,
+  spellChecker as sessionSettingsSpellChecker,
+  setSpellChecker as sessionSettingsSetSpellChecker,
+  spellCheckerWords as sessionSettingsSpellCheckerWords,
+  addSpellCheckerWord as sessionSettingsAddSpellCheckerWord,
+  removeSpellCheckerWord as sessionSettingsRemoveSpellCheckerWord,
+  setDownloadPath as sessionSettingsSetDownloadPath,
+} from "./SessionSettings.ts";
+import type { SpellChecker } from "./SessionSettings.ts";
+import { observe, intercept as webRequestIntercept } from "./WebRequest.ts";
 
 export { Partition, decodePartition, partitionKey, resolve };
 
@@ -39,15 +95,11 @@ export { Partition, decodePartition, partitionKey, resolve };
  */
 export interface Handle extends SessionIdentity {
   /** Cookie access for this session; the handle is inert until an operation runs in main. */
-  readonly cookies: Cookies.Handle;
+  readonly cookies: CookiesHandle;
   /** Clears the selected storages, for the whole session or scoped to one origin. */
-  readonly clearStorage: (
-    options: SessionStorage.ClearOptions,
-  ) => Effect.Effect<void, SewedError, MainContext>;
+  readonly clearStorage: (options: ClearOptions) => Effect.Effect<void, SewedError, MainContext>;
   /** Clears browsing data by type and origin; with no options, everything the session stores. */
-  readonly clearData: (
-    options?: SessionStorage.ClearData,
-  ) => Effect.Effect<void, SewedError, MainContext>;
+  readonly clearData: (options?: ClearData) => Effect.Effect<void, SewedError, MainContext>;
   /** Writes DOM storage that is still in memory to disk. */
   readonly flushStorage: Effect.Effect<void, SewedError, MainContext>;
   /** The directory the session persists to, or `null` for an in-memory session. */
@@ -68,53 +120,51 @@ export interface Handle extends SessionIdentity {
   readonly setCodeCachePath: (directory: string) => Effect.Effect<void, SewedError, MainContext>;
   /** How much each isolation key's shared compression dictionaries occupy. */
   readonly sharedDictionaryUsage: Effect.Effect<
-    ReadonlyArray<SessionStorage.SharedDictionaryUsage>,
+    ReadonlyArray<SharedDictionaryUsage>,
     SewedError,
     MainContext
   >;
   /** The shared compression dictionaries stored under one isolation key. */
   readonly sharedDictionaries: (
-    key: SessionStorage.SharedDictionaryKey,
-  ) => Effect.Effect<ReadonlyArray<SessionStorage.SharedDictionary>, SewedError, MainContext>;
+    key: SharedDictionaryKey,
+  ) => Effect.Effect<ReadonlyArray<SharedDictionary>, SewedError, MainContext>;
   /** Clears shared compression dictionaries: one isolation key's, or all without a key. */
   readonly clearSharedDictionaries: (
-    key?: SessionStorage.SharedDictionaryKey,
+    key?: SharedDictionaryKey,
   ) => Effect.Effect<void, SewedError, MainContext>;
   /** Closes every open connection in the session, for example after its proxy changes. */
   readonly closeAllConnections: Effect.Effect<void, SewedError, MainContext>;
   /** Resolves a host with the session's resolver; `cacheUsage: "disallowed"` skips cached answers. */
   readonly resolveHost: (
     host: string,
-    options?: Net.ResolveHostOptions,
-  ) => Effect.Effect<Net.ResolvedHost, SewedError, MainContext>;
+    options?: ResolveHostOptions,
+  ) => Effect.Effect<ResolvedHost, SewedError, MainContext>;
   /** Reads one upload blob, for request deciders that take `body.blobs: "reference"`. */
   readonly blobData: (uuid: string) => Effect.Effect<Uint8Array, SewedError, MainContext>;
   /** Observes the request stages deciders never see, for the requests a filter selects. */
   readonly requests: (
-    filter: WebRequestData.Filter,
-  ) => Stream.Stream<WebRequestData.Event, SewedError, MainContext>;
+    filter: Filter,
+  ) => Stream.Stream<WebRequestDataEvent, SewedError, MainContext>;
   /** Sets the session's proxy configuration. */
-  readonly setProxy: (config: Proxy.Config) => Effect.Effect<void, SewedError, MainContext>;
+  readonly setProxy: (config: Config) => Effect.Effect<void, SewedError, MainContext>;
   /** Resolves the proxy string Chromium uses for a URL. */
   readonly resolveProxy: (url: string) => Effect.Effect<string, SewedError, MainContext>;
   /** Makes the session read its proxy configuration again, for example after a PAC file changed. */
   readonly forceReloadProxyConfig: Effect.Effect<void, SewedError, MainContext>;
   /** Emulates the given network conditions for the session until {@link Handle.clearNetworkEmulation}. */
   readonly setNetworkEmulation: (
-    conditions: Net.Emulation,
+    conditions: Emulation,
   ) => Effect.Effect<void, SewedError, MainContext>;
   /** Returns the session to the real network. */
   readonly clearNetworkEmulation: Effect.Effect<void, SewedError, MainContext>;
   /** Sets the TLS configuration for the session's new connections. */
-  readonly setSSLConfig: (config: Net.SSLConfig) => Effect.Effect<void, SewedError, MainContext>;
+  readonly setSSLConfig: (config: SSLConfig) => Effect.Effect<void, SewedError, MainContext>;
   /** Names servers integrated authentication (NTLM, Negotiate) may send credentials to. */
   readonly allowNtlmCredentialsForDomains: (
     domains: ReadonlyArray<string>,
   ) => Effect.Effect<void, SewedError, MainContext>;
   /** Opens connections to an origin ahead of the requests that will use them. */
-  readonly preconnect: (
-    options: SessionStorage.Preconnect,
-  ) => Effect.Effect<void, SewedError, MainContext>;
+  readonly preconnect: (options: Preconnect) => Effect.Effect<void, SewedError, MainContext>;
   /** Reads the session's user agent string. */
   readonly userAgent: Effect.Effect<string, SewedError, MainContext>;
   /** Sets the session's user agent string and optional Accept-Language header. */
@@ -123,11 +173,11 @@ export interface Handle extends SessionIdentity {
     acceptLanguages?: string,
   ) => Effect.Effect<void, SewedError, MainContext>;
   /** Reads the session's spell checker state and languages. */
-  readonly spellChecker: Effect.Effect<SessionSettings.SpellChecker, SewedError, MainContext>;
+  readonly spellChecker: Effect.Effect<SpellChecker, SewedError, MainContext>;
   /** Updates whether the spell checker is enabled and its active languages. */
   readonly setSpellChecker: (settings: {
     readonly enabled?: boolean;
-    readonly languages?: readonly string[];
+    readonly languages?: ReadonlyArray<string>;
   }) => Effect.Effect<void, SewedError, MainContext>;
   /** The words in the session's custom spell checker dictionary. */
   readonly spellCheckerWords: Effect.Effect<ReadonlyArray<string>, SewedError, MainContext>;
@@ -136,11 +186,7 @@ export interface Handle extends SessionIdentity {
   /** Removes a word from the session's custom spell checker dictionary. */
   readonly removeSpellCheckerWord: (word: string) => Effect.Effect<void, SewedError, MainContext>;
   /** Spell checker dictionary files being fetched and becoming usable. */
-  readonly spellCheckerDictionaries: Stream.Stream<
-    SessionStorage.DictionaryEvent,
-    SewedError,
-    MainContext
-  >;
+  readonly spellCheckerDictionaries: Stream.Stream<DictionaryEvent, SewedError, MainContext>;
   /** Sets where spell checker dictionaries are downloaded from; URL must end in a slash. */
   readonly setSpellCheckerDictionaryDownloadUrl: (
     url: string,
@@ -149,34 +195,34 @@ export interface Handle extends SessionIdentity {
   readonly setDownloadPath: (directory: string) => Effect.Effect<void, SewedError, MainContext>;
   /** Continues a download interrupted in an earlier run. */
   readonly resumeDownload: (
-    options: Download.Resume,
-  ) => Effect.Effect<Download.Handle, SewedError, MainContext>;
+    options: Resume,
+  ) => Effect.Effect<DownloadHandle, SewedError, MainContext>;
   /** Loads an unpacked extension for the scope's lifetime in a persistent session. */
   readonly loadExtension: (
     directory: string,
-    options?: Extension.Options,
-  ) => Effect.Effect<Extension.Info, SewedError, MainContext | Scope.Scope>;
+    options?: Options,
+  ) => Effect.Effect<Info, SewedError, MainContext | Scope.Scope>;
   /** The extensions loaded in the session. */
-  readonly extensions: Effect.Effect<ReadonlyArray<Extension.Info>, SewedError, MainContext>;
+  readonly extensions: Effect.Effect<ReadonlyArray<Info>, SewedError, MainContext>;
   /** Extensions being loaded, becoming ready, and being unloaded. */
-  readonly extensionEvents: Stream.Stream<Extension.Event, SewedError, MainContext>;
+  readonly extensionEvents: Stream.Stream<Event, SewedError, MainContext>;
   /** Registers a preload script for the scope's lifetime and answers its id. */
   readonly registerPreloadScript: (
-    script: SessionStorage.PreloadScript,
+    script: PreloadScript,
   ) => Effect.Effect<string, SewedError, MainContext | Scope.Scope>;
   /** The preload scripts registered on the session, Sewed's own bridge included. */
   readonly preloadScripts: Effect.Effect<
-    ReadonlyArray<SessionStorage.RegisteredPreloadScript>,
+    ReadonlyArray<RegisteredPreloadScript>,
     SewedError,
     MainContext
   >;
   /** Service worker queries, lifecycle controls, and events for this session. */
-  readonly serviceWorkers: ServiceWorkers.ServiceWorkers;
+  readonly serviceWorkers: ServiceWorkers;
   /** HID, USB, and serial device changes observed on this session. */
-  readonly deviceChanges: Stream.Stream<Device.Change, SewedError, MainContext>;
+  readonly deviceChanges: Stream.Stream<Change, SewedError, MainContext>;
   /** Sets which USB classes pages cannot reach; `null` restores Chromium's defaults. */
   readonly setUsbProtectedClasses: (
-    classes: ReadonlyArray<Device.UsbClass> | null,
+    classes: ReadonlyArray<UsbClass> | null,
   ) => Effect.Effect<void, SewedError, MainContext>;
   /** Whether the session has a handler for a scheme, its own or one registered by the app. */
   readonly isProtocolHandled: (scheme: string) => Effect.Effect<boolean, SewedError, MainContext>;
@@ -190,20 +236,20 @@ export interface Handle extends SessionIdentity {
    * The three request stages are not among them: they name `owner: "requests"`, so this refuses
    * them at compile time and {@link Handle.intercept} is where they install.
    */
-  readonly decide: Decision.Owner<"session">["decide"];
+  readonly decide: Owner<"session">["decide"];
   /**
    * Installs a decider for one of the three request stages (`Decidables.Session.Request`,
    * `.RequestHeaders`, `.ResponseHeaders`) on the requests one filter selects, for the caller's
    * scope. Any number of deciders may be installed on any of them independently.
    */
-  readonly intercept: Decision.Requests["intercept"];
+  readonly intercept: Requests["intercept"];
 }
 
 const handles = new WeakMap<Session, Handle>();
 
-const decodeClearOptions = Schema.decodeUnknownSync(SessionStorage.ClearOptions);
+const decodeClearOptions = Schema.decodeUnknownSync(ClearOptions);
 const decodeHost = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
-const decodeResolveHostOptions = Schema.decodeUnknownSync(Net.ResolveHostOptions);
+const decodeResolveHostOptions = Schema.decodeUnknownSync(ResolveHostOptions);
 const decodeBlobId = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
 
 /**
@@ -218,14 +264,14 @@ const decodeBlobId = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLe
  * kind of gap that stops being unreachable later.
  */
 const deviceAllowed = (
-  registry: Registry.Resolver<"session">,
+  registry: Resolver<"session">,
   details: Electron.DevicePermissionHandlerHandlerDetails,
 ): boolean => {
   try {
     const origin = URL.parse(details.origin);
     return (
       origin !== null &&
-      registry.resolveSync(Decidables.Session.Permission, {
+      registry.resolveSync(DecidablesSession.Permission, {
         name: details.deviceType,
         origin: originOrNull(origin),
         document: null,
@@ -259,10 +305,13 @@ type PermissionDetails =
  * permission that is not `media` or `display-capture`, and for a check whose `mediaType` is
  * `unknown` or absent alike.
  */
-const mediaTypesOf = (details: PermissionDetails): readonly ("audio" | "video")[] => {
-  if ("mediaTypes" in details && details.mediaTypes !== undefined) return details.mediaTypes;
-  if ("mediaType" in details && (details.mediaType === "audio" || details.mediaType === "video"))
+const mediaTypesOf = (details: PermissionDetails): ReadonlyArray<"audio" | "video"> => {
+  if ("mediaTypes" in details && details.mediaTypes !== undefined) {
+    return details.mediaTypes;
+  }
+  if ("mediaType" in details && (details.mediaType === "audio" || details.mediaType === "video")) {
     return [details.mediaType];
+  }
   return [];
 };
 
@@ -274,24 +323,29 @@ const mediaTypesOf = (details: PermissionDetails): readonly ("audio" | "video")[
  * decision.
  */
 const allowed = (
-  registry: Registry.Resolver<"session">,
+  registry: Resolver<"session">,
   contents: Electron.WebContents | null,
   permission: string,
   details: PermissionDetails,
   origin?: string,
 ): boolean => {
-  if (!contents || contents.isDestroyed() || !details.isMainFrame) return false;
+  if (!contents || contents.isDestroyed() || !details.isMainFrame) {
+    return false;
+  }
   try {
     const current = new URL(contents.getURL());
     const requesting = new URL(details.requestingUrl ?? current.href);
-    if (UrlRule.documentKey(current) !== UrlRule.documentKey(requesting)) return false;
-    if (origin !== undefined && UrlRule.originOf(new URL(origin)) !== UrlRule.originOf(current))
+    if (documentKey(current) !== documentKey(requesting)) {
       return false;
+    }
+    if (origin !== undefined && originOf(new URL(origin)) !== originOf(current)) {
+      return false;
+    }
     return (
-      registry.resolveSync(Decidables.Session.Permission, {
+      registry.resolveSync(DecidablesSession.Permission, {
         name: permission,
         origin: originOrNull(requesting),
-        document: UrlRule.documentKey(requesting),
+        document: documentKey(requesting),
         mediaTypes: mediaTypesOf(details),
       }) === "allow"
     );
@@ -302,13 +356,15 @@ const allowed = (
 
 export const fromNative = (session: Session): Handle => {
   const existing = handles.get(session);
-  if (existing !== undefined) return existing;
+  if (existing !== undefined) {
+    return existing;
+  }
 
   const certificateProc = (request: Electron.Request, callback: (result: number) => void): void => {
-    SeenCertificates.remember(request.certificate);
-    NativeAnswer.run({
-      label: Decidables.Session.Certificate.key,
-      resolution: registry.resolveAsync(Decidables.Session.Certificate, {
+    remember(request.certificate);
+    nativeAnswerRun({
+      label: DecidablesSession.Certificate.key,
+      resolution: registry.resolveAsync(DecidablesSession.Certificate, {
         hostname: request.hostname,
         certificate: {
           fingerprint: request.certificate.fingerprint,
@@ -335,18 +391,18 @@ export const fromNative = (session: Session): Handle => {
   // not exist in every Sewed application whether or not anyone asked for one. The permission
   // handlers and the preconnect listener stay installed unconditionally at acquisition: that timing
   // is unchanged from base and deliberate.
-  const registry = Registry.make({
+  const registry = registryMake({
     owner: "session",
     hooks: [
-      Registry.hook(Decidables.Session.Certificate, {
+      hook(DecidablesSession.Certificate, {
         attach: () => session.setCertificateVerifyProc(certificateProc),
         detach: () => session.setCertificateVerifyProc(null),
       }),
-      Registry.hook(Decidables.Session.DisplayMedia, {
-        attach: () => DisplayMedia.install(session, registry),
+      hook(DecidablesSession.DisplayMedia, {
+        attach: () => install(session, registry),
         detach: () => session.setDisplayMediaRequestHandler(null),
       }),
-      ...DeviceSelection.hooks(session, (): Registry.Resolver<"session"> => registry),
+      ...deviceSelectionHooks(session, (): Resolver<"session"> => registry),
     ],
   });
 
@@ -359,7 +415,7 @@ export const fromNative = (session: Session): Handle => {
    * are closure-private: `intercept` reaches this one by living on the handle, not by exporting an
    * accessor to it.
    */
-  const stages = Registry.make({ owner: "requests" });
+  const stages = registryMake({ owner: "requests" });
 
   session.setPermissionCheckHandler((contents, permission, origin, details) =>
     allowed(registry, contents, permission, details, origin),
@@ -369,8 +425,9 @@ export const fromNative = (session: Session): Handle => {
   );
   session.setDevicePermissionHandler((details) => deviceAllowed(registry, details));
   session.on("preconnect", (event, preconnectUrl) => {
-    if (registry.resolveSync(Decidables.Session.Preconnect, { url: preconnectUrl }) === "deny")
+    if (registry.resolveSync(DecidablesSession.Preconnect, { url: preconnectUrl }) === "deny") {
       event.preventDefault();
+    }
   });
 
   const clearStorage: Handle["clearStorage"] = (options) =>
@@ -379,9 +436,11 @@ export const fromNative = (session: Session): Handle => {
       Effect.tryPromise({
         try: () => {
           const parsed = decodeClearOptions(options);
-          if (parsed.kind === "origin") UrlRule.compile({ kind: "origin", origin: parsed.origin });
+          if (parsed.kind === "origin") {
+            compile({ kind: "origin", origin: parsed.origin });
+          }
           return session.clearStorageData({
-            ...(parsed.kind === "origin" ? { origin: parsed.origin } : {}),
+            ...(parsed.kind === "origin" ? { origin: parsed.origin } : null),
             storages: [...parsed.storages],
           });
         },
@@ -435,69 +494,69 @@ export const fromNative = (session: Session): Handle => {
         ),
     );
 
-  const requests: Handle["requests"] = (filter) => WebRequest.observe(session, filter);
+  const requests: Handle["requests"] = (filter) => observe(session, filter);
 
   // Sessions have application lifetime and no closed state: `isClosed` never reports true, so
   // `decide` never refuses installation the way a window's or a web contents' own does once closed.
-  const decide = Registry.decide(registry, { isClosed: () => false });
+  const decide = registryDecide(registry, { isClosed: () => false });
 
   const intercept: Handle["intercept"] = (decidable, filter, decider) =>
-    WebRequest.intercept(session, stages, decidable, filter, decider);
+    webRequestIntercept(session, stages, decidable, filter, decider);
 
   const ref: SessionIdentity = { [sessionHandle]: true };
   register(ref, session);
 
   const handle = Object.freeze<Handle>({
     [sessionHandle]: true,
-    cookies: Cookies.make(session),
+    cookies: cookiesMake(session),
     clearStorage,
-    clearData: (options) => SessionData.clearData(ref, options),
-    flushStorage: SessionSettings.flushStorage(ref),
-    storagePath: SessionSettings.storagePath(ref),
-    cacheSize: SessionSettings.cacheSize(ref),
-    clearCache: SessionSettings.clearCache(ref),
-    clearAuthCache: SessionSettings.clearAuthCache(ref),
-    clearHostResolverCache: SessionSettings.clearHostResolverCache(ref),
-    clearCodeCaches: (urls) => SessionSettings.clearCodeCaches(ref, urls),
-    setCodeCachePath: (directory) => SessionData.setCodeCachePath(ref, directory),
-    sharedDictionaryUsage: SessionData.sharedDictionaryUsage(ref),
-    sharedDictionaries: (key) => SessionData.sharedDictionaries(ref, key),
-    clearSharedDictionaries: (key) => SessionData.clearSharedDictionaries(ref, key),
+    clearData: (options) => sessionDataClearData(ref, options),
+    flushStorage: sessionSettingsFlushStorage(ref),
+    storagePath: sessionSettingsStoragePath(ref),
+    cacheSize: sessionSettingsCacheSize(ref),
+    clearCache: sessionSettingsClearCache(ref),
+    clearAuthCache: sessionSettingsClearAuthCache(ref),
+    clearHostResolverCache: sessionSettingsClearHostResolverCache(ref),
+    clearCodeCaches: (urls) => sessionSettingsClearCodeCaches(ref, urls),
+    setCodeCachePath: (directory) => sessionDataSetCodeCachePath(ref, directory),
+    sharedDictionaryUsage: sessionDataSharedDictionaryUsage(ref),
+    sharedDictionaries: (key) => sessionDataSharedDictionaries(ref, key),
+    clearSharedDictionaries: (key) => sessionDataClearSharedDictionaries(ref, key),
     closeAllConnections,
     resolveHost,
     blobData,
     requests,
-    setProxy: (config) => SessionSettings.setProxy(ref, config),
-    resolveProxy: (url) => SessionSettings.resolveProxy(ref, url),
-    forceReloadProxyConfig: SessionSettings.forceReloadProxyConfig(ref),
-    setNetworkEmulation: (conditions) => SessionSettings.setNetworkEmulation(ref, conditions),
-    clearNetworkEmulation: SessionSettings.clearNetworkEmulation(ref),
-    setSSLConfig: (config) => SessionSettings.setSSLConfig(ref, config),
+    setProxy: (config) => sessionSettingsSetProxy(ref, config),
+    resolveProxy: (url) => sessionSettingsResolveProxy(ref, url),
+    forceReloadProxyConfig: sessionSettingsForceReloadProxyConfig(ref),
+    setNetworkEmulation: (conditions) => sessionSettingsSetNetworkEmulation(ref, conditions),
+    clearNetworkEmulation: sessionSettingsClearNetworkEmulation(ref),
+    setSSLConfig: (config) => sessionSettingsSetSSLConfig(ref, config),
     allowNtlmCredentialsForDomains: (domains) =>
-      SessionData.allowNtlmCredentialsForDomains(ref, domains),
-    preconnect: (options) => SessionData.preconnect(ref, options),
-    userAgent: SessionSettings.userAgent(ref),
+      sessionDataAllowNtlmCredentialsForDomains(ref, domains),
+    preconnect: (options) => sessionDataPreconnect(ref, options),
+    userAgent: sessionSettingsUserAgent(ref),
     setUserAgent: (value, acceptLanguages) =>
-      SessionSettings.setUserAgent(ref, value, acceptLanguages),
-    spellChecker: SessionSettings.spellChecker(ref),
-    setSpellChecker: (settings) => SessionSettings.setSpellChecker(ref, settings),
-    spellCheckerWords: SessionSettings.spellCheckerWords(ref),
-    addSpellCheckerWord: (word) => SessionSettings.addSpellCheckerWord(ref, word),
-    removeSpellCheckerWord: (word) => SessionSettings.removeSpellCheckerWord(ref, word),
-    spellCheckerDictionaries: SessionData.spellCheckerDictionaries(ref),
+      sessionSettingsSetUserAgent(ref, value, acceptLanguages),
+    spellChecker: sessionSettingsSpellChecker(ref),
+    setSpellChecker: (settings) => sessionSettingsSetSpellChecker(ref, settings),
+    spellCheckerWords: sessionSettingsSpellCheckerWords(ref),
+    addSpellCheckerWord: (word) => sessionSettingsAddSpellCheckerWord(ref, word),
+    removeSpellCheckerWord: (word) => sessionSettingsRemoveSpellCheckerWord(ref, word),
+    spellCheckerDictionaries: sessionDataSpellCheckerDictionaries(ref),
     setSpellCheckerDictionaryDownloadUrl: (url) =>
-      SessionData.setSpellCheckerDictionaryDownloadUrl(ref, url),
-    setDownloadPath: (directory) => SessionSettings.setDownloadPath(ref, directory),
-    resumeDownload: (options) => SessionDownloads.resumeDownload(ref, options),
-    loadExtension: (directory, options) => Extensions.loadExtension(ref, directory, options),
-    extensions: SessionData.extensions(ref),
-    extensionEvents: SessionData.extensionEvents(ref),
-    registerPreloadScript: (script) => SessionData.registerPreloadScript(ref, script),
-    preloadScripts: SessionData.preloadScripts(ref),
-    serviceWorkers: ServiceWorkers.serviceWorkers(ref),
-    deviceChanges: SessionDevices.deviceChanges(ref),
-    setUsbProtectedClasses: (classes) => SessionDevices.setUsbProtectedClasses(ref, classes),
-    isProtocolHandled: (scheme) => SessionData.isProtocolHandled(ref, scheme),
+      sessionDataSetSpellCheckerDictionaryDownloadUrl(ref, url),
+    setDownloadPath: (directory) => sessionSettingsSetDownloadPath(ref, directory),
+    resumeDownload: (options) => sessionDownloadsResumeDownload(ref, options),
+    loadExtension: (directory, options) => extensionsLoadExtension(ref, directory, options),
+    extensions: sessionDataExtensions(ref),
+    extensionEvents: sessionDataExtensionEvents(ref),
+    registerPreloadScript: (script) => sessionDataRegisterPreloadScript(ref, script),
+    preloadScripts: sessionDataPreloadScripts(ref),
+    serviceWorkers: serviceWorkersServiceWorkers(ref),
+    deviceChanges: sessionDevicesDeviceChanges(ref),
+    setUsbProtectedClasses: (classes) => sessionDevicesSetUsbProtectedClasses(ref, classes),
+    isProtocolHandled: (scheme) => sessionDataIsProtocolHandled(ref, scheme),
     decide,
     intercept,
   });

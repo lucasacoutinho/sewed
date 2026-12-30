@@ -16,28 +16,41 @@ export interface Options {
   readonly icon?: string;
   readonly appBundleId?: string;
   readonly asar?: boolean;
-  readonly extraResources?: readonly string[];
+  readonly extraResources?: ReadonlyArray<string>;
   /** Globs or patterns Forge leaves out of the package; the build output stays in. */
-  readonly ignore?: readonly (string | RegExp)[];
+  readonly ignore?: ReadonlyArray<string | RegExp>;
   /** Maker presets; defaults to Squirrel for Windows, DMG and ZIP for macOS, DEB and RPM for Linux. */
-  readonly makers?: readonly Maker[];
+  readonly makers?: ReadonlyArray<Maker>;
   /** Publishing to GitHub releases, which update.electronjs.org serves to `Updater.githubFeed`. */
   readonly github?: GithubPublish;
 }
 
+export type ForgeConfigValue =
+  | string
+  | number
+  | boolean
+  | null
+  | RegExp
+  | ReadonlyArray<ForgeConfigValue>
+  | ForgeConfigObject;
+
+export interface ForgeConfigObject {
+  readonly [key: string]: ForgeConfigValue | undefined;
+}
+
 export interface Entry {
   readonly name: string;
-  readonly config?: Record<string, unknown>;
-  readonly platforms?: readonly Platform[];
+  readonly config?: ForgeConfigObject;
+  readonly platforms?: ReadonlyArray<Platform>;
 }
 
 /** The shape Forge reads from `forge.config.js`; it satisfies Forge's own `ForgeConfig` type. */
 export interface Config {
-  readonly packagerConfig: Record<string, unknown>;
-  readonly rebuildConfig: Record<string, unknown>;
-  readonly makers: readonly Entry[];
-  readonly publishers: readonly Entry[];
-  readonly plugins: readonly Entry[];
+  readonly packagerConfig: ForgeConfigObject;
+  readonly rebuildConfig: ForgeConfigObject;
+  readonly makers: ReadonlyArray<Entry>;
+  readonly publishers: ReadonlyArray<Entry>;
+  readonly plugins: ReadonlyArray<Entry>;
 }
 
 const makerEntries: Record<Maker, (options: Options) => Entry> = {
@@ -45,29 +58,29 @@ const makerEntries: Record<Maker, (options: Options) => Entry> = {
     name: "@electron-forge/maker-squirrel",
     platforms: ["win32"],
     config: {
-      ...(options.name === undefined ? {} : { name: options.name }),
-      ...(options.icon === undefined ? {} : { setupIcon: `${options.icon}.ico` }),
+      ...(options.name === undefined ? null : { name: options.name }),
+      ...(options.icon === undefined ? null : { setupIcon: `${options.icon}.ico` }),
     },
   }),
   zip: () => ({ name: "@electron-forge/maker-zip", platforms: ["darwin", "linux", "win32"] }),
   deb: (options) => ({
     name: "@electron-forge/maker-deb",
     platforms: ["linux"],
-    config: { options: { ...(options.icon === undefined ? {} : { icon: `${options.icon}.png` }) } },
+    config: { options: options.icon === undefined ? {} : { icon: `${options.icon}.png` } },
   }),
   rpm: (options) => ({
     name: "@electron-forge/maker-rpm",
     platforms: ["linux"],
-    config: { options: { ...(options.icon === undefined ? {} : { icon: `${options.icon}.png` }) } },
+    config: { options: options.icon === undefined ? {} : { icon: `${options.icon}.png` } },
   }),
   dmg: (options) => ({
     name: "@electron-forge/maker-dmg",
     platforms: ["darwin"],
-    config: { ...(options.icon === undefined ? {} : { icon: `${options.icon}.icns` }) },
+    config: options.icon === undefined ? {} : { icon: `${options.icon}.icns` },
   }),
 };
 
-const defaultMakers: readonly Maker[] = ["squirrel", "dmg", "zip", "deb", "rpm"];
+const defaultMakers: ReadonlyArray<Maker> = ["squirrel", "dmg", "zip", "deb", "rpm"];
 
 /**
  * Builds a Forge configuration from a few decisions. Makers are referenced by package name, so
@@ -77,11 +90,13 @@ const defaultMakers: readonly Maker[] = ["squirrel", "dmg", "zip", "deb", "rpm"]
 export const makeConfig = (options: Options = {}): Config => ({
   packagerConfig: {
     asar: options.asar ?? true,
-    ...(options.name === undefined ? {} : { name: options.name, executableName: options.name }),
-    ...(options.icon === undefined ? {} : { icon: options.icon }),
-    ...(options.appBundleId === undefined ? {} : { appBundleId: options.appBundleId }),
-    ...(options.extraResources === undefined ? {} : { extraResource: [...options.extraResources] }),
-    ...(options.ignore === undefined ? {} : { ignore: [...options.ignore] }),
+    ...(options.name === undefined ? null : { name: options.name, executableName: options.name }),
+    ...(options.icon === undefined ? null : { icon: options.icon }),
+    ...(options.appBundleId === undefined ? null : { appBundleId: options.appBundleId }),
+    ...(options.extraResources === undefined
+      ? null
+      : { extraResource: [...options.extraResources] }),
+    ...(options.ignore === undefined ? null : { ignore: [...options.ignore] }),
   },
   rebuildConfig: {},
   makers: (options.makers ?? defaultMakers).map((maker) => makerEntries[maker](options)),
@@ -93,7 +108,7 @@ export const makeConfig = (options: Options = {}): Config => ({
             name: "@electron-forge/publisher-github",
             config: {
               repository: { owner: options.github.owner, name: options.github.repo },
-              ...(options.github.host === undefined ? {} : { host: options.github.host }),
+              ...(options.github.host === undefined ? null : { host: options.github.host }),
               prerelease: options.github.prerelease ?? false,
               draft: options.github.draft ?? true,
             },

@@ -39,17 +39,16 @@ Effect.gen(function* () {
   yield* window.webContents.load(loose, { bindings: partial });
 });
 
-const typedEntry = Worker.entry<typeof import("./worker-definition-types.ts")>(
-  new URL("file:///worker.js"),
-  Protocol,
-);
+const loadWorker = () => import("./worker-definition-types.ts");
+type WorkerModule = Awaited<ReturnType<typeof loadWorker>>;
+const typedEntry = Worker.entry<WorkerModule>(new URL("file:///worker.js"), Protocol);
 const typedKeys: Worker.Entry<
   RpcGroup.Rpcs<typeof Protocol>,
   "sewed/binding/dependency"
 > = typedEntry;
 void typedKeys;
 // @ts-expect-error The module's definition fixes the protocol an entry may name.
-Worker.entry<typeof import("./worker-definition-types.ts")>(new URL("file:///w.js"), OtherProtocol);
+Worker.entry<WorkerModule>(new URL("file:///w.js"), OtherProtocol);
 
 const declaredEntry = Worker.entry(new URL("file:///worker.js"), Protocol, {
   bindings: [Dependency],

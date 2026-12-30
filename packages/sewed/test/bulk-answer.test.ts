@@ -5,8 +5,8 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { Binary, Binding, Capability, Diagnostics, SewedError } from "../lib/index.js";
 import { makeOwner } from "../lib/Binding.js";
 import { scopedConnection, server } from "../lib/Runtime.js";
-import * as Testing from "../lib/Testing.js";
-import * as Bulk from "../lib/internal/Bulk.js";
+import { main } from "../lib/Testing.js";
+import { maxBulkBytes } from "../lib/internal/Bulk.js";
 import {
   concat,
   decodeClient,
@@ -15,9 +15,16 @@ import {
   maxMessageBytes,
   minPartBytes,
   pair,
-  type Connection,
 } from "../lib/internal/Transport.js";
+import type { Connection } from "../lib/internal/Transport.js";
 import { waitUntil } from "./wait.ts";
+
+const refusal = (error: unknown) =>
+  error instanceof SewedError &&
+  error.code === "Protocol" &&
+  error.message === "A bulk answer needs a Binary.protocol: wide";
+
+const ignore = () => {};
 
 /**
  * `Binary.bulkAnswer` is `Binary.bulk` in the other direction: a JSON-shaped success value (an
@@ -57,17 +64,19 @@ const handlers = (protocol: Protocol, gate: Deferred.Deferred<void>) =>
   });
 
 const failureOf = (exit: Exit.Exit<unknown, unknown>): SewedError | undefined => {
-  if (Exit.isSuccess(exit)) return undefined;
+  if (Exit.isSuccess(exit)) {
+    return undefined;
+  }
   const error: unknown = Cause.squash(exit.cause);
   return error instanceof SewedError ? error : undefined;
 };
 
 interface Tap {
   /** Every packet's tag, in the order it crossed the wire, both directions. */
-  readonly frames: string[];
+  readonly frames: Array<string>;
   /** Each `AnswerPart`'s own bytes, in order, for a test that measures the whole packet. */
-  readonly answerParts: Uint8Array[];
-  readonly live: Connection[];
+  readonly answerParts: Array<Uint8Array>;
+  readonly live: Array<Connection>;
   /** While true the owner's packets are recorded but withheld from the client. */
   hold: boolean;
   readonly release: () => void;
@@ -81,7 +90,7 @@ interface Tap {
 }
 
 /** `AnswerPart`/`Ack` frames alone, in the order they crossed the wire, either direction. */
-const bulkFrames = (frames: readonly string[]) =>
+const bulkFrames = (frames: ReadonlyArray<string>) =>
   frames.filter((tag) => tag === "AnswerPart" || tag === "Ack");
 
 /**
@@ -91,10 +100,10 @@ const bulkFrames = (frames: readonly string[]) =>
  */
 const tapped = (protocol: Protocol) =>
   Effect.gen(function* () {
-    const frames: string[] = [];
-    const answerParts: Uint8Array[] = [];
-    const live: Connection[] = [];
-    const held: (() => void)[] = [];
+    const frames: Array<string> = [];
+    const answerParts: Array<Uint8Array> = [];
+    const live: Array<Connection> = [];
+    const held: Array<() => void> = [];
     const gate = Deferred.makeUnsafe<void>();
     const ownerScope = yield* Scope.make();
     yield* Effect.addFinalizer(() => Scope.close(ownerScope, Exit.void));
@@ -105,7 +114,9 @@ const tapped = (protocol: Protocol) =>
       live,
       hold: false,
       release: () => {
-        for (const deliver of held.splice(0)) deliver();
+        for (const deliver of held.splice(0)) {
+          deliver();
+        }
       },
       open: () => Deferred.doneUnsafe(gate, Effect.void),
       closeOwner: Scope.close(ownerScope, Exit.void),
@@ -135,10 +146,15 @@ const tapped = (protocol: Protocol) =>
               client.subscribe((message) => {
                 const packet = decodeServer(message);
                 frames.push(packet._tag);
-                if (packet._tag === "AnswerPart") answerParts.push(packet.bytes);
+                if (packet._tag === "AnswerPart") {
+                  answerParts.push(packet.bytes);
+                }
                 tap.onFrame(packet._tag);
-                if (tap.hold) held.push(() => receive(message));
-                else receive(message);
+                if (tap.hold) {
+                  held.push(() => receive(message));
+                } else {
+                  receive(message);
+                }
               }, close),
             close: () => client.close(),
           };
@@ -171,7 +187,7 @@ const overTap = <A, E>(
                 Capability.client(Answers),
                 Binding.layer([Binding.to(Answers.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
@@ -200,7 +216,7 @@ const calibrate = async (count: number, size: number) => {
   return Exit.isSuccess(exit) ? exit.value : { result: [], wire: 0 };
 };
 
-test("an answer of exactly maxBytes arrives intact and equal", { timeout: 8000 }, async () => {
+void test("an answer of exactly maxBytes arrives intact and equal", { timeout: 8000 }, async () => {
   const count = 5000;
   const size = 60;
   const { result: expected, wire } = await calibrate(count, size);
@@ -218,7 +234,7 @@ test("an answer of exactly maxBytes arrives intact and equal", { timeout: 8000 }
   assert.deepEqual(Exit.isSuccess(exit) ? exit.value : undefined, expected);
 });
 
-test(
+void test(
   "one byte over the bound fails typed Unknown, reason transport/answer-over-limit",
   { timeout: 8000 },
   async () => {
@@ -239,11 +255,11 @@ test(
   },
 );
 
-test(
+void test(
   "acknowledgments pace the parts, and the owner never has two in flight",
   { timeout: 8000 },
   async () => {
-    const seen: string[] = [];
+    const seen: Array<string> = [];
     const exit = await overTap(generous, (tap, Answers) =>
       Effect.gen(function* () {
         const client = yield* Answers;
@@ -266,7 +282,7 @@ test(
   },
 );
 
-test(
+void test(
   "a connection lost between answer parts fails Unknown, reason transport/lost-after-send",
   { timeout: 8000 },
   async () => {
@@ -293,7 +309,7 @@ test(
   },
 );
 
-test(
+void test(
   "ordinary calls on the same connection are not delayed by a bulk answer in flight",
   { timeout: 8000 },
   async () => {
@@ -322,13 +338,10 @@ test(
   },
 );
 
-test("a bulk answer outside a Binary.protocol is refused where its slot is declared", () => {
+void test("a bulk answer outside a Binary.protocol is refused where its slot is declared", () => {
   const Wide = Rpc.make("wide", { success: Schema.String });
   const json = RpcGroup.make(Binary.bulkAnswer(Wide, { maxBytes: 1024 }));
-  const refusal = (error: unknown) =>
-    error instanceof SewedError &&
-    error.code === "Protocol" &&
-    error.message === "A bulk answer needs a Binary.protocol: wide";
+
   assert.throws(() => Binding.slot("json-bulk-answer", json), refusal);
   assert.throws(() => Capability.define("json-bulk-answer", json), refusal);
   // The same group in a Binary.protocol is fine; only the encoding was wrong.
@@ -338,7 +351,7 @@ test("a bulk answer outside a Binary.protocol is refused where its slot is decla
   );
 });
 
-test("a stream-shaped operation is refused at Binary.bulkAnswer's own annotation", () => {
+void test("a stream-shaped operation is refused at Binary.bulkAnswer's own annotation", () => {
   const Feed = Rpc.make("feed", { success: Schema.String, stream: true });
   assert.throws(
     () => Binary.bulkAnswer(Feed, { maxBytes: 1024 }),
@@ -349,8 +362,8 @@ test("a stream-shaped operation is refused at Binary.bulkAnswer's own annotation
   );
 });
 
-test("Binary.bulkAnswer refuses a bound that is not a positive integer of at most 64 MiB", () => {
-  for (const maxBytes of [0, -1, 1.5, Bulk.maxBulkBytes + 1, Number.NaN]) {
+void test("Binary.bulkAnswer refuses a bound that is not a positive integer of at most 64 MiB", () => {
+  for (const maxBytes of [0, -1, 1.5, maxBulkBytes + 1, Number.NaN]) {
     assert.throws(
       () => Binary.bulkAnswer(Small, { maxBytes }),
       (error: unknown) => error instanceof SewedError && error.code === "Protocol",
@@ -359,7 +372,7 @@ test("Binary.bulkAnswer refuses a bound that is not a positive integer of at mos
   }
 });
 
-test(
+void test(
   "an owner closing mid-answer finishes promptly and sends no further part",
   { timeout: 8000 },
   async () => {
@@ -394,9 +407,10 @@ test(
 );
 
 /** The frames after the caller's own `Interrupt` left, both directions. */
-const afterInterrupt = (frames: readonly string[]) => frames.slice(frames.indexOf("Interrupt") + 1);
+const afterInterrupt = (frames: ReadonlyArray<string>) =>
+  frames.slice(frames.indexOf("Interrupt") + 1);
 
-test(
+void test(
   "a caller that cancels a large answer mid-parts leaves the connection to other requests",
   { timeout: 8000 },
   async () => {
@@ -440,7 +454,7 @@ test(
   },
 );
 
-test(
+void test(
   "a caller that gives up between two parts stops the owner there, and no other call notices",
   { timeout: 8000 },
   async () => {
@@ -448,10 +462,12 @@ test(
       Effect.gen(function* () {
         const client = yield* Answers;
         const slow = yield* client.slow({ value: "slow" }).pipe(Effect.exit, Effect.forkScoped);
-        const big = yield* client.big({ count: 20000, size: 70 }).pipe(Effect.forkScoped);
+        const big = yield* client.big({ count: 20_000, size: 70 }).pipe(Effect.forkScoped);
         // Nothing is withheld: the caller gives up as the third part reaches it.
         tap.onFrame = (tag) => {
-          if (tag === "AnswerPart" && tap.answerParts.length === 3) big.interruptUnsafe();
+          if (tag === "AnswerPart" && tap.answerParts.length === 3) {
+            big.interruptUnsafe();
+          }
         };
         const bigExit = yield* Fiber.await(big);
         tap.open();
@@ -477,7 +493,7 @@ test(
   },
 );
 
-test(
+void test(
   "a bulk answer's request stays open until its last part leaves, or its caller gives up",
   { timeout: 8000 },
   async () => {
@@ -535,7 +551,7 @@ type FakePart = {
  * client's acknowledgments as a real owner does, and answers `small` honestly. What the client
  * does with a part no honest owner sends is the question.
  */
-const fakeOwner = (scenario: (requestId: string | number) => FakePart[]) =>
+const fakeOwner = (scenario: (requestId: string | number) => Array<FakePart>) =>
   Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
@@ -548,12 +564,14 @@ const fakeOwner = (scenario: (requestId: string | number) => FakePart[]) =>
           {
             connect: scopedConnection(() => {
               seen.connects++;
-              let receive: (message: unknown) => void = () => {};
-              let queue: FakePart[] = [];
+              let receive: (message: unknown) => void = ignore;
+              let queue: Array<FakePart> = [];
               let current: string | number = 0;
               const next = () => {
                 const part = queue.shift();
-                if (part === undefined) return;
+                if (part === undefined) {
+                  return;
+                }
                 receive(
                   encode(
                     {
@@ -566,7 +584,9 @@ const fakeOwner = (scenario: (requestId: string | number) => FakePart[]) =>
                   ),
                 );
                 // A final part asks for no acknowledgment; whatever follows it is sent anyway.
-                if (part.final) setImmediate(next);
+                if (part.final) {
+                  setImmediate(next);
+                }
               };
               const connection: Connection = {
                 send: (message) => {
@@ -619,7 +639,7 @@ const fakeOwner = (scenario: (requestId: string | number) => FakePart[]) =>
                 Capability.client(Answers),
                 Binding.layer([Binding.to(Answers.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
@@ -629,7 +649,7 @@ const fakeOwner = (scenario: (requestId: string | number) => FakePart[]) =>
 
 const answer = items(1000, 20);
 /** The real `Exit` packet for `answer`, in two parts that respect the owner's floor. */
-const honestParts = (requestId: string | number): FakePart[] => {
+const honestParts = (requestId: string | number): Array<FakePart> => {
   const packet = encode(
     { _tag: "Exit", requestId, exit: { _tag: "Success", value: answer } },
     "binary",
@@ -641,7 +661,7 @@ const honestParts = (requestId: string | number): FakePart[] => {
   ];
 };
 
-test(
+void test(
   "an answer part for a request the client no longer tracks is dropped unacknowledged",
   {
     timeout: 8000,
@@ -660,7 +680,7 @@ test(
   },
 );
 
-test(
+void test(
   "an answer part after the final one is dropped unacknowledged",
   {
     timeout: 8000,
@@ -678,7 +698,7 @@ test(
   },
 );
 
-test(
+void test(
   "a non-final answer part under the floor ends the connection, the refusal kept as the cause",
   { timeout: 8000 },
   async () => {
@@ -706,7 +726,7 @@ test(
   },
 );
 
-test(
+void test(
   "an answer over the envelope on an operation whose error schema cannot carry SewedError fails Protocol",
   { timeout: 8000 },
   async () => {
@@ -751,9 +771,7 @@ test(
               after: yield* client.bare({ size: 2 }),
             };
           }).pipe(
-            Effect.provide(
-              Layer.provideMerge(Binding.layer([Binding.to(Slot, owner)]), Testing.main),
-            ),
+            Effect.provide(Layer.provideMerge(Binding.layer([Binding.to(Slot, owner)]), main)),
           );
         }),
       ),

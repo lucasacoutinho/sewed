@@ -28,12 +28,15 @@ import { fileURLToPath } from "node:url";
 
 const packages = fileURLToPath(new URL("../../", import.meta.url));
 
-const sourcesUnder = (directory: string): readonly string[] => {
-  const found: string[] = [];
+const sourcesUnder = (directory: string): ReadonlyArray<string> => {
+  const found: Array<string> = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) found.push(...sourcesUnder(path));
-    else if (entry.name.endsWith(".ts")) found.push(path);
+    if (entry.isDirectory()) {
+      found.push(...sourcesUnder(path));
+    } else if (entry.name.endsWith(".ts")) {
+      found.push(path);
+    }
   }
   return found;
 };
@@ -49,15 +52,17 @@ const sources = readdirSync(packages, { withFileTypes: true })
   });
 
 /** Every line inside a block comment's body, with its file and one-based line number. */
-const commentBodies = (): readonly { readonly where: string; readonly line: string }[] => {
-  const bodies: { where: string; line: string }[] = [];
+const commentBodies = (): ReadonlyArray<{ readonly where: string; readonly line: string }> => {
+  const bodies: Array<{ where: string; line: string }> = [];
   for (const file of sources) {
     let inside = false;
     const lines = readFileSync(file, "utf8").split("\n");
     for (const [index, line] of lines.entries()) {
       const trimmed = line.trim();
       if (!inside) {
-        if (trimmed.startsWith("/*") && !trimmed.endsWith("*/")) inside = true;
+        if (trimmed.startsWith("/*") && !trimmed.endsWith("*/")) {
+          inside = true;
+        }
         continue;
       }
       if (trimmed.startsWith("*/")) {
@@ -65,13 +70,15 @@ const commentBodies = (): readonly { readonly where: string; readonly line: stri
         continue;
       }
       bodies.push({ where: `${relative(packages, file)}:${index + 1}`, line });
-      if (trimmed.endsWith("*/")) inside = false;
+      if (trimmed.endsWith("*/")) {
+        inside = false;
+      }
     }
   }
   return bodies;
 };
 
-test("no doc comment has a mangled paragraph break", () => {
+void test("no doc comment has a mangled paragraph break", () => {
   const bodies = commentBodies();
   assert.ok(
     bodies.length > 1000,
@@ -101,7 +108,7 @@ test("no doc comment has a mangled paragraph break", () => {
  */
 const infrastructure = new Set(["./SewedError.ts", "./RuntimeContext.ts"]);
 
-test("Decision.ts names exactly one schema module from another surface", () => {
+void test("Decision.ts names exactly one schema module from another surface", () => {
   const source = readFileSync(join(packages, "sewed/src/Decision.ts"), "utf8");
   const specifiers = [...source.matchAll(/from "([^"]+)"/g)].map((match) => match[1]);
   assert.ok(specifiers.length > 4, "the scan found no imports, so it proves nothing");

@@ -1,11 +1,25 @@
-import { Effect, Layer, Stream } from "effect";
-import type { Scope } from "effect";
-import * as Capability from "../Capability.ts";
+import { Effect, Stream } from "effect";
+import type { Scope, Layer } from "effect";
+import { fromHandlers } from "../Capability.ts";
 import type { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import type * as WebContents from "../WebContents.ts";
-import * as WindowControls from "../WindowControls.ts";
-import * as CapabilityLifetime from "./CapabilityLifetime.ts";
+import type {
+  Zoom,
+  Audio,
+  History,
+  Settled,
+  FindOptions,
+  Search,
+  FindStop,
+} from "../WebContents.ts";
+import { capability as windowControlsCapability } from "../WindowControls.ts";
+import type {
+  BoundsUpdate as WindowControlsBoundsUpdate,
+  AlwaysOnTopLevel as WindowControlsAlwaysOnTopLevel,
+  ProgressMode as WindowControlsProgressMode,
+  State as WindowControlsState,
+} from "../WindowControls.ts";
+import { bindOwner } from "./CapabilityLifetime.ts";
 
 export {
   AlwaysOnTopLevel,
@@ -24,19 +38,19 @@ export {
  * contents. A `BrowserWindow` handle's `webContents` is one; a bare `BaseWindow` has none.
  */
 export interface Contents<R> {
-  readonly zoom: Stream.Stream<WebContents.Zoom, SewedError, R>;
+  readonly zoom: Stream.Stream<Zoom, SewedError, R>;
   readonly setZoom: (factor: number) => Effect.Effect<void, SewedError, R>;
-  readonly audio: Stream.Stream<WebContents.Audio, SewedError, R>;
+  readonly audio: Stream.Stream<Audio, SewedError, R>;
   readonly setAudioMuted: (muted: boolean) => Effect.Effect<void, SewedError, R>;
-  readonly history: Stream.Stream<WebContents.History, SewedError, R>;
-  readonly back: Effect.Effect<WebContents.Settled, SewedError, R>;
-  readonly forward: Effect.Effect<WebContents.Settled, SewedError, R>;
+  readonly history: Stream.Stream<History, SewedError, R>;
+  readonly back: Effect.Effect<Settled, SewedError, R>;
+  readonly forward: Effect.Effect<Settled, SewedError, R>;
   readonly find: (
     text: string,
-    options?: WebContents.FindOptions,
-  ) => Effect.Effect<WebContents.Search, SewedError, R | Scope.Scope>;
+    options?: FindOptions,
+  ) => Effect.Effect<Search, SewedError, R | Scope.Scope>;
   readonly findNext: (forward?: boolean) => Effect.Effect<void, SewedError, R>;
-  readonly stopFind: (action?: WebContents.FindStop) => Effect.Effect<void, SewedError, R>;
+  readonly stopFind: (action?: FindStop) => Effect.Effect<void, SewedError, R>;
 }
 
 /**
@@ -53,24 +67,24 @@ export interface Core<R> {
   readonly maximize: Effect.Effect<void, SewedError, R>;
   readonly restore: Effect.Effect<void, SewedError, R>;
   readonly close: Effect.Effect<void, SewedError, R>;
-  readonly setBounds: (bounds: WindowControls.BoundsUpdate) => Effect.Effect<void, SewedError, R>;
+  readonly setBounds: (bounds: WindowControlsBoundsUpdate) => Effect.Effect<void, SewedError, R>;
   readonly setFullScreen: (fullScreen: boolean) => Effect.Effect<void, SewedError, R>;
   readonly setSimpleFullScreen: (simpleFullScreen: boolean) => Effect.Effect<void, SewedError, R>;
   readonly setTitle: (title: string) => Effect.Effect<void, SewedError, R>;
   readonly setAlwaysOnTop: (
     alwaysOnTop: boolean,
-    level?: WindowControls.AlwaysOnTopLevel,
+    level?: WindowControlsAlwaysOnTopLevel,
   ) => Effect.Effect<void, SewedError, R>;
   readonly setOpacity: (opacity: number) => Effect.Effect<void, SewedError, R>;
   readonly setProgress: (
     progress: number,
-    mode?: WindowControls.ProgressMode,
+    mode?: WindowControlsProgressMode,
   ) => Effect.Effect<void, SewedError, R>;
   readonly flash: (flash: boolean) => Effect.Effect<void, SewedError, R>;
   /** The window's flags as they are now; `Closed` once the window is gone. */
-  readonly current: Effect.Effect<WindowControls.State, SewedError, R>;
+  readonly current: Effect.Effect<WindowControlsState, SewedError, R>;
   /** The current snapshot and every native change, until the window closes. */
-  readonly state: Stream.Stream<WindowControls.State, SewedError, R>;
+  readonly state: Stream.Stream<WindowControlsState, SewedError, R>;
   readonly webContents?: Contents<R> | undefined;
   readonly awaitClosed?: Effect.Effect<void, never, R> | undefined;
 }
@@ -138,10 +152,10 @@ export const operations = <R>(window: Core<R>): Effect.Effect<Operations<R>, Sew
  */
 export const native = (
   window: Core<MainContext>,
-): Layer.Layer<typeof WindowControls.capability, SewedError, MainContext> =>
-  CapabilityLifetime.bindOwner(
-    WindowControls.capability,
-    Capability.fromHandlers(WindowControls.capability, (implement) =>
+): Layer.Layer<typeof windowControlsCapability, SewedError, MainContext> =>
+  bindOwner(
+    windowControlsCapability,
+    fromHandlers(windowControlsCapability, (implement) =>
       implement(
         Effect.map(operations(window), (controls) => ({
           show: () => controls.show,

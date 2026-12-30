@@ -1,8 +1,10 @@
-import { Context, Effect, Layer, Schema, Scope } from "effect";
+import type { Layer, Scope } from "effect";
+import { Context, Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, Capability, ClientContext, MainContext, Renderer, SewedError } from "@sewed/core";
+import type { ClientContext, MainContext, SewedError } from "@sewed/core";
+import { Binding, Capability, Renderer } from "@sewed/core";
 import { BrowserWindow, Capability as MainCapability } from "@sewed/core/main";
-import * as Testing from "@sewed/core/testing";
+import { host } from "@sewed/core/testing";
 
 const Protocol = RpcGroup.make(
   Rpc.make("double", { payload: { value: Schema.Finite }, success: Schema.Finite }),
@@ -120,8 +122,7 @@ void clientIsOperations;
 // A bare `{ protocol }` object with no nominal `key` is not a capability, and is refused outright
 // rather than silently extracting an empty `Operations<never>`.
 // @ts-expect-error An object with a protocol but no `key` is not a capability.
-const missingKey: Capability.Client<{ protocol: typeof Protocol }> = undefined as unknown as never;
-void missingKey;
+export type MissingKey = Capability.Client<{ protocol: typeof Protocol }>;
 
 // `0 extends 1 & T` holds only when `T` is exactly `any`; see `testing-types.ts` for why this form,
 // rather than checking `T` itself, is what makes the pin trustworthy against a union.
@@ -134,7 +135,7 @@ const implementationDefaults: Capability.Implementation<typeof Calculator> = {
   double: ({ value }) => Effect.succeed(value * 2),
 };
 const implementationOverrides: Partial<Capability.Implementation<typeof Calculator>> = {};
-const implementationHost = Testing.host(
+const implementationHost = host(
   Protocol,
   Protocol.toLayer({ ...implementationDefaults, ...implementationOverrides }),
 );
@@ -152,7 +153,7 @@ const businessDefaults: Capability.Implementation<typeof Calculator, Factor> = {
   double: ({ value }) => Effect.map(Factor, (factor) => value * factor.by),
 };
 const businessOverrides: Partial<Capability.Implementation<typeof Calculator, Factor>> = {};
-const businessHost = Testing.host(
+const businessHost = host(
   Protocol,
   Protocol.toLayer({ ...businessDefaults, ...businessOverrides }),
 );

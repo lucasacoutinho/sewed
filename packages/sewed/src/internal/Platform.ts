@@ -17,7 +17,9 @@ const here = (platform: Platform): boolean =>
  * `Protocol` everywhere.
  */
 export const only = (platforms: ReadonlyArray<Platform>, what: string): void => {
-  if (platforms.some(here)) return;
+  if (platforms.some(here)) {
+    return;
+  }
   throw new SewedError({
     code: "Native",
     message: `${what} is available only on ${platforms.map((platform) => names[platform]).join(" and ")}`,

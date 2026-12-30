@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { Scope } from "effect";
-import { MainContext, RendererContext, SewedError } from "@sewed/core";
+import type { MainContext, SewedError } from "@sewed/core";
+import { RendererContext } from "@sewed/core";
 import { App, CommandLine, Declaration, Gpu, Paths, Protocol } from "@sewed/core/main";
 
 declare const program: Effect.Effect<void, SewedError, MainContext | Scope.Scope>;

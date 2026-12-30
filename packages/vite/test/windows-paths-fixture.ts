@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { win32 } from "node:path";
 import { mock, test } from "node:test";
 
-let sourceFiles: readonly string[] = [];
+let sourceFiles: ReadonlyArray<string> = [];
 let rootDir: string | undefined;
-const typescriptManifest = "C:\\tools\\typescript\\package.json";
+const typescriptManifest = String.raw`C:\tools\typescript\package.json`;
 const dependency = "C:/tools/node_modules/typescript/lib/lib.es2023.d.ts";
 const unexpectedFileOperation = () => assert.fail("Unexpected filesystem operation");
 
@@ -21,8 +21,12 @@ mock.module("node:fs/promises", {
     stat: unexpectedFileOperation,
     writeFile: unexpectedFileOperation,
     readFile: async (file: string) => {
-      if (file === typescriptManifest) return '{"version":"7.0.2"}';
-      if (win32.basename(file) === "package.json") return '{"type":"module"}';
+      if (file === typescriptManifest) {
+        return '{"version":"7.0.2"}';
+      }
+      if (win32.basename(file) === "package.json") {
+        return '{"type":"module"}';
+      }
       assert.equal(win32.basename(file), "tsconfig.json");
       return "{}";
     },
@@ -30,7 +34,7 @@ mock.module("node:fs/promises", {
 });
 mock.module("../lib/internal/process.js", {
   namedExports: {
-    runCommand: async (_command: string, args: readonly string[]) => {
+    runCommand: async (_command: string, args: ReadonlyArray<string>) => {
       const stdout = args.includes("--showConfig")
         ? JSON.stringify({ compilerOptions: { rootDir }, files: sourceFiles, include: [] })
         : args.includes("--listFilesOnly")
@@ -54,47 +58,47 @@ for (const scenario of [
   {
     name: "forward slashes",
     files: ["C:/app/src/main.ts", "C:/app/src/nested/worker.ts"],
-    projectDir: "C:\\app",
-    root: "C:\\app\\src",
+    projectDir: String.raw`C:\app`,
+    root: String.raw`C:\app\src`,
   },
   {
     name: "backslashes",
-    files: ["C:\\app\\src\\main.ts", "C:\\app\\src\\nested\\worker.ts"],
-    projectDir: "C:\\app",
-    root: "C:\\app\\src",
+    files: [String.raw`C:\app\src\main.ts`, String.raw`C:\app\src\nested\worker.ts`],
+    projectDir: String.raw`C:\app`,
+    root: String.raw`C:\app\src`,
   },
   {
     name: "mixed separators",
-    files: ["C:/app/src/main.ts", "C:\\app\\src\\nested\\worker.ts"],
-    projectDir: "C:\\app",
-    root: "C:\\app\\src",
+    files: ["C:/app/src/main.ts", String.raw`C:\app\src\nested\worker.ts`],
+    projectDir: String.raw`C:\app`,
+    root: String.raw`C:\app\src`,
   },
   {
     name: "case differences",
     files: ["C:/app/src/main.ts", "c:/APP/SRC/nested/worker.ts"],
-    projectDir: "C:\\app",
-    root: "C:\\app\\src",
+    projectDir: String.raw`C:\app`,
+    root: String.raw`C:\app\src`,
   },
   {
     name: "UNC share",
     files: ["//server/share/app/src/main.ts", "//server/share/app/src/nested/worker.ts"],
-    projectDir: "\\\\server\\share\\app",
-    root: "\\\\server\\share\\app\\src",
+    projectDir: String.raw`\\server\share\app`,
+    root: String.raw`\\server\share\app\src`,
   },
   {
     name: "share root",
-    files: ["\\\\server\\share\\main.ts", "\\\\server\\share\\nested\\worker.ts"],
+    files: [String.raw`\\server\share\main.ts`, String.raw`\\server\share\nested\worker.ts`],
     projectDir: "\\\\server\\share\\",
     root: "\\\\server\\share\\",
   },
   {
     name: "drive root",
-    files: ["C:\\main.ts", "C:\\nested\\worker.ts"],
+    files: [String.raw`C:\main.ts`, String.raw`C:\nested\worker.ts`],
     projectDir: "C:\\",
     root: "C:\\",
   },
 ]) {
-  test(`normalizes ${scenario.name} before inferring roots and watch files`, async () => {
+  void test(`normalizes ${scenario.name} before inferring roots and watch files`, async () => {
     sourceFiles = scenario.files;
     rootDir = undefined;
     const main = scenario.files[0];
@@ -109,36 +113,36 @@ for (const scenario of [
   });
 }
 
-test("normalizes watch files when rootDir is configured", async () => {
+void test("normalizes watch files when rootDir is configured", async () => {
   sourceFiles = ["C:/app/src/main.ts", "C:/app/src/nested/worker.ts"];
   rootDir = "src";
-  const project = await resolve("C:\\app", "src/main.ts");
-  assert.equal(project.rootDir, "C:\\app\\src");
+  const project = await resolve(String.raw`C:\app`, "src/main.ts");
+  assert.equal(project.rootDir, String.raw`C:\app\src`);
   assert.deepEqual(
     project.watchFiles,
     sourceFiles.map((file) => win32.resolve(file)),
   );
 });
 
-test("selects the compiler's main path when the request uses different casing", async () => {
+void test("selects the compiler's main path when the request uses different casing", async () => {
   sourceFiles = ["C:/APP/src/Main.ts", "C:/APP/src/nested/worker.ts"];
   rootDir = "src";
-  const project = await resolve("c:\\app", "src/main.ts");
-  assert.equal(project.mainPath, "C:\\APP\\src\\Main.ts");
+  const project = await resolve(String.raw`c:\app`, "src/main.ts");
+  assert.equal(project.mainPath, String.raw`C:\APP\src\Main.ts`);
   assert.deepEqual(
     project.files,
     sourceFiles.map((file) => win32.resolve(file)),
   );
 });
 
-test("rejects sources on different drives without a common root", async () => {
+void test("rejects sources on different drives without a common root", async () => {
   sourceFiles = ["C:/app/main.ts", "D:/shared/worker.ts"];
   rootDir = undefined;
-  await assert.rejects(resolve("C:\\app", "main.ts"), /do not share a filesystem root/);
+  await assert.rejects(resolve(String.raw`C:\app`, "main.ts"), /do not share a filesystem root/);
 });
 
-test("rejects a relative compiler path before normalization", async () => {
+void test("rejects a relative compiler path before normalization", async () => {
   sourceFiles = ["src/main.ts"];
   rootDir = undefined;
-  await assert.rejects(resolve("C:\\app", "src/main.ts"), /invalid source list/);
+  await assert.rejects(resolve(String.raw`C:\app`, "src/main.ts"), /invalid source list/);
 });

@@ -2,20 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Effect, Layer, Stream } from "effect";
 import type { RpcGroup } from "effect/rpc";
-import * as Binding from "../src/PublicBinding.ts";
-import * as Capability from "../src/internal/CapabilityServe.ts";
-import * as GuestView from "../src/GuestView.ts";
+import { to as bindingTo, layer as bindingLayer } from "../src/PublicBinding.ts";
+import { serve, client as capabilityClient } from "../src/internal/CapabilityServe.ts";
+import type { Operations } from "../src/internal/CapabilityServe.ts";
+import { capability } from "../src/GuestView.ts";
+import type { protocol as guestViewProtocol, HostPolicy } from "../src/GuestView.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
-import * as GuestHost from "../src/internal/GuestHost.ts";
+import { main } from "../src/Testing.ts";
+import { native } from "../src/internal/GuestHost.ts";
+import type { HostCore, Guest } from "../src/internal/GuestHost.ts";
 
-const calls: string[] = [];
+const calls: Array<string> = [];
 const area = { x: 0, y: 0, width: 10, height: 10 };
 const found = [
   { activeMatchOrdinal: 1, matches: 2, selectionArea: area, finalUpdate: false },
   { activeMatchOrdinal: 2, matches: 2, selectionArea: area, finalUpdate: true },
 ];
-const fakeCore: GuestHost.HostCore = {
+const fakeCore: HostCore = {
   state: Stream.make({
     status: "ready" as const,
     url: "http://localhost/",
@@ -63,7 +66,7 @@ const fakeCore: GuestHost.HostCore = {
   stopFind: () => Effect.void,
 };
 // A guest stands in for the view the tab capability is served for: its page and its navigate.
-const guest: GuestHost.Guest = {
+const guest: Guest = {
   webContents: fakeCore,
   navigate: (url: string) =>
     Effect.sync(() => {
@@ -71,36 +74,33 @@ const guest: GuestHost.Guest = {
     }),
 };
 
-type Client = Capability.Operations<RpcGroup.Rpcs<typeof GuestView.protocol>>;
+type Client = Operations<RpcGroup.Rpcs<typeof guestViewProtocol>>;
 
-const withClient = <A, E>(
-  policy: GuestView.HostPolicy,
-  use: (tab: Client) => Effect.Effect<A, E, never>,
-) =>
+const withClient = <A, E>(policy: HostPolicy, use: (tab: Client) => Effect.Effect<A, E, never>) =>
   Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
-        const owner = yield* Capability.serve(GuestView.capability);
-        const bound = Binding.to(GuestView.capability.slot, owner);
+        const owner = yield* serve(capability);
+        const bound = bindingTo(capability.slot, owner);
         return yield* Effect.gen(function* () {
-          const tab = yield* GuestView.capability;
+          const tab = yield* capability;
           return yield* use(tab);
         }).pipe(
-          Effect.provide(
-            Layer.provideMerge(Capability.client(GuestView.capability), Binding.layer([bound])),
-          ),
+          Effect.provide(Layer.provideMerge(capabilityClient(capability), bindingLayer([bound]))),
         );
-      }).pipe(Effect.provide(Layer.provideMerge(GuestHost.native(guest, policy), Testing.main))),
+      }).pipe(Effect.provide(Layer.provideMerge(native(guest, policy), main))),
     ),
   );
 
 const codeOf = (exit: { readonly _tag: string; readonly cause?: Cause.Cause<unknown> }) => {
-  if (exit._tag !== "Failure" || exit.cause === undefined) return undefined;
+  if (exit._tag !== "Failure" || exit.cause === undefined) {
+    return undefined;
+  }
   const error = Cause.squash(exit.cause);
   return error instanceof SewedError ? error.code : undefined;
 };
 
-test("state, focus, zoom, history, and find are always served", async () => {
+void test("state, focus, zoom, history, and find are always served", async () => {
   const exit = await withClient({ navigate: false, capture: false }, (tab) =>
     Effect.gen(function* () {
       const state = yield* tab.state().pipe(Stream.take(1), Stream.runCollect);
@@ -128,7 +128,7 @@ test("state, focus, zoom, history, and find are always served", async () => {
   assert.deepEqual(calls.splice(0), ["focus", "zoom:1.5", "back", "find:needle"]);
 });
 
-test("a refused search fails on the stream the call returned", async () => {
+void test("a refused search fails on the stream the call returned", async () => {
   const exit = await withClient({ navigate: false, capture: false }, (tab) =>
     Stream.runCollect(tab.find({ text: "refused" })),
   );
@@ -136,7 +136,7 @@ test("a refused search fails on the stream the call returned", async () => {
   assert.deepEqual(calls.splice(0), ["find:refused"]);
 });
 
-test("navigate and capture follow the host policy", async () => {
+void test("navigate and capture follow the host policy", async () => {
   const denied = await withClient({ navigate: false, capture: false }, (tab) =>
     tab.navigate({ url: "http://localhost/a" }),
   );
@@ -160,19 +160,14 @@ test("navigate and capture follow the host policy", async () => {
 
 // The native layer is the same operations without a transport, so a main-side call meets the very
 // rules a renderer does: no binding, no client, and the policy still decides.
-test("the native capability applies the same policy in process", async () => {
+void test("the native capability applies the same policy in process", async () => {
   const exit = await Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
-        const tab = yield* GuestView.capability;
+        const tab = yield* capability;
         return yield* tab.navigate({ url: "http://localhost/b" });
       }).pipe(
-        Effect.provide(
-          Layer.provideMerge(
-            GuestHost.native(guest, { navigate: false, capture: true }),
-            Testing.main,
-          ),
-        ),
+        Effect.provide(Layer.provideMerge(native(guest, { navigate: false, capture: true }), main)),
       ),
     ),
   );
@@ -180,17 +175,13 @@ test("the native capability applies the same policy in process", async () => {
   assert.deepEqual(calls.splice(0), []);
 });
 
-test("an invalid host policy fails while the capability layer builds", async () => {
-  const invalid: unknown = { navigate: true };
+void test("an invalid host policy fails while the capability layer builds", async () => {
+  const invalid = { navigate: true };
   const exit = await Effect.runPromiseExit(
     Effect.scoped(
-      GuestView.capability.pipe(
-        Effect.provide(
-          Layer.provideMerge(
-            GuestHost.native(guest, invalid as GuestView.HostPolicy),
-            Testing.main,
-          ),
-        ),
+      capability.pipe(
+        // @ts-expect-error A host policy must specify capture as well as navigation.
+        Effect.provide(Layer.provideMerge(native(guest, invalid), main)),
       ),
     ),
   );

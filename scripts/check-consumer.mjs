@@ -38,6 +38,10 @@ const run = (command, args, cwd = root) =>
     nodeOptions: { cwd, stdio: "inherit" },
   });
 
+/** @param {string} directory */
+const docPaths = (directory) =>
+  readdirSync(join(directory, "docs"), { encoding: "utf8", recursive: true }).sort();
+
 try {
   const tarballsDirectory = join(temporaryDirectory, "tarballs");
   const toolsDirectory = join(temporaryDirectory, "tools");
@@ -53,7 +57,9 @@ try {
   /** @param {string} name */
   const tarballOf = (name) => {
     const tarball = tarballs.get(name);
-    if (tarball === undefined) throw new Error(`No packed archive for ${name}`);
+    if (tarball === undefined) {
+      throw new Error(`No packed archive for ${name}`);
+    }
     return tarball;
   };
   for (const pkg of packages) {
@@ -64,22 +70,23 @@ try {
     const manifest = readManifest(join(packed, "package.json"));
     assert.equal(manifest.name, pkg.name);
     assert.equal(manifest.version, pkg.version);
-    for (const target of [...targets(manifest.exports), ...targets(manifest.bin)])
+    for (const target of [...targets(manifest.exports), ...targets(manifest.bin)]) {
       assert.ok(statSync(join(packed, target)).isFile(), `${pkg.name}: missing packed ${target}`);
-    for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"])
+    }
+    for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"]) {
       assert.deepEqual(
         readFileSync(join(packed, file)),
         readFileSync(join(root, file)),
         `${pkg.name}: stale ${file}`,
       );
+    }
     if (pkg.name === "@sewed/core") {
-      /** @param {string} directory */
-      const docPaths = (directory) =>
-        readdirSync(join(directory, "docs"), { encoding: "utf8", recursive: true }).sort();
       const docs = docPaths(root);
       assert.deepEqual(docPaths(packed), docs);
       for (const file of docs) {
-        if (statSync(join(root, "docs", file)).isDirectory()) continue;
+        if (statSync(join(root, "docs", file)).isDirectory()) {
+          continue;
+        }
         assert.deepEqual(
           readFileSync(join(packed, "docs", file)),
           readFileSync(join(root, "docs", file)),
@@ -143,8 +150,9 @@ try {
       name !== "@sewed/create" &&
       dependencies[name] === undefined &&
       devDependencies[name] === undefined
-    )
+    ) {
       devDependencies[name] = `file:${tarball}`;
+    }
   }
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   const effectVersion = dependencies.effect;
@@ -168,7 +176,7 @@ try {
         type: "module",
         dependencies: {
           ...Object.fromEntries(profile.packages.map((name) => [name, `file:${tarballOf(name)}`])),
-          ...(profile.name === "vite" ? {} : { effect: effectVersion }),
+          ...(profile.name === "vite" ? null : { effect: effectVersion }),
         },
       }),
     );
@@ -197,7 +205,7 @@ try {
     );
     cpSync(join(fixtures, "electron.mjs"), join(cwd, "dist/main/app.mjs"));
     cpSync(join(math, "math-worker.mjs"), join(cwd, "dist/worker/clock.js"));
-    const options = { cwd, timeout: 30000, encoding: /** @type {const} */ ("utf8") };
+    const options = { cwd, timeout: 30_000, encoding: /** @type {const} */ ("utf8") };
     const electron = createRequire(import.meta.url)("electron");
     for (const args of [[], ["--explicit"]]) {
       const output = execFileSync(

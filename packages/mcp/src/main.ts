@@ -1,11 +1,15 @@
+import { isUint8Array } from "node:util/types";
 import path from "node:path";
-import { type Cause, Effect, Layer, Option, Schema, type Scope } from "effect";
+import { Effect, Layer, Predicate, Option, Schema } from "effect";
+import type { Cause, Scope } from "effect";
 import { McpServer, Tool, Toolkit } from "effect/ai";
 import type { Rpc } from "effect/rpc";
 import { Binding, ClientContext, MainContext, SewedError, WebContents } from "@sewed/core";
 import { DesktopHost } from "@sewed/core/desktop";
-import { serveHttp, type ServeHttpOptions, type ServerHandle } from "./Http.ts";
-import { type ProjectOptions, registerProtocolTools } from "./Project.ts";
+import { serveHttp } from "./Http.ts";
+import type { ServeHttpOptions, ServeHttpServices, ServerHandle } from "./Http.ts";
+import { registerProtocolTools } from "./Project.ts";
+import type { ProjectOptions } from "./Project.ts";
 
 export type { ServeHttpOptions, ServerHandle } from "./Http.ts";
 export type { ProjectOptions } from "./Project.ts";
@@ -58,7 +62,7 @@ export const serve = <RA = never, RE = never, RR = never>(
 ): Effect.Effect<
   ServerHandle,
   SewedError | Cause.IllegalArgumentError | RE,
-  MainContext | Scope.Scope | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
+  MainContext | Scope.Scope | ServeHttpServices<RR>
 > =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -71,15 +75,29 @@ export const serve = <RA = never, RE = never, RR = never>(
           : undefined;
     return yield* serveHttp({
       ...rest,
-      ...(resolvedDiscoveryPath === undefined ? {} : { discoveryPath: resolvedDiscoveryPath }),
+      ...(resolvedDiscoveryPath === undefined ? null : { discoveryPath: resolvedDiscoveryPath }),
     });
-  }) as Effect.Effect<
-    ServerHandle,
-    SewedError | Cause.IllegalArgumentError | RE,
-    MainContext | Scope.Scope | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
-  >;
+  });
 
 let syntheticSlotCounter = 0;
+
+type ClientOperation = (
+  input: unknown,
+) => Effect.Effect<unknown, unknown, ClientContext | Scope.Scope>;
+
+const isClientOperation = (value: unknown): value is ClientOperation => typeof value === "function";
+
+const readClientOperation = (client: object, tag: string): ClientOperation => {
+  const candidate: unknown = Predicate.isObject(client) ? client[tag] : undefined;
+  if (!isClientOperation(candidate)) {
+    return () =>
+      Effect.fail(new SewedError({ code: "Protocol", message: `Unknown RPC operation "${tag}"` }));
+  }
+  return candidate;
+};
+
+const isCapture = (value: unknown): value is { readonly bytes: Uint8Array } =>
+  typeof value === "object" && value !== null && "bytes" in value && isUint8Array(value.bytes);
 
 /**
  * Projects any running Sewed `Binding.Owner` (a worker, utility process, in-process host, or
@@ -105,14 +123,13 @@ export const fromOwner = <Rpcs extends Rpc.Any>(
       const client = yield* Binding.client(synthetic).pipe(
         Effect.provideService(ClientContext, clientCtx),
       );
-      const table = client as Record<
-        string,
-        (input: unknown) => Effect.Effect<unknown, unknown, ClientContext | Scope.Scope>
-      >;
       yield* registerProtocolTools(
         owner.protocol,
         (tag, input) =>
-          table[tag]!(input).pipe(Effect.provideService(ClientContext, clientCtx), Effect.scoped),
+          readClientOperation(
+            client,
+            tag,
+          )(input).pipe(Effect.provideService(ClientContext, clientCtx), Effect.scoped),
         options,
       );
     }),
@@ -160,14 +177,7 @@ export const captureTool = (
       }
 
       const toolkit = Toolkit.make(tool);
-      const handlers = (
-        toolkit.toLayer as (
-          h: Record<
-            string,
-            (params: WebContents.CaptureOptions) => Effect.Effect<unknown, SewedError>
-          >,
-        ) => Layer.Layer<Tool.HandlersFor<Record<string, Tool.Any>>>
-      )({
+      const handlers = toolkit.toLayer({
         [name]: (params: WebContents.CaptureOptions) =>
           target.capture(params).pipe(Effect.provideContext(mainCtx)),
       });
@@ -175,11 +185,13 @@ export const captureTool = (
       yield* McpServer.registerToolkit(toolkit, {
         content: {
           [name]: (value: unknown) => {
-            const capture = value as WebContents.Capture;
+            if (!isCapture(value)) {
+              return [];
+            }
             return [
               {
                 type: "image" as const,
-                data: capture.bytes,
+                data: value.bytes,
                 mimeType: "image/png",
               },
             ];
@@ -194,27 +206,27 @@ export interface DiagnosticsSnapshotLike {
   readonly capturedAt: number;
   readonly capacity: number;
   readonly diagnostics: {
-    readonly owners: readonly unknown[];
-    readonly bindings: readonly unknown[];
-    readonly requests: readonly unknown[];
-    readonly resources: readonly unknown[];
-    readonly transfers: readonly unknown[];
+    readonly owners: ReadonlyArray<unknown>;
+    readonly bindings: ReadonlyArray<unknown>;
+    readonly requests: ReadonlyArray<unknown>;
+    readonly resources: ReadonlyArray<unknown>;
+    readonly transfers: ReadonlyArray<unknown>;
     readonly dropped: number;
     readonly resourceDropped: number;
     readonly transferDropped: number;
     readonly complete: boolean;
     readonly closed: boolean;
   };
-  readonly spans: readonly { readonly runtime?: string }[];
+  readonly spans: ReadonlyArray<{ readonly runtime?: string }>;
   readonly evictedSpans: number;
   readonly droppedTraceEvents: number;
   readonly health: {
-    readonly runtimes: readonly { readonly runtime?: string }[];
-    readonly runtimeStats?: readonly { readonly runtime?: string }[];
-    readonly blocking?: readonly { readonly runtime?: string }[];
-    readonly memory?: readonly { readonly runtime?: string }[];
-    readonly leaks?: readonly { readonly runtime?: string }[];
-    readonly queues: readonly { readonly runtime?: string }[];
+    readonly runtimes: ReadonlyArray<{ readonly runtime?: string }>;
+    readonly runtimeStats?: ReadonlyArray<{ readonly runtime?: string }>;
+    readonly blocking?: ReadonlyArray<{ readonly runtime?: string }>;
+    readonly memory?: ReadonlyArray<{ readonly runtime?: string }>;
+    readonly leaks?: ReadonlyArray<{ readonly runtime?: string }>;
+    readonly queues: ReadonlyArray<{ readonly runtime?: string }>;
     readonly dropped: number;
     readonly evicted: number;
     readonly complete: boolean;
@@ -273,19 +285,12 @@ export const diagnosticsTool = (
       }
 
       const toolkit = Toolkit.make(tool);
-      const handlers = (
-        toolkit.toLayer as (
-          h: Record<
-            string,
-            (params: DiagnosticsQueryOptions) => Effect.Effect<unknown, SewedError>
-          >,
-        ) => Layer.Layer<Tool.HandlersFor<Record<string, Tool.Any>>>
-      )({
+      const handlers = toolkit.toLayer({
         [name]: (params: DiagnosticsQueryOptions) =>
           Effect.map(source.snapshot, (snap) => {
             const filterRuntime = <T extends { readonly runtime?: string }>(
-              items: readonly T[] | undefined,
-            ): readonly T[] =>
+              items: ReadonlyArray<T> | undefined,
+            ): ReadonlyArray<T> =>
               items === undefined
                 ? []
                 : params.runtime === undefined
@@ -312,7 +317,9 @@ export const diagnosticsTool = (
                 resources: snap.diagnostics.resources.length,
                 transfers: snap.diagnostics.transfers.length,
               },
-              ...(params.includeSpans ? { spans: filterRuntime(snap.spans).slice(-maxSpans) } : {}),
+              ...(params.includeSpans
+                ? { spans: filterRuntime(snap.spans).slice(-maxSpans) }
+                : null),
             };
           }),
       });

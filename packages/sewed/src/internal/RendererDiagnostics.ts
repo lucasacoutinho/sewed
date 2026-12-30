@@ -1,5 +1,5 @@
 import type { Event, Observation } from "../Diagnostics.ts";
-import * as DiagnosticsQueue from "./DiagnosticsQueue.ts";
+import { make as diagnosticsQueueMake } from "./DiagnosticsQueue.ts";
 import type { Bridge } from "./Bridge.ts";
 
 const maxBytes = 256 * 1024;
@@ -7,7 +7,7 @@ const utf8 = new TextEncoder();
 
 /** Only observations cross the renderer boundary; owner state comes from main. */
 export const forward = (bridge: Bridge, session: string) => {
-  const queue = DiagnosticsQueue.make<Observation>((events, dropped) => {
+  const queue = diagnosticsQueueMake<Observation>((events, dropped) => {
     let batch = JSON.stringify({ events, dropped });
     while (utf8.encode(batch).byteLength > maxBytes && events.length > 0) {
       events.pop();
@@ -28,6 +28,8 @@ export const forward = (bridge: Bridge, session: string) => {
         case "BlockingEvent":
         case "MemorySample":
           queue.emit(event);
+          break;
+        default:
       }
     },
     close: queue.close,

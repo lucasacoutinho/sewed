@@ -1,12 +1,14 @@
-import { Effect, Layer, Scope } from "effect";
+import type { Layer, Scope } from "effect";
+import { Effect } from "effect";
 import { HttpClient } from "effect/http";
-import {
+import type {
   ContentTracing as TracingData,
   MainContext,
   Net as NetData,
   SewedError,
 } from "@sewed/core";
-import { ContentTracing, Net, NetLog, PowerSaveBlocker, Session } from "@sewed/core/main";
+import type { Session } from "@sewed/core/main";
+import { ContentTracing, Net, NetLog, PowerSaveBlocker } from "@sewed/core/main";
 
 declare const session: Session.Handle;
 
@@ -44,7 +46,7 @@ const trace: Effect.Effect<ContentTracing.Handle, SewedError, MainContext | Scop
   ContentTracing.record("/tmp/trace.json", {
     included: ["*"],
     mode: "record-until-full",
-    nativeHeapProfiling: { dumpInterval: 0, samplingInterval: 131072 },
+    nativeHeapProfiling: { dumpInterval: 0, samplingInterval: 131_072 },
   });
 const usage: Effect.Effect<TracingData.BufferUsage, SewedError, MainContext> =
   ContentTracing.bufferUsage;

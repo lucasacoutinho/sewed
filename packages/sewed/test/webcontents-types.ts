@@ -148,8 +148,8 @@ void blockedUnknown;
 
 // Termination without reload and favicon updates are main-only members of the contents core.
 const terminated: Effect.Effect<void, SewedError, MainContext> = window.webContents.terminate;
-const pageFavicons: Stream.Stream<readonly string[], SewedError, MainContext> =
-  window.webContents.favicons;
+const pageFavicons: Stream.Stream<ReadonlyArray<string>, SewedError, MainContext> = window
+  .webContents.favicons;
 void terminated;
 void pageFavicons;
 

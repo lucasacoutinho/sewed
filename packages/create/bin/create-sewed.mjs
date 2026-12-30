@@ -40,33 +40,42 @@ const parse = (argv) => {
   for (const argument of arguments_) {
     if (argument === "--name") {
       const next = arguments_.next();
-      if (next.done || next.value.startsWith("-"))
+      if (next.done || next.value.startsWith("-")) {
         return { kind: "error", error: "--name requires a package name" };
+      }
       name = next.value;
     } else if (argument === "--runtime") {
       const next = arguments_.next();
-      if (next.done || (next.value !== "electron" && next.value !== "electrobun"))
+      if (next.done || (next.value !== "electron" && next.value !== "electrobun")) {
         return { kind: "error", error: "--runtime must be electron or electrobun" };
+      }
       runtime = next.value;
     } else if (argument === "--local-packages") {
       const next = arguments_.next();
-      if (next.done || next.value.startsWith("-"))
+      if (next.done || next.value.startsWith("-")) {
         return { kind: "error", error: "--local-packages requires a directory" };
+      }
       localPackages = resolve(next.value);
-    } else if (argument === "--help" || argument === "-h") return { kind: "help" };
-    else if (argument.startsWith("-"))
+    } else if (argument === "--help" || argument === "-h") {
+      return { kind: "help" };
+    } else if (argument.startsWith("-")) {
       return { kind: "error", error: `Unknown option ${argument}` };
-    else if (directory === undefined) directory = argument;
-    else return { kind: "error", error: `Unexpected argument ${argument}` };
+    } else if (directory === undefined) {
+      directory = argument;
+    } else {
+      return { kind: "error", error: `Unexpected argument ${argument}` };
+    }
   }
-  if (directory === undefined) return { kind: "error", error: "A target directory is required" };
+  if (directory === undefined) {
+    return { kind: "error", error: "A target directory is required" };
+  }
   return {
     kind: "create",
     options: {
       directory: resolve(directory),
-      ...(name === undefined ? {} : { name }),
-      ...(runtime === undefined ? {} : { runtime }),
-      ...(localPackages === undefined ? {} : { localPackages }),
+      ...(name === undefined ? null : { name }),
+      ...(runtime === undefined ? null : { runtime }),
+      ...(localPackages === undefined ? null : { localPackages }),
     },
   };
 };
@@ -81,19 +90,28 @@ const isRecord = (value) => value !== null && typeof value === "object" && !Arra
 const localDependencies = (source, directory, version) => {
   /** @type {unknown} */
   const manifest = JSON.parse(source);
-  if (!isRecord(manifest)) throw new Error("Scaffold package.json must contain an object");
+  if (!isRecord(manifest)) {
+    throw new Error("Scaffold package.json must contain an object");
+  }
   for (const field of ["dependencies", "devDependencies"]) {
     const dependencies = manifest[field];
-    if (dependencies === undefined) continue;
-    if (!isRecord(dependencies)) throw new Error(`Scaffold ${field} must contain an object`);
+    if (dependencies === undefined) {
+      continue;
+    }
+    if (!isRecord(dependencies)) {
+      throw new Error(`Scaffold ${field} must contain an object`);
+    }
     for (const name of Object.keys(dependencies)) {
-      if (!name.startsWith("@sewed/")) continue;
+      if (!name.startsWith("@sewed/")) {
+        continue;
+      }
       const archive = resolve(
         directory,
         `${name.replace(/^@/, "").replaceAll("/", "-")}-${version}.tgz`,
       );
-      if (!existsSync(archive) || !statSync(archive).isFile())
+      if (!existsSync(archive) || !statSync(archive).isFile()) {
         throw new Error(`Missing local package archive ${archive}`);
+      }
       const file = process.platform === "win32" ? archive.replaceAll("\\", "/") : archive;
       dependencies[name] = `file:${file}`;
     }
@@ -105,10 +123,14 @@ const localDependencies = (source, directory, version) => {
 const applyElectrobunRuntime = (staging, packageName, version, localPackages) => {
   const manifestPath = join(staging, "package.json");
   const raw = JSON.parse(readFileSync(manifestPath, "utf8"));
-  if (!isRecord(raw)) throw new Error("Scaffold package.json must contain an object");
+  if (!isRecord(raw)) {
+    throw new Error("Scaffold package.json must contain an object");
+  }
   const deps = isRecord(raw.dependencies) ? raw.dependencies : {};
   const devDeps = isRecord(raw.devDependencies) ? raw.devDependencies : {};
-  if (!isRecord(raw.scripts)) throw new Error("Scaffold package.json requires scripts");
+  if (!isRecord(raw.scripts)) {
+    throw new Error("Scaffold package.json requires scripts");
+  }
   raw.description = "An Electrobun application built with Sewed.";
   raw.scripts.start = raw.scripts.dev;
   deps["@sewed/electrobun"] = version;
@@ -127,7 +149,7 @@ const applyElectrobunRuntime = (staging, packageName, version, localPackages) =>
     `export default {
   app: {
     name: ${JSON.stringify(packageName)},
-    identifier: ${JSON.stringify(`dev.sewed.${packageName.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "app"}`)},
+    identifier: ${JSON.stringify(`dev.sewed.${packageName.replaceAll(/[^a-z0-9]+/gi, "-").replaceAll(/^-|-$/g, "") || "app"}`)},
     version: "0.0.1",
   },
   build: {
@@ -173,9 +195,12 @@ run(program);
 /** @param {ScaffoldOptions} options */
 export const scaffold = ({ directory, name, runtime = "electron", localPackages }) => {
   const packageName = name ?? basename(directory);
-  if (!validName(packageName)) throw new Error(`Invalid package name ${packageName}`);
-  if (existsSync(directory) && readdirSync(directory).length > 0)
+  if (!validName(packageName)) {
+    throw new Error(`Invalid package name ${packageName}`);
+  }
+  if (existsSync(directory) && readdirSync(directory).length > 0) {
     throw new Error(`${directory} exists and is not empty`);
+  }
   /** @type {unknown} */
   const own = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
   if (
@@ -184,8 +209,9 @@ export const scaffold = ({ directory, name, runtime = "electron", localPackages 
     !("version" in own) ||
     typeof own.version !== "string" ||
     own.version === ""
-  )
+  ) {
     throw new Error("@sewed/create package.json requires a version string");
+  }
   const version = own.version;
   /** @param {string} path */
   const render = (path) =>
@@ -224,7 +250,9 @@ export const scaffold = ({ directory, name, runtime = "electron", localPackages 
     }
     renameSync(staging, directory);
   } catch (error) {
-    if (removedEmpty && !existsSync(directory)) mkdirSync(directory, { mode });
+    if (removedEmpty && !existsSync(directory)) {
+      mkdirSync(directory, { mode });
+    }
     throw error;
   } finally {
     rmSync(staging, { recursive: true, force: true });
@@ -259,6 +287,7 @@ const main = () => {
 // A package manager's bin link and a symlinked directory both reach this file by another path.
 if (
   process.argv[1] !== undefined &&
-  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-)
+  realpathSync(process.argv[1]) === realpathSync(import.meta.filename)
+) {
   process.exitCode = main();
+}

@@ -1,4 +1,4 @@
-import * as UrlRule from "../UrlRule.ts";
+import { originOf, documentKey } from "../UrlRule.ts";
 
 /**
  * `UrlRule.originOf` reports the literal string `"null"` for an opaque origin (`file:`, `data:`, an
@@ -8,7 +8,7 @@ import * as UrlRule from "../UrlRule.ts";
  * `null` here. A gate that compares two origins keeps comparing `UrlRule.originOf`'s own strings.
  */
 export const originOrNull = (url: URL): string | null => {
-  const value = UrlRule.originOf(url);
+  const value = originOf(url);
   return value === "null" ? null : value;
 };
 
@@ -30,7 +30,7 @@ export const nobody: Requester = { origin: null, document: null };
 /** The requester a document URL names; an unparseable value names nobody. */
 export const requesterOfUrl = (raw: string): Requester => {
   const url = URL.parse(raw);
-  return url === null ? nobody : { origin: originOrNull(url), document: UrlRule.documentKey(url) };
+  return url === null ? nobody : { origin: originOrNull(url), document: documentKey(url) };
 };
 
 /**
@@ -38,7 +38,9 @@ export const requesterOfUrl = (raw: string): Requester => {
  * `url` off a disposed frame throws; both name nobody.
  */
 export const requesterOfFrame = (frame: { readonly url: string } | null): Requester => {
-  if (frame === null) return nobody;
+  if (frame === null) {
+    return nobody;
+  }
   try {
     return requesterOfUrl(frame.url);
   } catch {

@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import { SewedError } from "../src/SewedError.ts";
-import * as TracingRecording from "../src/internal/TracingRecording.ts";
+import { make as tracingRecordingMake } from "../src/internal/TracingRecording.ts";
+import type { NativeOptions } from "../src/internal/TracingRecording.ts";
+
+const ignore = () => {};
 
 const deferred = <A>() => {
-  let complete: (value: A | PromiseLike<A>) => void = () => {};
+  let complete: (value: A | PromiseLike<A>) => void = ignore;
   const promise = new Promise<A>((resolve) => {
     complete = resolve;
   });
@@ -14,17 +17,17 @@ const deferred = <A>() => {
 
 const fakeNative = (
   options: {
-    readonly start?: (value: TracingRecording.NativeOptions) => Promise<void>;
+    readonly start?: (value: NativeOptions) => Promise<void>;
     readonly stop?: (file: string) => Promise<string>;
   } = {},
 ) => {
-  const starts: TracingRecording.NativeOptions[] = [];
-  const stops: string[] = [];
+  const starts: Array<NativeOptions> = [];
+  const stops: Array<string> = [];
   return {
     starts,
     stops,
     native: {
-      startRecording: (value: TracingRecording.NativeOptions) => {
+      startRecording: (value: NativeOptions) => {
         starts.push(value);
         return options.start === undefined ? Promise.resolve() : options.start(value);
       },
@@ -37,7 +40,7 @@ const fakeNative = (
   };
 };
 
-test("a pending trace reserves the process recorder and startup failure releases it", async () => {
+void test("a pending trace reserves the process recorder and startup failure releases it", async () => {
   const startGate = deferred<void>();
   const started = deferred<void>();
   let failFirstStart = true;
@@ -51,7 +54,7 @@ test("a pending trace reserves the process recorder and startup failure releases
       return startGate.promise;
     },
   });
-  const recorder = TracingRecording.make(fake.native);
+  const recorder = tracingRecordingMake(fake.native);
 
   const failedStart = await Effect.runPromise(
     Effect.flip(Effect.scoped(recorder.record("/tmp/failed-trace.json", {}))),
@@ -74,7 +77,7 @@ test("a pending trace reserves the process recorder and startup failure releases
   assert.deepEqual(fake.stops, ["/tmp/pending-trace.json", "/tmp/reacquired-trace.json"]);
 });
 
-test("interruption during start closes the acquired trace and releases the recorder", async () => {
+void test("interruption during start closes the acquired trace and releases the recorder", async () => {
   const startGate = deferred<void>();
   const started = deferred<void>();
   const fake = fakeNative({
@@ -83,12 +86,14 @@ test("interruption during start closes the acquired trace and releases the recor
       return startGate.promise;
     },
   });
-  const recorder = TracingRecording.make(fake.native);
+  const recorder = tracingRecordingMake(fake.native);
   const fiber = Effect.runFork(Effect.scoped(recorder.record("/tmp/interrupted-trace.json", {})));
   await started.promise;
 
   const interruption = Effect.runPromise(Fiber.interrupt(fiber));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
   assert.deepEqual(fake.stops, []);
 
   startGate.resolve(undefined);
@@ -101,7 +106,7 @@ test("interruption during start closes the acquired trace and releases the recor
   assert.deepEqual(fake.stops, ["/tmp/interrupted-trace.json", "/tmp/after-interruption.json"]);
 });
 
-test("scope close shares an explicit stop and keeps the recorder reserved until it settles", async () => {
+void test("scope close shares an explicit stop and keeps the recorder reserved until it settles", async () => {
   const stopGate = deferred<string>();
   const stopping = deferred<void>();
   const fake = fakeNative({
@@ -110,7 +115,7 @@ test("scope close shares an explicit stop and keeps the recorder reserved until 
       return stopGate.promise.then(() => file);
     },
   });
-  const recorder = TracingRecording.make(fake.native);
+  const recorder = tracingRecordingMake(fake.native);
   const scope = Scope.makeUnsafe();
   const handle = await Effect.runPromise(
     recorder
@@ -127,7 +132,9 @@ test("scope close shares an explicit stop and keeps the recorder reserved until 
   const closing = Effect.runPromise(Scope.close(scope, Exit.void)).then(() => {
     closed = true;
   });
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
   assert.equal(closed, false);
 
   const duplicate = await Effect.runPromise(
@@ -143,7 +150,7 @@ test("scope close shares an explicit stop and keeps the recorder reserved until 
   assert.deepEqual(fake.stops, ["/tmp/shared-stop-trace.json", "/tmp/after-stop-trace.json"]);
 });
 
-test("a failed native stop is typed and releases the recorder for another trace", async () => {
+void test("a failed native stop is typed and releases the recorder for another trace", async () => {
   let failFirstStop = true;
   const fake = fakeNative({
     stop: (file) => {
@@ -154,7 +161,7 @@ test("a failed native stop is typed and releases the recorder for another trace"
       return Promise.resolve(file);
     },
   });
-  const recorder = TracingRecording.make(fake.native);
+  const recorder = tracingRecordingMake(fake.native);
   const scope = Scope.makeUnsafe();
   const handle = await Effect.runPromise(
     recorder
@@ -175,10 +182,10 @@ test("a failed native stop is typed and releases the recorder for another trace"
   assert.deepEqual(fake.stops, ["/tmp/failed-stop-trace.json", "/tmp/after-failed-stop.json"]);
 });
 
-test("automatic trace cleanup cannot report success when native stop rejects", async () => {
+void test("automatic trace cleanup cannot report success when native stop rejects", async () => {
   const defect = new Error("automatic stop failed");
   const fake = fakeNative({ stop: () => Promise.reject(defect) });
-  const recorder = TracingRecording.make(fake.native);
+  const recorder = tracingRecordingMake(fake.native);
   const result = await Effect.runPromiseExit(
     Effect.scoped(recorder.record("/tmp/failed-cleanup.json", {})),
   );

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { Schema } from "effect";
 import { WebContents, WindowControls } from "@sewed/core";
 
-test("window controls expose the web contents extras", () => {
-  const tags = [...WindowControls.protocol.requests.keys()];
+void test("window controls expose the web contents extras", () => {
+  const tags = new Set(WindowControls.protocol.requests.keys());
   for (const tag of [
     "zoom",
     "setZoom",
@@ -16,11 +16,12 @@ test("window controls expose the web contents extras", () => {
     "find",
     "findNext",
     "stopFind",
-  ])
-    assert.ok(tags.includes(tag), tag);
+  ]) {
+    assert.ok(tags.has(tag), tag);
+  }
 });
 
-test("web contents option schemas keep Electron's limits", () => {
+void test("web contents option schemas keep Electron's limits", () => {
   const zoom = Schema.decodeUnknownExit(WebContents.ZoomFactor);
   assert.equal(zoom(0.25)._tag, "Success");
   assert.equal(zoom(5)._tag, "Success");

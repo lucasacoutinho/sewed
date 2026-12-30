@@ -5,11 +5,11 @@ import {
   configuration,
   idleSlots,
   jsonSlot,
-  Measurement,
   RawReply,
   slots,
 } from "./electron-protocol.mjs";
 
+/** @import { Measurement } from "./electron-protocol.mjs" */
 /** @typedef {typeof RawReply.Type.value} Echo */
 
 const decodeReply = Schema.decodeUnknownSync(RawReply);
@@ -24,8 +24,9 @@ const portReady = new Promise((resolve) => {
       !isPortSignal(event.data) ||
       event.ports.length !== 1 ||
       port === undefined
-    )
+    ) {
       return;
+    }
     window.removeEventListener("message", receive);
     resolve(port);
   };
@@ -34,7 +35,9 @@ const portReady = new Promise((resolve) => {
 
 /** @param {readonly Echo[]} replies @param {readonly Echo[]} payloads */
 const validate = (replies, payloads) => {
-  if (replies.length !== payloads.length) throw new Error("Round trip lost a reply");
+  if (replies.length !== payloads.length) {
+    throw new Error("Round trip lost a reply");
+  }
   for (let index = 0; index < payloads.length; index++) {
     const expected = payloads[index];
     const actual = replies[index];
@@ -43,8 +46,9 @@ const validate = (replies, payloads) => {
       actual === undefined ||
       actual.sequence !== expected.sequence ||
       actual.value !== expected.value
-    )
+    ) {
       throw new Error(`Round trip changed payload ${index}`);
+    }
   }
 };
 
@@ -53,7 +57,9 @@ const measureRaw = async (payloads, call) => {
   /** @type {Echo[]} */
   const replies = [];
   const start = performance.now();
-  for (const payload of payloads) replies.push(await call(payload));
+  for (const payload of payloads) {
+    replies.push(await call(payload));
+  }
   const us = ((performance.now() - start) * 1000) / payloads.length;
   validate(replies, payloads);
   return us;
@@ -69,7 +75,9 @@ const measureSewed = (payloads, call) =>
     /** @type {Echo[]} */
     const replies = [];
     const start = performance.now();
-    for (const payload of payloads) replies.push(yield* call(payload));
+    for (const payload of payloads) {
+      replies.push(yield* call(payload));
+    }
     const us = ((performance.now() - start) * 1000) / payloads.length;
     validate(replies, payloads);
     return us;
@@ -88,7 +96,9 @@ Renderer.run(
     port.onmessage = (event) => {
       const reply = decodeReply(event.data);
       const resolve = waiting.get(reply.id);
-      if (resolve === undefined) throw new Error("Unknown direct Electron reply");
+      if (resolve === undefined) {
+        throw new Error("Unknown direct Electron reply");
+      }
       waiting.delete(reply.id);
       resolve(reply.value);
     };
@@ -115,14 +125,18 @@ Renderer.run(
         for (const idleBindings of configuration.idleBindings) {
           while (opened < idleBindings) {
             const slot = idleSlots[opened++];
-            if (slot === undefined) throw new Error("Missing idle binding");
+            if (slot === undefined) {
+              throw new Error("Missing idle binding");
+            }
             const idle = yield* Binding.deferred(slot);
             validate([yield* idle.echo(warm)], [warm]);
           }
           const cases = [];
           for (const bytes of configuration.payloadBytes) {
             const value = "x".repeat(bytes - utf8.encode(suffix).byteLength) + suffix;
-            if (utf8.encode(value).byteLength !== bytes) throw new Error("Payload size mismatch");
+            if (utf8.encode(value).byteLength !== bytes) {
+              throw new Error("Payload size mismatch");
+            }
             const iterations = bytes === 1024 ? configuration.smallCalls : configuration.largeCalls;
             const payloads = Array.from({ length: iterations }, (_, sequence) => ({
               sequence,
@@ -162,12 +176,16 @@ Renderer.run(
           for (let round = 0; round < configuration.warmups + configuration.samples; round++) {
             for (let index = 0; index < cases.length; index++) {
               const group = cases[(index + round) % cases.length];
-              if (group === undefined) throw new Error("Missing benchmark case");
+              if (group === undefined) {
+                throw new Error("Missing benchmark case");
+              }
               let baseline = yield* group.raw;
               let rawTotal = baseline;
               for (let offset = 0; offset < group.comparisons.length; offset++) {
                 const item = group.comparisons[(offset + round) % group.comparisons.length];
-                if (item === undefined) throw new Error("Missing benchmark comparison");
+                if (item === undefined) {
+                  throw new Error("Missing benchmark comparison");
+                }
                 const us = yield* item.run;
                 const after = yield* group.raw;
                 if (round >= configuration.warmups) {
@@ -177,8 +195,9 @@ Renderer.run(
                 rawTotal += after;
                 baseline = after;
               }
-              if (round >= configuration.warmups)
+              if (round >= configuration.warmups) {
                 group.rawSamples.push(rawTotal / (group.comparisons.length + 1));
+              }
             }
           }
           for (const group of cases) {
@@ -210,10 +229,13 @@ Renderer.run(
             error?._tag !== "Some" ||
             error.value.code !== "Protocol" ||
             error.value.reason !== "policy/denied"
-          )
+          ) {
             throw new Error("Declared RPC failure was lost");
+          }
         }
-        if (waiting.size !== 0) throw new Error("Direct Electron replies remain pending");
+        if (waiting.size !== 0) {
+          throw new Error("Direct Electron replies remain pending");
+        }
         return { rows };
       }),
     );
@@ -222,6 +244,6 @@ Renderer.run(
         ? { success: true, rows: result.value.rows, typedFailures: true }
         : { success: false, error: Cause.pretty(result.cause) },
     );
-    yield* Effect.never;
+    return yield* Effect.never;
   }),
 );

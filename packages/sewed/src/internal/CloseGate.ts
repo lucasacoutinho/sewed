@@ -1,6 +1,6 @@
 import { Effect, Fiber } from "effect";
-import type * as Decision from "../Decision.ts";
-import type * as Registry from "./DecisionRegistry.ts";
+import type { OwnerKind, Decidable } from "../Decision.ts";
+import type { Resolver } from "./DecisionRegistry.ts";
 
 type State =
   | { readonly _tag: "Idle" }
@@ -51,36 +51,36 @@ type State =
  * the wrong pairing compiles clean — the same hazard `Event` and `Answer` above document, one type
  * parameter over, and proven the same way, by compiling both spellings.
  */
-export const make = <Event, Answer, O extends Decision.OwnerKind>(
+export const make = <Event, Answer, O extends OwnerKind>(
   approve: () => void,
-  registry: Registry.Resolver<O>,
-  decidable: Decision.Decidable<
-    Event,
-    Answer,
-    "sync" | "async",
-    "first" | "restrictive",
-    NoInfer<O>
-  >,
+  registry: Resolver<O>,
+  decidable: Decidable<Event, Answer, "sync" | "async", "first" | "restrictive", NoInfer<O>>,
   event: NoInfer<Event>,
   approvingAnswer: NoInfer<Answer>,
 ) => {
   let state: State = { _tag: "Idle" };
   return {
     request() {
-      if (state._tag !== "Idle") return;
+      if (state._tag !== "Idle") {
+        return;
+      }
       // Yield before consulting a decider so even a synchronous decision sees Pending.
       const fiber = Effect.runFork(
         Effect.yieldNow.pipe(
           Effect.andThen(() => registry.resolveAsync(decidable, event)),
           Effect.andThen((answer) =>
             Effect.sync(() => {
-              if (state._tag === "Pending" && answer === approvingAnswer) approve();
+              if (state._tag === "Pending" && answer === approvingAnswer) {
+                approve();
+              }
             }),
           ),
           Effect.catchCause((cause) => Effect.logError("Close gate failed; request denied", cause)),
           Effect.ensuring(
             Effect.sync(() => {
-              if (state._tag === "Pending") state = { _tag: "Idle" };
+              if (state._tag === "Pending") {
+                state = { _tag: "Idle" };
+              }
             }),
           ),
         ),

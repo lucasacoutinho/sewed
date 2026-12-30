@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Schema } from "effect";
 import {
   buildElectrobun,
   buildElectrobunAotOptions,
@@ -20,9 +21,77 @@ import {
 } from "../src/index.ts";
 import { resolveBuilderTool } from "../src/internal/toolCli.ts";
 
+const ElectrobunConfigSample = Schema.Struct({
+  build: Schema.Struct({
+    mainProcess: Schema.String,
+    bun: Schema.Struct({ entrypoint: Schema.String }),
+  }),
+  release: Schema.Struct({ baseUrl: Schema.String }),
+});
+const ElectrobunCopySample = Schema.Struct({
+  build: Schema.Struct({ copy: Schema.Record(Schema.String, Schema.String) }),
+});
+const VersionJsonSample = Schema.Struct({
+  version: Schema.String,
+  hash: Schema.String,
+  bucketUrl: Schema.String,
+});
+const CliPrintAllSample = Schema.Struct({
+  electron: Schema.Struct({ appId: Schema.String }),
+  electrobunBaseUrl: Schema.String,
+  electronAppUpdateYml: Schema.String,
+});
+const CliPrintChannelSample = Schema.Struct({
+  electron: Schema.Struct({
+    extraMetadata: Schema.Struct({ main: Schema.String, version: Schema.String }),
+    publish: Schema.Struct({ channel: Schema.String, updaterCacheDirName: Schema.String }),
+  }),
+  electronAppUpdateYml: Schema.String,
+});
+const InstallerSnapshotSample = Schema.Struct({
+  argv: Schema.Array(Schema.String),
+  extraMetadata: Schema.Struct({ main: Schema.String, version: Schema.String }),
+  publish: Schema.Struct({ channel: Schema.String, updaterCacheDirName: Schema.String }),
+  stagedHelper: Schema.NullOr(Schema.String),
+  ymlBeforeInstaller: Schema.NullOr(Schema.String),
+});
+const ChainedAfterPackSample = Schema.Struct({ ymlExists: Schema.Boolean });
+const ArchiveSnapshotSample = Schema.Struct({
+  args: Schema.Array(Schema.String),
+  copy: Schema.Record(Schema.String, Schema.String),
+  versionJson: Schema.Struct({
+    version: Schema.String,
+    hash: Schema.String,
+    channel: Schema.String,
+    bucketUrl: Schema.String,
+    name: Schema.String,
+    identifier: Schema.String,
+  }),
+  worker: Schema.String,
+  utility: Schema.String,
+  extra: Schema.String,
+});
+
+const decodeElectrobunConfigSample = Schema.decodeUnknownSync(ElectrobunConfigSample);
+const decodeElectrobunCopySample = Schema.decodeUnknownSync(ElectrobunCopySample);
+const decodeVersionJson = Schema.decodeUnknownSync(Schema.fromJsonString(VersionJsonSample));
+const decodeCliPrintAll = Schema.decodeUnknownSync(Schema.fromJsonString(CliPrintAllSample));
+const decodeCliPrintChannel = Schema.decodeUnknownSync(
+  Schema.fromJsonString(CliPrintChannelSample),
+);
+const decodeInstallerSnapshot = Schema.decodeUnknownSync(
+  Schema.fromJsonString(InstallerSnapshotSample),
+);
+const decodeChainedAfterPack = Schema.decodeUnknownSync(
+  Schema.fromJsonString(ChainedAfterPackSample),
+);
+const decodeArchiveSnapshot = Schema.decodeUnknownSync(
+  Schema.fromJsonString(ArchiveSnapshotSample),
+);
+
 const cliPath = fileURLToPath(new URL("../lib/cli.js", import.meta.url));
 
-test("defineDesktopBuild validates required identity and entry fields", () => {
+void test("defineDesktopBuild validates required identity and entry fields", () => {
   const cfg = defineDesktopBuild({
     appId: "com.acme.notes",
     productName: "Notes",
@@ -42,7 +111,7 @@ test("defineDesktopBuild validates required identity and entry fields", () => {
   );
 });
 
-test("Updater metadata helpers keep Electron and Electrobun feeds aligned", () => {
+void test("Updater metadata helpers keep Electron and Electrobun feeds aligned", () => {
   const cfg = defineDesktopBuild({
     appId: "dev.lbot.desktop",
     productName: "lbot",
@@ -111,16 +180,13 @@ test("Updater metadata helpers keep Electron and Electrobun feeds aligned", () =
     updaterCacheDirName: "lbot-desktop-updater",
   });
 
-  const ebCfg = generateElectrobunConfig(cfg, { version: "0.12.0" }) as {
-    readonly build: { readonly mainProcess: string; readonly bun: { readonly entrypoint: string } };
-    readonly release: { readonly baseUrl: string };
-  };
+  const ebCfg = decodeElectrobunConfigSample(generateElectrobunConfig(cfg, { version: "0.12.0" }));
   assert.equal(ebCfg.build.mainProcess, "bun");
   assert.equal(ebCfg.build.bun.entrypoint, "src/main/EntryElectrobun.ts");
   assert.equal(ebCfg.release.baseUrl, baseUrl);
 });
 
-test("stageExtraResources expands templates, applies include/exclude globs, and blocks traversal", () => {
+void test("stageExtraResources expands templates, applies include/exclude globs, and blocks traversal", () => {
   const root = mkdtempSync(join(tmpdir(), "sewed-builder-res-"));
   try {
     const cliDir = join(root, "cli/dist");
@@ -172,7 +238,7 @@ test("stageExtraResources expands templates, applies include/exclude globs, and 
   }
 });
 
-test("buildElectrobun runs hooks, stages resources, and writes merged Resources/version.json", async () => {
+void test("buildElectrobun runs hooks, stages resources, and writes merged Resources/version.json", async () => {
   const root = mkdtempSync(join(tmpdir(), "sewed-builder-eb-"));
   try {
     const prebuilt = join(root, "prebuilt/lbot");
@@ -185,7 +251,7 @@ test("buildElectrobun runs hooks, stages resources, and writes merged Resources/
     );
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "demo", version: "0.12.0" }));
 
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     const cfg = defineDesktopBuild({
       appId: "dev.lbot.desktop",
       productName: "lbot",
@@ -220,9 +286,9 @@ test("buildElectrobun runs hooks, stages resources, and writes merged Resources/
     assert.equal(result.version, "0.12.0");
     assert.deepEqual(calls, ["before:electrobun:linux-x64:0.12.0", "after:electrobun:true"]);
 
-    const versionJson = JSON.parse(
+    const versionJson = decodeVersionJson(
       readFileSync(join(result.resourcesDir, "version.json"), "utf8"),
-    ) as { readonly version: string; readonly hash: string; readonly bucketUrl: string };
+    );
     assert.equal(versionJson.version, "0.12.0");
     assert.equal(versionJson.hash, "keep-build-hash");
     assert.equal(
@@ -234,7 +300,7 @@ test("buildElectrobun runs hooks, stages resources, and writes merged Resources/
   }
 });
 
-test("sewed-build CLI prints generated target configs", () => {
+void test("sewed-build CLI prints generated target configs", () => {
   const root = mkdtempSync(join(tmpdir(), "sewed-builder-cli-"));
   try {
     writeFileSync(
@@ -253,11 +319,7 @@ test("sewed-build CLI prints generated target configs", () => {
       { cwd: root, encoding: "utf8" },
     );
     assert.equal(res.status, 0, res.stderr);
-    const parsed = JSON.parse(res.stdout) as {
-      readonly electron: { readonly appId: string };
-      readonly electrobunBaseUrl: string;
-      readonly electronAppUpdateYml: string;
-    };
+    const parsed = decodeCliPrintAll(res.stdout);
     assert.equal(parsed.electron.appId, "com.acme.cli");
     assert.equal(parsed.electrobunBaseUrl, "https://releases.acme.example/app");
     assert.match(parsed.electronAppUpdateYml, /provider: generic/);
@@ -266,7 +328,7 @@ test("sewed-build CLI prints generated target configs", () => {
   }
 });
 
-test("buildElectrobunAotOptions forwards Bun 1.5 native flags and derives Windows PE metadata", () => {
+void test("buildElectrobunAotOptions forwards Bun 1.5 native flags and derives Windows PE metadata", () => {
   const cfg = defineDesktopBuild({
     appId: "dev.lbot.desktop",
     productName: "lbot",
@@ -313,7 +375,7 @@ test("buildElectrobunAotOptions forwards Bun 1.5 native flags and derives Window
   assert.equal(linuxOpts.windows, undefined);
 });
 
-test("Electron config and --print-config wire entry.main, channel, cache, and non-AOT worker/utility rules", () => {
+void test("Electron config and --print-config wire entry.main, channel, cache, and non-AOT worker/utility rules", () => {
   const cfg = defineDesktopBuild({
     appId: "com.acme.wired",
     productName: "AcmeWired",
@@ -402,13 +464,7 @@ test("Electron config and --print-config wire entry.main, channel, cache, and no
       { cwd: root, encoding: "utf8" },
     );
     assert.equal(res.status, 0, res.stderr);
-    const parsed = JSON.parse(res.stdout) as {
-      readonly electron: {
-        readonly extraMetadata: { readonly main: string; readonly version: string };
-        readonly publish: { readonly channel: string; readonly updaterCacheDirName: string };
-      };
-      readonly electronAppUpdateYml: string;
-    };
+    const parsed = decodeCliPrintChannel(res.stdout);
     assert.deepEqual(parsed.electron.extraMetadata, {
       main: "dist/main/custom.js",
       version: "3.1.0",
@@ -422,7 +478,7 @@ test("Electron config and --print-config wire entry.main, channel, cache, and no
   }
 });
 
-test("unsupported worker/utility configurations fail clearly while valid non-AOT and AOT configs succeed", () => {
+void test("unsupported worker/utility configurations fail clearly while valid non-AOT and AOT configs succeed", () => {
   const tsWorkerCfg = defineDesktopBuild({
     appId: "com.acme.ts",
     productName: "AcmeTs",
@@ -449,9 +505,7 @@ test("unsupported worker/utility configurations fail clearly while valid non-AOT
     ...tsWorkerCfg,
     electrobun: { aot: { mode: "compile" } },
   });
-  const ebAotCfg = generateElectrobunConfig(aotCfg) as {
-    readonly build: { readonly copy: Record<string, string> };
-  };
+  const ebAotCfg = decodeElectrobunCopySample(generateElectrobunConfig(aotCfg));
   assert.equal(ebAotCfg.build.copy["src/main/worker.ts"], undefined);
 
   const formatMismatchCfg = defineDesktopBuild({
@@ -528,7 +582,7 @@ test("unsupported worker/utility configurations fail clearly while valid non-AOT
   assert.throws(() => generateElectrobunConfig(conflictCopyCfg), /Conflicting Electrobun copy/);
 });
 
-test("resolveBuilderTool resolves manifest bin scripts via Node and preserves native tools and overrides", () => {
+void test("resolveBuilderTool resolves manifest bin scripts via Node and preserves native tools and overrides", () => {
   const root = mkdtempSync(join(tmpdir(), "sewed-builder-toolcli-"));
   try {
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture-app" }));
@@ -608,7 +662,7 @@ test("resolveBuilderTool resolves manifest bin scripts via Node and preserves na
   }
 });
 
-test("buildElectron resolves local CLI via Node, stages renamed utilities, and emits app-update.yml before installer", async () => {
+void test("buildElectron resolves local CLI via Node, stages renamed utilities, and emits app-update.yml before installer", async () => {
   const root = mkdtempSync(join(tmpdir(), "sewed-builder-electron-run-"));
   try {
     mkdirSync(join(root, "dist"), { recursive: true });
@@ -713,15 +767,9 @@ writeFileSync(
     assert.equal(result.target, "electron");
     assert.equal(result.updateConfigPath, join(result.resourcesDir, "app-update.yml"));
 
-    const snapshot = JSON.parse(
+    const snapshot = decodeInstallerSnapshot(
       readFileSync(join(root, "release", "installer-snapshot.json"), "utf8"),
-    ) as {
-      readonly argv: readonly string[];
-      readonly extraMetadata: { readonly main: string; readonly version: string };
-      readonly publish: { readonly channel: string; readonly updaterCacheDirName: string };
-      readonly stagedHelper: string | null;
-      readonly ymlBeforeInstaller: string | null;
-    };
+    );
     assert.deepEqual(snapshot.extraMetadata, { main: "dist/main.js", version: "1.5.0" });
     assert.equal(snapshot.publish.channel, "canary");
     assert.equal(snapshot.publish.updaterCacheDirName, "acme-electron-cache");
@@ -730,16 +778,16 @@ writeFileSync(
     assert.match(snapshot.ymlBeforeInstaller ?? "", /^channel: canary$/m);
     assert.match(snapshot.ymlBeforeInstaller ?? "", /^updaterCacheDirName: acme-electron-cache$/m);
 
-    const chained = JSON.parse(
+    const chained = decodeChainedAfterPack(
       readFileSync(join(result.appOutDir, "user-after-pack.json"), "utf8"),
-    ) as { readonly ymlExists: boolean };
+    );
     assert.equal(chained.ymlExists, true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("buildElectrobun resolves local CLI via Node and stages non-AOT workers/utilities and version.json before compression", async () => {
+void test("buildElectrobun resolves local CLI via Node and stages non-AOT workers/utilities and version.json before compression", async () => {
   const root = mkdtempSync(join(tmpdir(), "sewed-builder-eb-run-"));
   try {
     mkdirSync(join(root, "dist", "worker"), { recursive: true });
@@ -816,23 +864,9 @@ fs.writeFileSync(
     assert.equal(result.target, "electrobun");
     assert.equal(result.version, "1.4.0");
 
-    const snapshot = JSON.parse(
+    const snapshot = decodeArchiveSnapshot(
       readFileSync(join(root, "release", "archive-snapshot.json"), "utf8"),
-    ) as {
-      readonly args: readonly string[];
-      readonly copy: Record<string, string>;
-      readonly versionJson: {
-        readonly version: string;
-        readonly hash: string;
-        readonly channel: string;
-        readonly bucketUrl: string;
-        readonly name: string;
-        readonly identifier: string;
-      };
-      readonly worker: string;
-      readonly utility: string;
-      readonly extra: string;
-    };
+    );
     assert.deepEqual(snapshot.args, ["build", "--env=canary"]);
     assert.equal(snapshot.copy["dist/worker/clock.js"], "bun/worker/clock.js");
     assert.equal(snapshot.copy["dist/helper.cjs"], "bun/helper.cjs");

@@ -17,11 +17,11 @@ const protocol = RpcGroup.make(
 const request = (value: string, id = 1) =>
   encode({ _tag: "Request", id, tag: "echo", payload: { value }, headers: [] });
 
-test("a disconnected startup queue cannot consume another client's pending byte budget", async () => {
+void test("a disconnected startup queue cannot consume another client's pending byte budget", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const handled: string[] = [];
+        const handled: Array<string> = [];
         const services = yield* Layer.build(
           protocol.toLayer({
             echo: ({ value }) =>
@@ -57,7 +57,7 @@ test("a disconnected startup queue cannot consume another client's pending byte 
   );
 });
 
-test("a synchronous close during subscription setup releases the returned subscription once", async () => {
+void test("a synchronous close during subscription setup releases the returned subscription once", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -94,7 +94,7 @@ test("a synchronous close during subscription setup releases the returned subscr
   );
 });
 
-test("owner shutdown settles decoding, active handlers, streams, and unacknowledged bulk answers together", async () => {
+void test("owner shutdown settles decoding, active handlers, streams, and unacknowledged bulk answers together", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -151,16 +151,21 @@ test("owner shutdown settles decoding, active handlers, streams, and unacknowled
           Scope.provide(ownerScope),
         );
         const [client, accepted] = pair();
-        const frames: ReturnType<typeof decodeServer>[] = [];
+        const frames: Array<ReturnType<typeof decodeServer>> = [];
         const answered = yield* Deferred.make<string>();
         client.subscribe(
           (message) => {
             const frame = decodeServer(message, "binary");
             frames.push(frame);
-            if (frame._tag === "Chunk") Deferred.doneUnsafe(streamed, Effect.void);
-            if (frame._tag === "AnswerPart") Deferred.doneUnsafe(fragmented, Effect.void);
-            if (frame._tag === "Exit" && frame.requestId === 5 && frame.exit._tag === "Success")
+            if (frame._tag === "Chunk") {
+              Deferred.doneUnsafe(streamed, Effect.void);
+            }
+            if (frame._tag === "AnswerPart") {
+              Deferred.doneUnsafe(fragmented, Effect.void);
+            }
+            if (frame._tag === "Exit" && frame.requestId === 5 && frame.exit._tag === "Success") {
               Deferred.doneUnsafe(answered, Effect.succeed(String(frame.exit.value)));
+            }
           },
           () => counts.closed++,
         );
@@ -204,22 +209,24 @@ for (const [closing, decoding] of [
   ["disconnect", "suspended"],
   ["disconnect", "completed"],
 ] as const) {
-  test(`${closing} during ${decoding} decoder startup releases decoding and its admission budget`, async () => {
+  void test(`${closing} during ${decoding} decoder startup releases decoding and its admission budget`, async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const [client, accepted] = pair();
           const released = yield* Deferred.make<void>();
           let finalized = 0;
-          const handled: string[] = [];
+          const handled: Array<string> = [];
           const Value = Schema.String.pipe(
             Schema.decodeTo(Schema.String, {
               decode: SchemaGetter.transformEffect((value) =>
                 value === "cancel-at-start"
                   ? Effect.sync(() => {
-                      if (closing === "interruption")
+                      if (closing === "interruption") {
                         client.send(encode({ _tag: "Interrupt", requestId: 1 }));
-                      else client.close();
+                      } else {
+                        client.close();
+                      }
                     }).pipe(
                       Effect.andThen(
                         decoding === "suspended" ? Effect.never : Effect.succeed(value),
@@ -264,12 +271,15 @@ for (const [closing, decoding] of [
           healthy.subscribe(
             (message) => {
               const response = decodeServer(message);
-              if (response._tag === "Exit" && response.exit._tag === "Success")
+              if (response._tag === "Exit" && response.exit._tag === "Success") {
                 Deferred.doneUnsafe(answered, Effect.succeed(String(response.exit.value)));
+              }
             },
             () => {},
           );
-          if (healthyAccepted !== undefined) runtime.accept(healthyAccepted);
+          if (healthyAccepted !== undefined) {
+            runtime.accept(healthyAccepted);
+          }
           healthy.send(request("healthy"));
           assert.equal(yield* Deferred.await(answered).pipe(Effect.timeout("1 second")), "healthy");
           assert.equal(finalized, 1);

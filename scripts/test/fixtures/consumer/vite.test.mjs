@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { bundleElectron, resolveElectron, sewed } from "@sewed/vite";
 import { absent } from "./absent.mjs";
 
-test("the standalone Vite helper and plugin definition need no optional peers", () => {
+void test("the standalone Vite helper and plugin definition need no optional peers", () => {
   absent({
     packages: ["electron", "esbuild", "vite", "typescript", "effect", "@sewed/core", "react"],
     entries: ["@sewed/vite"],

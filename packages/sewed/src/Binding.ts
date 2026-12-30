@@ -4,7 +4,6 @@ import {
   Deferred,
   Effect,
   Exit,
-  type Fiber,
   Layer,
   Option,
   Schema,
@@ -14,12 +13,15 @@ import {
   Stream,
   Tracer,
 } from "effect";
+import type { Fiber } from "effect";
 import { Headers } from "effect/http";
 import { Rpc, RpcClient, RpcSchema } from "effect/rpc";
 import type { RpcGroup } from "effect/rpc";
 import { RpcClientError } from "effect/rpc/RpcClientError";
-import { RequestId, type FromServerEncoded } from "effect/rpc/RpcMessage";
-import { ClientContext, MainContext, type ConnectionFactory } from "./RuntimeContext.ts";
+import { RequestId } from "effect/rpc/RpcMessage";
+import type { FromServerEncoded } from "effect/rpc/RpcMessage";
+import { ClientContext, MainContext } from "./RuntimeContext.ts";
+import type { ConnectionFactory } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
 import { generateInstanceId } from "./InstanceId.ts";
 import { location, Sink, sink } from "./internal/Diagnostics.ts";
@@ -35,8 +37,18 @@ import {
   makeSyncEncoder,
 } from "./internal/SyncSchema.ts";
 
+const schemaIssueOf = (thrown: unknown): SchemaIssue.Issue | undefined => {
+  if (Schema.isSchemaError(thrown)) {
+    return thrown.issue;
+  }
+  if (thrown instanceof Error && SchemaIssue.isIssue(thrown.cause)) {
+    return thrown.cause;
+  }
+  return undefined;
+};
+
 declare const slotIdentifier: unique symbol;
-declare const ownerType: unique symbol;
+const ownerType = Symbol("sewed/Binding/Owner");
 
 export type Client<Rpcs extends Rpc.Any> = {
   readonly [Current in Rpcs as Current["_tag"]]: (
@@ -102,7 +114,10 @@ export interface Declaration<Keys extends string = string> {
  * or when the entry declared no keys to check; otherwise an object naming the missing slots,
  * which no binding list can satisfy, so the compiler reports them.
  */
-export type Complete<Keys extends string, B extends readonly Bound<Keys>[]> = string extends Keys
+export type Complete<
+  Keys extends string,
+  B extends ReadonlyArray<Bound<Keys>>,
+> = string extends Keys
   ? unknown
   : [Exclude<Keys, B[number]["key"]>] extends [never]
     ? unknown
@@ -125,8 +140,9 @@ export const makeBound = <Key extends string>(
 
 export const factoryOf = (bound: Bound): ConnectionFactory => {
   const factory = factories.get(bound);
-  if (!factory)
+  if (!factory) {
     throw new SewedError({ code: "Protocol", message: "Binding was not created by Sewed" });
+  }
   return factory;
 };
 
@@ -137,7 +153,7 @@ export const makeOwner = <Rpcs extends Rpc.Any, Fields extends object>(
   fields: Fields,
 ): Owner<Rpcs> & Fields => {
   // The private registry is the runtime authority; the invariant phantom prevents protocol widening.
-  const owner = Object.freeze({ ...fields, id, protocol }) as Owner<Rpcs> & Fields;
+  const owner = Object.freeze({ ...fields, id, protocol, [ownerType]: (rpc: Rpcs) => rpc });
   owners.set(owner, factory);
   return owner;
 };
@@ -154,7 +170,9 @@ export const makeOwner = <Rpcs extends Rpc.Any, Fields extends object>(
 // instead, with `Protocol: A bulk field is Binary.Bytes in a Binary.protocol` from the transport,
 // which measures what the codec actually produced.
 const refuseJsonBulk = <Rpcs extends Rpc.Any>(protocol: RpcGroup.RpcGroup<Rpcs>): void => {
-  if (encodingOf(protocol) === "binary") return;
+  if (encodingOf(protocol) === "binary") {
+    return;
+  }
   const [declared] = boundsOf(protocol).keys();
   if (declared !== undefined) {
     throw new SewedError({
@@ -191,11 +209,12 @@ export const to = <Rpcs extends Rpc.Any, Key extends string>(
   owner: Owner<NoInfer<Rpcs>>,
 ): Bound<Key> => {
   const factory = owners.get(owner);
-  if (!factory)
+  if (!factory) {
     throw new SewedError({
       code: "Protocol",
       message: "Binding target is not a running Sewed owner",
     });
+  }
   if (slot.protocol !== owner.protocol) {
     throw new SewedError({
       code: "Protocol",
@@ -210,7 +229,7 @@ export const to = <Rpcs extends Rpc.Any, Key extends string>(
  * builds this the same way but also requires `MainContext`. A caller that supplies its own
  * identity instead — a renderer's own testing store, for instance — calls this directly.
  */
-export const clientContext = (bindings: readonly Bound[]) =>
+export const clientContext = (bindings: ReadonlyArray<Bound>) =>
   Effect.gen(function* () {
     const lifetime = yield* Effect.scope;
     const observer = yield* sink;
@@ -293,8 +312,8 @@ export type Connection = "shared" | "per-call";
 
 interface SharedEntry {
   readonly scope: Scope.Closeable;
-  readonly ready: Deferred.Deferred<unknown, SewedError>;
-  client: unknown | undefined;
+  readonly ready: Deferred.Deferred<object, SewedError>;
+  client: object | undefined;
 }
 interface Registry {
   readonly lifetime: Scope.Scope;
@@ -314,7 +333,7 @@ const directUnaryMethods = new WeakMap<object, Record<string, DirectUnaryCall>>(
 const sharedClient = <Rpcs extends Rpc.Any>(
   runtime: ClientContext["Service"],
   binding: Slot<Rpcs>,
-): Effect.Effect<Client<Rpcs>, SewedError, ClientContext | Rpc.MiddlewareClient<Rpcs>> =>
+): Effect.Effect<object, SewedError, ClientContext | Rpc.MiddlewareClient<Rpcs>> =>
   Effect.suspend(() => {
     const registry = registries.get(runtime);
     if (registry === undefined || runtime.isClosed()) {
@@ -327,7 +346,7 @@ const sharedClient = <Rpcs extends Rpc.Any>(
     }
     const existing = registry.clients.get(binding.key);
     if (existing !== undefined && existing.client !== undefined) {
-      return Effect.succeed(existing.client as Client<Rpcs>);
+      return Effect.succeed(existing.client);
     }
     // One key has one protocol per runtime, so the stored client is this slot's client. Every
     // caller, the first included, only waits for it: an interrupted caller stops waiting and
@@ -335,7 +354,7 @@ const sharedClient = <Rpcs extends Rpc.Any>(
     // one uninterruptible step: an interruption between them would leave an entry whose `ready`
     // nothing completes, and every later call on the slot would wait on it forever.
     return Effect.flatMap(Effect.uninterruptible(startShared(registry, binding)), (entry) =>
-      Deferred.await(entry.ready).pipe(Effect.map((built) => built as Client<Rpcs>)),
+      Deferred.await(entry.ready),
     );
   });
 
@@ -356,15 +375,19 @@ const startShared = <Rpcs extends Rpc.Any>(
   Effect.suspend(() => {
     // Lookup and registration share this callback because interruption masking still permits yields.
     const existing = registry.clients.get(binding.key);
-    if (existing !== undefined) return Effect.succeed(existing);
+    if (existing !== undefined) {
+      return Effect.succeed(existing);
+    }
     const entry: SharedEntry = {
       scope: Scope.forkUnsafe(registry.lifetime),
-      ready: Deferred.makeUnsafe<unknown, SewedError>(),
+      ready: Deferred.makeUnsafe<object, SewedError>(),
       client: undefined,
     };
     registry.clients.set(binding.key, entry);
     const evict = () => {
-      if (registry.clients.get(binding.key) !== entry) return;
+      if (registry.clients.get(binding.key) !== entry) {
+        return;
+      }
       entry.client = undefined;
       // The registry entry goes now: an operation that runs right after this one must not find
       // the dead client and wait on it, it must build a fresh one. Closing `entry.scope` — which
@@ -381,8 +404,11 @@ const startShared = <Rpcs extends Rpc.Any>(
       // completes `ready`, so no waiter is left behind.
       Effect.onExit((built) =>
         Effect.sync(() => {
-          if (built._tag === "Failure") evict();
-          else if (registry.clients.get(binding.key) === entry) entry.client = built.value;
+          if (built._tag === "Failure") {
+            evict();
+          } else if (registry.clients.get(binding.key) === entry) {
+            entry.client = built.value;
+          }
           Deferred.doneUnsafe(
             entry.ready,
             Exit.isFailure(built) && Cause.hasInterruptsOnly(built.cause)
@@ -399,7 +425,7 @@ const startShared = <Rpcs extends Rpc.Any>(
   });
 
 export const layer = (
-  bindings: readonly Bound[],
+  bindings: ReadonlyArray<Bound>,
 ): Layer.Layer<ClientContext, SewedError, MainContext> =>
   Layer.effect(ClientContext, Effect.andThen(MainContext, clientContext(bindings)));
 
@@ -423,28 +449,56 @@ export type DynamicResult =
   | Effect.Effect<unknown, unknown, unknown>
   | Stream.Stream<unknown, unknown, unknown>;
 type DynamicCall = (tag: string, input: unknown) => DynamicResult;
+// Only used with a flattened RpcClient. Each invocation below comes from the
+// matching group entry, and the client validates its input with that entry’s codec.
+const isFlatClient = (value: unknown): value is DynamicCall => typeof value === "function";
 type DynamicMethod = (input: unknown) => DynamicResult;
 
 // Rpc.Any erases schema fields to avoid middleware variance; RpcGroup retains them.
-export const propsOf = (rpc: Rpc.Any): Rpc.AnyWithProps => rpc as Rpc.AnyWithProps;
+export const propsOf = (rpc: Rpc.Any): Rpc.AnyWithProps => {
+  if (!Rpc.isRpc(rpc)) {
+    throw new TypeError("Expected an RPC definition");
+  }
+  return rpc;
+};
 
 // Each property and its Effect/Stream branch comes from the same RpcGroup used by RpcClient.
 // `methods` and `table` are the two views of that dynamic method table; public signatures
 // retain every RPC service. `Shape` names which view of the table is being built: the binding
 // client by default, or a capability's operations, which carry different requirements for the
 // same tags and payloads.
-export const methods = <Rpcs extends Rpc.Any, Shape = Client<Rpcs>>(
+export function methods<Rpcs extends Rpc.Any, Shape extends object = Client<Rpcs>>(
   protocol: RpcGroup.RpcGroup<Rpcs>,
   prepare: (tag: string, rpc: Rpc.AnyWithProps) => DynamicMethod,
-): Shape =>
-  Object.fromEntries(
+): Shape;
+export function methods<Rpcs extends Rpc.Any>(
+  protocol: RpcGroup.RpcGroup<Rpcs>,
+  prepare: (tag: string, rpc: Rpc.AnyWithProps) => DynamicMethod,
+): object {
+  return Object.fromEntries(
     [...protocol.requests].map(([tag, rpc]) => [tag, prepare(tag, propsOf(rpc))]),
-  ) as Shape;
+  );
+}
 
-export const table = <Rpcs extends Rpc.Any, Shape = Client<Rpcs>>(
+export function table<Rpcs extends Rpc.Any, Shape extends object = Client<Rpcs>>(
   client: Shape,
-): Record<string, (input: unknown) => DynamicResult> =>
-  client as Record<string, (input: unknown) => DynamicResult>;
+): Record<string, DynamicMethod>;
+export function table(client: object): object {
+  return client;
+}
+
+const callStream = (client: object, tag: string, input: unknown) => {
+  const result = table(client)[tag]?.(input);
+  return Stream.isStream(result)
+    ? result
+    : Stream.fail(new SewedError({ code: "Protocol", message: "Expected a streaming RPC method" }));
+};
+const callUnary = (client: object, tag: string, input: unknown) => {
+  const result = table(client)[tag]?.(input);
+  return Effect.isEffect(result)
+    ? result
+    : Effect.fail(new SewedError({ code: "Protocol", message: "Expected a unary RPC method" }));
+};
 
 export const client = <Rpcs extends Rpc.Any>(
   binding: Slot<Rpcs>,
@@ -504,22 +558,30 @@ const nameOfIssue = (issue: SchemaIssue.Issue): string | undefined => {
       );
     case "Composite": {
       const own = SchemaAST.resolveTitle(issue.ast) ?? SchemaAST.resolveIdentifier(issue.ast);
-      if (own !== undefined) return own;
+      if (own !== undefined) {
+        return own;
+      }
       const first = issue.issues[0];
-      if (first === undefined) return undefined;
+      if (first === undefined) {
+        return undefined;
+      }
       if (first._tag === "Pointer") {
         const field = fieldAt(issue.ast, first.path);
         const named =
           field === undefined
             ? undefined
             : (SchemaAST.resolveTitle(field) ?? SchemaAST.resolveIdentifier(field));
-        if (named !== undefined) return named;
+        if (named !== undefined) {
+          return named;
+        }
       }
       return nameOfIssue(first);
     }
     case "AnyOf": {
       const own = SchemaAST.resolveTitle(issue.ast) ?? SchemaAST.resolveIdentifier(issue.ast);
-      if (own !== undefined) return own;
+      if (own !== undefined) {
+        return own;
+      }
       // Two members sharing one name (the same identifier used twice, most often) name that
       // member once, not as a "Foo | Foo" repeated against itself.
       const names = [
@@ -574,8 +636,9 @@ const innerNameOfIssue = (
       );
     case "Composite": {
       const first = issue.issues[0];
-      if (first === undefined)
+      if (first === undefined) {
         return SchemaAST.resolveTitle(issue.ast) ?? SchemaAST.resolveIdentifier(issue.ast);
+      }
       return first._tag === "Pointer"
         ? innerNameOfIssue(first.issue, { ast: issue.ast, path: first.path })
         : innerNameOfIssue(first, parent);
@@ -591,7 +654,9 @@ const innerNameOfIssue = (
     }
     case "InvalidType": {
       const own = SchemaAST.resolveTitle(issue.ast) ?? SchemaAST.resolveIdentifier(issue.ast);
-      if (own !== undefined) return own;
+      if (own !== undefined) {
+        return own;
+      }
       const field = parent === undefined ? undefined : fieldAt(parent.ast, parent.path);
       return field === undefined
         ? undefined
@@ -703,10 +768,10 @@ const openClient = <Rpcs extends Rpc.Any>(
         "sewed.runtime": placement.runtime,
         "sewed.runtime.id": placement.runtimeId,
         "sewed.thread.id": placement.threadId,
-        ...("processId" in placement ? { "sewed.process.id": placement.processId } : {}),
+        ...("processId" in placement ? { "sewed.process.id": placement.processId } : null),
       },
     }).pipe(Effect.provideService(RpcClient.Protocol, transport));
-    const emptyHeaders: readonly (readonly [string, string])[] = [];
+    const emptyHeaders: ReadonlyArray<readonly [string, string]> = [];
     // `RpcClient.make` forks its own run fiber (`forkScoped`, not `startImmediately`) to register
     // this client's `write` callback; without a turn to run it, a caller sharing this same
     // synchronous stack sends before that registration exists, and `Transport.ts`'s `write` calls
@@ -718,7 +783,10 @@ const openClient = <Rpcs extends Rpc.Any>(
     // the scheduler that turn before this client is handed to anyone.
     yield* Effect.yieldNow;
     // The generic RpcClient overload describes the same tag/payload relation as Client above.
-    const invoke = raw as DynamicCall;
+    if (!isFlatClient(raw)) {
+      return yield* Effect.die("Expected a flat RPC client");
+    }
+    const invoke: DynamicCall = raw;
     let closed = false;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -793,8 +861,9 @@ const openClient = <Rpcs extends Rpc.Any>(
           refused === undefined ||
           !Schema.isSchemaError(defect) ||
           pathHeads(defect.issue).includes("cause")
-        )
+        ) {
           return Effect.succeed(refused);
+        }
         return Effect.map(
           Effect.exit(Schema.encodeUnknownEffect(Schema.toCodecJson(props.payloadSchema))(input)),
           (encoded) =>
@@ -812,9 +881,11 @@ const openClient = <Rpcs extends Rpc.Any>(
         let result: DynamicResult;
         try {
           result = invoke(tag, input);
-        } catch (thrown) {
-          const refused = refusal(thrown, input);
-          if (refused === undefined) throw thrown;
+        } catch (error) {
+          const refused = refusal(error, input);
+          if (refused === undefined) {
+            throw error;
+          }
           return streaming ? Stream.fail(refused) : Effect.fail(refused);
         }
         return Effect.isEffect(result)
@@ -844,7 +915,9 @@ const openClient = <Rpcs extends Rpc.Any>(
         !requestBounds.has(tag) &&
         !responseBounds.has(tag);
 
-      if (!canFastUnary) return slowCall;
+      if (!canFastUnary) {
+        return slowCall;
+      }
 
       const parseOptions = Context.get(props.annotations, Rpc.ParseOptions);
       const payloadCodec = Schema.toCodecJson(props.payloadSchema);
@@ -866,12 +939,6 @@ const openClient = <Rpcs extends Rpc.Any>(
       const decodeExit = makeSyncDecoder(exitCodec, parseOptions);
       const plainPayload = isPlainStructuralSchema(props.payloadSchema);
 
-      const schemaIssueOf = (thrown: unknown): SchemaIssue.Issue | undefined => {
-        if (Schema.isSchemaError(thrown)) return thrown.issue;
-        if (thrown instanceof Error && SchemaIssue.isIssue(thrown.cause)) return thrown.cause;
-        return undefined;
-      };
-
       const runWithFiber: DirectUnaryCall = (parentFiber, input, contextVerified) => {
         const ctx = parentFiber.context;
         if (
@@ -879,7 +946,8 @@ const openClient = <Rpcs extends Rpc.Any>(
           Context.getOrUndefined(ctx, Tracer.ParentSpan) !== undefined ||
           Context.getOrUndefined(ctx, Sink) !== undefined
         ) {
-          return slowCall(input) as Effect.Effect<unknown, unknown, unknown>;
+          const result = slowCall(input);
+          return Effect.isEffect(result) ? result : Effect.die("Unexpected stream from unary RPC");
         }
         if (!contextVerified) {
           const current = Context.getOrUndefined(ctx, ClientContext);
@@ -906,8 +974,8 @@ const openClient = <Rpcs extends Rpc.Any>(
           encodedPayload = plainPayload
             ? encodePayload(input)
             : encodePayload(props.payloadSchema.make(input));
-        } catch (thrown) {
-          const issue = schemaIssueOf(thrown);
+        } catch (error) {
+          const issue = schemaIssueOf(error);
           if (issue !== undefined) {
             return Effect.fail(
               new SewedError({
@@ -917,9 +985,11 @@ const openClient = <Rpcs extends Rpc.Any>(
               }),
             );
           }
-          const refused = refusal(thrown, input);
-          if (refused !== undefined) return Effect.fail(refused);
-          return Effect.die(thrown);
+          const refused = refusal(error, input);
+          if (refused !== undefined) {
+            return Effect.fail(refused);
+          }
+          return Effect.die(error);
         }
         const currentHeaders = parentFiber.getRef(RpcClient.CurrentHeaders);
         const headers =
@@ -930,22 +1000,24 @@ const openClient = <Rpcs extends Rpc.Any>(
             if (response._tag === "Defect") {
               try {
                 resume(Effect.die(decodeDefectSync(response.defect)));
-              } catch (thrown) {
-                resume(Effect.die(thrown));
+              } catch (error) {
+                resume(Effect.die(error));
               }
               return;
             }
-            if (response._tag !== "Exit") return;
+            if (response._tag !== "Exit") {
+              return;
+            }
             if (response.exit._tag === "Success") {
               try {
                 resume(Effect.succeed(decodeSuccess(response.exit.value)));
-              } catch (thrown) {
+              } catch (error) {
                 // Re-decode via exitSchema on this cold error path so the SchemaIssue path matches RpcClient.
-                let issue = schemaIssueOf(thrown);
+                let issue = schemaIssueOf(error);
                 try {
                   decodeExit(response.exit);
-                } catch (exitThrown) {
-                  issue = schemaIssueOf(exitThrown) ?? issue;
+                } catch (error_) {
+                  issue = schemaIssueOf(error_) ?? issue;
                 }
                 if (issue !== undefined) {
                   resume(
@@ -959,16 +1031,16 @@ const openClient = <Rpcs extends Rpc.Any>(
                     ),
                   );
                 } else {
-                  resume(Effect.die(thrown));
+                  resume(Effect.die(error));
                 }
               }
               return;
             }
             try {
-              const exit = decodeExit(response.exit) as Exit.Exit<unknown, unknown>;
-              resume(exit);
-            } catch (thrown) {
-              const issue = schemaIssueOf(thrown);
+              const exit = decodeExit(response.exit);
+              resume(Exit.isExit(exit) ? exit : Effect.die("Invalid RPC exit"));
+            } catch (error) {
+              const issue = schemaIssueOf(error);
               if (issue !== undefined) {
                 const isCausePath = pathHeads(issue).includes("cause");
                 resume(
@@ -976,13 +1048,13 @@ const openClient = <Rpcs extends Rpc.Any>(
                     new SewedError({
                       code: "Protocol",
                       message: refusalMessage(tag, issue),
-                      ...(isCausePath ? {} : { reason: "transport/answer-refused" as const }),
+                      ...(isCausePath ? null : { reason: "transport/answer-refused" as const }),
                       cause: issue,
                     }),
                   ),
                 );
               } else {
-                resume(Effect.die(thrown));
+                resume(Effect.die(error));
               }
             }
           };
@@ -999,20 +1071,24 @@ const openClient = <Rpcs extends Rpc.Any>(
       directTable[tag] = runWithFiber;
       return (input) => Effect.withFiber((parentFiber) => runWithFiber(parentFiber, input, false));
     });
-    directUnaryMethods.set(built as object, directTable);
+    directUnaryMethods.set(built, directTable);
     return built;
   });
 
 // Callers see one error type. The RPC client error stays as the cause; its code follows the
 // transport failure that produced it: Closed for lost connections, Limit for exceeded limits.
-const transportFailure = (error: unknown): unknown => {
-  if (!(error instanceof RpcClientError)) return error;
+const transportFailure = <E>(error: E): E | SewedError => {
+  if (!(error instanceof RpcClientError)) {
+    return error;
+  }
   const reason = error.reason;
   const cause = reason._tag === "RpcClientDefect" ? reason.cause : reason;
   return new SewedError({
     code: cause instanceof SewedError ? cause.code : "Protocol",
     message: cause instanceof SewedError ? cause.message : error.message,
-    ...(cause instanceof SewedError && cause.reason !== undefined ? { reason: cause.reason } : {}),
+    ...(cause instanceof SewedError && cause.reason !== undefined
+      ? { reason: cause.reason }
+      : null),
     cause: error,
   });
 };
@@ -1020,7 +1096,7 @@ const transportFailure = (error: unknown): unknown => {
 const deferredClient = <Rpcs extends Rpc.Any>(
   binding: Slot<Rpcs>,
   acquire: Effect.Effect<
-    Client<Rpcs>,
+    object,
     SewedError,
     ClientContext | Scope.Scope | Rpc.MiddlewareClient<Rpcs>
   >,
@@ -1029,16 +1105,8 @@ const deferredClient = <Rpcs extends Rpc.Any>(
     const streaming = RpcSchema.isStreamSchema(props.successSchema);
     return (input) =>
       streaming
-        ? Stream.unwrap(
-            Effect.map(
-              acquire,
-              (client) => table(client)[tag]!(input) as Stream.Stream<unknown, unknown, unknown>,
-            ),
-          )
-        : Effect.flatMap(
-            acquire,
-            (client) => table(client)[tag]!(input) as Effect.Effect<unknown, unknown, unknown>,
-          );
+        ? Stream.unwrap(Effect.map(acquire, (client) => callStream(client, tag, input)))
+        : Effect.flatMap(acquire, (client) => callUnary(client, tag, input));
   });
 
 export const deferred = <Rpcs extends Rpc.Any>(
@@ -1054,13 +1122,7 @@ export const deferred = <Rpcs extends Rpc.Any>(
     return methods(binding.protocol, (tag, props) => {
       const streaming = RpcSchema.isStreamSchema(props.successSchema);
       if (streaming) {
-        return (input) =>
-          Stream.unwrap(
-            Effect.map(
-              open,
-              (built) => table(built)[tag]!(input) as Stream.Stream<unknown, unknown, unknown>,
-            ),
-          );
+        return (input) => Stream.unwrap(Effect.map(open, (built) => callStream(built, tag, input)));
       }
       return (input) =>
         Effect.withFiber((fiber) => {
@@ -1079,18 +1141,13 @@ export const deferred = <Rpcs extends Rpc.Any>(
           }
           const existing = registry?.clients.get(binding.key);
           if (existing !== undefined && existing.client !== undefined) {
-            const direct = directUnaryMethods.get(existing.client as object)?.[tag];
-            if (direct !== undefined) return direct(fiber, input, true);
-            return table(existing.client as Client<Rpcs>)[tag]!(input) as Effect.Effect<
-              unknown,
-              unknown,
-              unknown
-            >;
+            const direct = directUnaryMethods.get(existing.client)?.[tag];
+            if (direct !== undefined) {
+              return direct(fiber, input, true);
+            }
+            return callUnary(existing.client, tag, input);
           }
-          return Effect.flatMap(
-            open,
-            (built) => table(built)[tag]!(input) as Effect.Effect<unknown, unknown, unknown>,
-          );
+          return Effect.flatMap(open, (built) => callUnary(built, tag, input));
         });
     });
   });

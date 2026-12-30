@@ -5,31 +5,41 @@ import {
   session as nativeSession,
 } from "electron";
 import { Deferred, Effect, Exit, Schema, Scope, Stream } from "effect";
-import type * as Automation from "../Automation.ts";
-import * as Decidables from "../Decidables.ts";
-import * as Decision from "../Decision.ts";
-import type * as Download from "../Download.ts";
-import type * as WebContents from "../WebContents.ts";
-import * as Public from "../GuestView.ts";
+import type { Declaration } from "../Automation.ts";
+import { WebContents } from "../Decidables.ts";
+import { sync } from "../Decision.ts";
+import type { Handle as DownloadHandle } from "../Download.ts";
+import type { Blocked } from "../WebContents.ts";
+import { Settings as PublicSettings } from "../GuestView.ts";
+import type {
+  Handle as PublicHandle,
+  WebRtcPolicy as PublicWebRtcPolicy,
+  Options as PublicOptions,
+} from "../GuestView.ts";
 import { generateInstanceId } from "../InstanceId.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import type { SewedError } from "../SewedError.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as ContentsAutomation from "./ContentsAutomation.ts";
-import * as ContentsDownloads from "./ContentsDownloads.ts";
-import * as ContentsBluetooth from "./ContentsBluetooth.ts";
-import * as ContentsInput from "./ContentsInput.ts";
-import * as ContentsPosture from "./ContentsPosture.ts";
-import * as Registry from "./DecisionRegistry.ts";
+import { register as contentsRegistryRegister } from "./ContentsRegistry.ts";
+import { make as contentsAutomationMake } from "./ContentsAutomation.ts";
+import type { NoDeclaration } from "./ContentsAutomation.ts";
+import { install, observe } from "./ContentsDownloads.ts";
+import type { Governor } from "./ContentsDownloads.ts";
+import { hook } from "./ContentsBluetooth.ts";
+import { install as contentsInputInstall } from "./ContentsInput.ts";
+import { guestFallbacks } from "./ContentsPosture.ts";
+import { make as registryMake } from "./DecisionRegistry.ts";
+import type { Registry } from "./DecisionRegistry.ts";
 import { nativeImageOf } from "./ImageSource.ts";
-import * as GuestNavigation from "./GuestNavigation.ts";
-import * as ContentsPopups from "./ContentsPopups.ts";
-import * as Handles from "./Handles.ts";
-import * as Observation from "./Observation.ts";
-import * as Observers from "./Observers.ts";
-import * as Session from "./Session.ts";
+import { make as guestNavigationMake } from "./GuestNavigation.ts";
+import { install as contentsPopupsInstall } from "./ContentsPopups.ts";
+import type { Handle as ContentsPopupsHandle } from "./ContentsPopups.ts";
+import { contents as handlesContents } from "./Handles.ts";
+import { listen } from "./Observation.ts";
+import { make as observersMake } from "./Observers.ts";
+import { fromNative, resolve as sessionResolve } from "./Session.ts";
 import { contentsLifecycle, register, viewIdentity } from "./View.ts";
-import { core, type Core, decoded, nativeError, onFreshTask } from "./WebContentsCore.ts";
+import { core, decoded, nativeError, onFreshTask } from "./WebContentsCore.ts";
+import type { Core } from "./WebContentsCore.ts";
 
 export {
   HostPolicy,
@@ -43,14 +53,14 @@ export type { Options } from "../GuestView.ts";
 export { native } from "./GuestHost.ts";
 
 /** A guest view handle whose web contents is the shared core; see the root `Handle`. */
-export type Handle<A extends Automation.Declaration = {}> = Public.Handle<
+export type Handle<A extends Declaration = NoDeclaration> = PublicHandle<
   A,
   Core,
-  ContentsPopups.Handle
+  ContentsPopupsHandle
 >;
 
-const decodeSettings = Schema.decodeUnknownSync(Public.Settings);
-const webRtcOf = (policy: Public.WebRtcPolicy) =>
+const decodeSettings = Schema.decodeUnknownSync(PublicSettings);
+const webRtcOf = (policy: PublicWebRtcPolicy) =>
   policy === "publicInterfaceOnly"
     ? "default_public_interface_only"
     : policy === "disableNonProxiedUdp"
@@ -63,8 +73,8 @@ const webRtcOf = (policy: Public.WebRtcPolicy) =>
  * decider-gated popups and downloads, and the automation declared here. The view lives until the
  * scope closes or `close` runs; it is never recreated.
  */
-export const make = <const A extends Automation.Declaration = {}>(
-  options: Public.Options<A>,
+export const make = <const A extends Declaration = NoDeclaration>(
+  options: PublicOptions<A>,
 ): Effect.Effect<Handle<A>, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -74,19 +84,19 @@ export const make = <const A extends Automation.Declaration = {}>(
     );
     const parent = yield* Effect.scope;
     const lifetime = yield* Scope.fork(parent);
-    const blocked = Observers.make<WebContents.Blocked>("Blocked");
+    const blocked = observersMake<Blocked>("Blocked");
     const policy = yield* decoded("Invalid navigation policy", () =>
-      GuestNavigation.make(settings.navigation),
+      guestNavigationMake(settings.navigation),
     );
     // The guest's own posture — see `ContentsPosture.guestFallbacks`'s own doc for why this lives in
     // its own importable module rather than inline here.
     // The Bluetooth chooser attaches only while its decidable has a decider, which cannot be before
     // the view below exists; hence the thunks, and the annotation their self-reference needs.
-    const registry: Registry.Registry<"contents"> = Registry.make({
+    const registry: Registry<"contents"> = registryMake({
       owner: "contents",
-      fallbacks: ContentsPosture.guestFallbacks(settings.input),
+      fallbacks: guestFallbacks(settings.input),
       hooks: [
-        ContentsBluetooth.hook(
+        hook(
           () => nativeView.webContents,
           () => registry,
         ),
@@ -99,16 +109,15 @@ export const make = <const A extends Automation.Declaration = {}>(
     // rather than compiling `settings.navigation` a second time through `Decision.policy`, so the
     // guest's own `navigate` and this decider always agree on the exact same compiled rule set.
     registry.install(
-      Decidables.WebContents.Navigation,
-      Decision.sync((event: { readonly url: string }) => {
+      WebContents.Navigation,
+      sync((event: { readonly url: string }) => {
         const target = URL.parse(event.url);
         return target !== null && policy.allows(target) ? "allow" : "deny";
       }),
     );
     const nativeView = yield* Effect.try({
       try: () => {
-        const selected =
-          session === undefined ? Session.fromNative(nativeSession.defaultSession) : session;
+        const selected = session === undefined ? fromNative(nativeSession.defaultSession) : session;
         const view = new NativeWebContentsView({
           webPreferences: {
             contextIsolation: true,
@@ -116,14 +125,15 @@ export const make = <const A extends Automation.Declaration = {}>(
             nodeIntegration: false,
             webSecurity: true,
             webviewTag: false,
-            session: Session.resolve(selected),
+            session: sessionResolve(selected),
             ...(settings.backgroundThrottling === undefined
-              ? {}
+              ? null
               : { backgroundThrottling: settings.backgroundThrottling }),
           },
         });
-        if (settings.webRtc !== undefined)
+        if (settings.webRtc !== undefined) {
           view.webContents.setWebRTCIPHandlingPolicy(webRtcOf(settings.webRtc));
+        }
         return view;
       },
       catch: (cause) => nativeError("Could not create guest view", cause),
@@ -132,7 +142,7 @@ export const make = <const A extends Automation.Declaration = {}>(
     const view = yield* contentsLifecycle(nativeView, lifetime, "Could not close guest view");
 
     return yield* Effect.gen(function* () {
-      const popups = ContentsPopups.install(contents, yield* Effect.context<MainContext>());
+      const popups = contentsPopupsInstall(contents, yield* Effect.context<MainContext>());
       yield* Scope.addFinalizer(lifetime, Effect.sync(popups.release));
       const { contents: web, control } = yield* core(contents, {
         registry,
@@ -148,22 +158,22 @@ export const make = <const A extends Automation.Declaration = {}>(
       }).pipe(Scope.provide(lifetime));
       yield* view.observe;
       const id = yield* generateInstanceId();
-      const unregister = ContentsRegistry.register(contents.id, id);
-      const fenced = ContentsAutomation.make(automation, contents, control);
-      const governor: ContentsDownloads.Governor = {
+      const unregister = contentsRegistryRegister(contents.id, id);
+      const fenced = contentsAutomationMake(automation, contents, control);
+      const governor: Governor = {
         sourceId: id,
         onBlocked: (url) => blocked.publish({ kind: "download", url }),
         // Filled from the registry, not from a caller's function: any number of deciders may be
         // installed through `webContents.decide(Decidables.WebContents.Download, ...)`, and
         // `resolveSync` composes them restrictively, contributing the guest's own "deny" fallback
         // (declared above) when none answers or the winner fails to decode.
-        decide: (offer) => registry.resolveSync(Decidables.WebContents.Download, offer),
+        decide: (offer) => registry.resolveSync(WebContents.Download, offer),
       };
-      const uninstallDownloads = ContentsDownloads.install(contents.session, contents.id, governor);
+      const uninstallDownloads = install(contents.session, contents.id, governor);
       // Installed at construction rather than hooked to the first decider the way a window's own
       // gate is: `settings.input` is a posture with no decider behind it, so a guest built with
       // `input: "block"` must block from its first keystroke. See `ContentsInput.hook`.
-      const input = ContentsInput.install(contents, registry);
+      const input = contentsInputInstall(contents, registry);
       // Runs first among the lifetime's finalizers: registries, downloads, debugger, then streams.
       yield* Scope.addFinalizer(
         lifetime,
@@ -190,12 +200,14 @@ export const make = <const A extends Automation.Declaration = {}>(
        * registers as an observer beside it and only receives, so overlapping subscriptions each
        * keep their own stream and one ending leaves the others receiving.
        */
-      const downloads: Stream.Stream<Download.Handle, SewedError, MainContext> = Stream.unwrap(
+      const downloads: Stream.Stream<DownloadHandle, SewedError, MainContext> = Stream.unwrap(
         Effect.gen(function* () {
           yield* MainContext;
-          if (control.isClosed()) return Stream.fail(control.closedError());
-          return Observation.listen<Download.Handle>("Downloads", (offer) =>
-            Effect.sync(() => ContentsDownloads.observe(contents.session, contents.id, offer)),
+          if (control.isClosed()) {
+            return Stream.fail(control.closedError());
+          }
+          return listen<DownloadHandle>("Downloads", (offer) =>
+            Effect.sync(() => observe(contents.session, contents.id, offer)),
           ).pipe(Stream.interruptWhen(Deferred.await(view.closed)));
         }),
       );
@@ -214,9 +226,11 @@ export const make = <const A extends Automation.Declaration = {}>(
       register(handle, view.state);
       yield* Scope.addFinalizer(
         lifetime,
-        Effect.sync(Handles.contents.publish(id, web, () => contents.isDestroyed())),
+        Effect.sync(handlesContents.publish(id, web, () => contents.isDestroyed())),
       );
-      if (contents.isDestroyed()) view.onDestroyed();
+      if (contents.isDestroyed()) {
+        view.onDestroyed();
+      }
       return handle;
     }).pipe(Effect.onError(() => Scope.close(lifetime, Exit.void)));
   });

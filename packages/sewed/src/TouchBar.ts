@@ -47,7 +47,7 @@ export interface Slider {
 export interface SegmentedControl {
   readonly kind: "segmented";
   readonly id: string;
-  readonly segments: readonly [Segment, ...Segment[]];
+  readonly segments: readonly [Segment, ...Array<Segment>];
   readonly selectedIndex?: number;
   readonly mode?: typeof SegmentedMode.Type;
   readonly segmentStyle?: typeof SegmentStyle.Type;
@@ -59,14 +59,14 @@ export interface Segment {
 export interface ColorPicker {
   readonly kind: "color-picker";
   readonly id: string;
-  readonly availableColors?: readonly string[];
+  readonly availableColors?: ReadonlyArray<string>;
   readonly selectedColor?: string;
 }
 /** A scrollable strip of items; selecting or passing over one reports its index. */
 export interface Scrubber {
   readonly kind: "scrubber";
   readonly id: string;
-  readonly items: readonly { readonly label?: string }[];
+  readonly items: ReadonlyArray<{ readonly label?: string }>;
   readonly selectedStyle?: "background" | "outline" | "none";
   readonly overlayStyle?: "background" | "outline" | "none";
   readonly showArrowButtons?: boolean;
@@ -82,11 +82,11 @@ export interface Popover {
   readonly id: string;
   readonly label?: string;
   readonly showCloseButton?: boolean;
-  readonly items: readonly Item[];
+  readonly items: ReadonlyArray<Item>;
 }
 export interface Group {
   readonly kind: "group";
-  readonly items: readonly Item[];
+  readonly items: ReadonlyArray<Item>;
 }
 export type Item =
   | Button
@@ -178,15 +178,19 @@ const ItemSchema: Schema.Codec<Item> = Schema.Union([
 ]);
 export { ItemSchema as Item };
 
-const ids = (items: readonly Item[], seen: Set<string> = new Set()): true | string => {
+const ids = (items: ReadonlyArray<Item>, seen: Set<string> = new Set()): true | string => {
   for (const item of items) {
     if ("id" in item) {
-      if (seen.has(item.id)) return `Duplicate touch bar item id: ${item.id}`;
+      if (seen.has(item.id)) {
+        return `Duplicate touch bar item id: ${item.id}`;
+      }
       seen.add(item.id);
     }
     if (item.kind === "popover" || item.kind === "group") {
       const nested = ids(item.items, seen);
-      if (nested !== true) return nested;
+      if (nested !== true) {
+        return nested;
+      }
     }
   }
   return true;

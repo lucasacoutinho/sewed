@@ -1,9 +1,9 @@
 import { Schema } from "effect";
 import { Source as ImageSource } from "./Image.ts";
-import * as Menu from "./Menu.ts";
+import { PopupOptions, Selection } from "./Menu.ts";
 
-type MenuOptionsValue = Omit<Menu.PopupOptions, "position">;
-const menuOptions = Menu.PopupOptions.mapFields(({ items }) => ({ items }), {
+type MenuOptionsValue = Omit<PopupOptions, "position">;
+const menuOptions = PopupOptions.mapFields(({ items }) => ({ items }), {
   unsafePreserveChecks: true,
 });
 export const MenuOptions: Schema.Codec<MenuOptionsValue> = menuOptions;
@@ -27,7 +27,7 @@ export const Event = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("click") }),
   Schema.Struct({ kind: Schema.Literal("right-click") }),
   Schema.Struct({ kind: Schema.Literal("double-click") }),
-  Schema.Struct({ kind: Schema.Literal("menu-selection"), selection: Menu.Selection }),
+  Schema.Struct({ kind: Schema.Literal("menu-selection"), selection: Selection }),
   /** A middle click, on Windows. */
   Schema.Struct({ kind: Schema.Literal("middle-click") }),
   /** The pointer over the icon, on macOS and Windows; `mouse-down` and `mouse-up` are macOS only. */

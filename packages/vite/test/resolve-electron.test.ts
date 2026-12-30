@@ -9,13 +9,13 @@ import { resolveElectron, resolveElectrobun } from "../src/index.js";
 
 const vitePackageDir = fileURLToPath(new URL("..", import.meta.url));
 
-test("resolves the Electron binary this repository installs, from cwd's package.json", () => {
+void test("resolves the Electron binary this repository installs, from cwd's package.json", () => {
   const electron = resolveElectron({ cwd: vitePackageDir });
   assert.equal(isAbsolute(electron), true);
   assert.equal(existsSync(electron), true);
 });
 
-test("throws naming the directory when Electron cannot be resolved there", async () => {
+void test("throws naming the directory when Electron cannot be resolved there", async () => {
   const projectDir = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-resolve-electron-")));
   try {
     await writeFile(join(projectDir, "package.json"), '{"name":"fixture-app"}\n', "utf8");
@@ -28,7 +28,7 @@ test("throws naming the directory when Electron cannot be resolved there", async
   }
 });
 
-test("an explicit relative electronPath resolves against cwd", async () => {
+void test("an explicit relative electronPath resolves against cwd", async () => {
   const projectDir = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-resolve-electron-")));
   try {
     await writeFile(join(projectDir, "package.json"), '{"name":"fixture-app"}\n', "utf8");
@@ -41,7 +41,7 @@ test("an explicit relative electronPath resolves against cwd", async () => {
   }
 });
 
-test("resolveElectrobun resolves an explicit electrobunPath against cwd", async () => {
+void test("resolveElectrobun resolves an explicit electrobunPath against cwd", async () => {
   const projectDir = await realpath(
     await mkdtemp(join(tmpdir(), "sewed-vite-resolve-electrobun-")),
   );
@@ -55,7 +55,7 @@ test("resolveElectrobun resolves an explicit electrobunPath against cwd", async 
   }
 });
 
-test("resolveElectrobun reads string and object bin entries from electrobun/package.json", async () => {
+void test("resolveElectrobun reads string and object bin entries from electrobun/package.json", async () => {
   const projectDir = await realpath(
     await mkdtemp(join(tmpdir(), "sewed-vite-resolve-electrobun-bin-")),
   );
@@ -95,7 +95,7 @@ test("resolveElectrobun reads string and object bin entries from electrobun/pack
   }
 });
 
-test("resolveElectrobun falls back to PATH when electrobun is not installed", async () => {
+void test("resolveElectrobun falls back to PATH when electrobun is not installed", async () => {
   const projectDir = await realpath(
     await mkdtemp(join(tmpdir(), "sewed-vite-resolve-electrobun-missing-")),
   );

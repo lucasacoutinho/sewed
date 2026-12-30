@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import type { Declaration } from "./Binding.ts";
-import { type ClientContext, UtilityContext } from "./RuntimeContext.ts";
+import { UtilityContext } from "./RuntimeContext.ts";
+import type { ClientContext } from "./RuntimeContext.ts";
 import type { HandlerLayer } from "./internal/HandlerLayer.ts";
 import { ownerDefinitions } from "./internal/OwnerDefinitions.ts";
 
@@ -19,7 +20,7 @@ export interface Definition<Rpcs extends Rpc.Any, Keys extends string = never> {
 export interface Entry<Rpcs extends Rpc.Any, Keys extends string = never> {
   readonly url: URL;
   readonly protocol: RpcGroup.RpcGroup<Rpcs>;
-  readonly bindings: readonly Declaration<Keys>[];
+  readonly bindings: ReadonlyArray<Declaration<Keys>>;
 }
 
 export type DefinitionRpcs<D> = D extends Definition<infer Rpcs, infer _Keys> ? Rpcs : never;
@@ -34,15 +35,15 @@ export function define<Rpcs extends Rpc.Any, E>(
 export function define<Rpcs extends Rpc.Any, E, Keys extends string>(
   protocol: RpcGroup.RpcGroup<Rpcs>,
   handlers: HandlerLayer<Rpcs, E, UtilityContext | ClientContext>,
-  options: { readonly bindings: readonly Declaration<Keys>[] },
+  options: { readonly bindings: ReadonlyArray<Declaration<Keys>> },
 ): Definition<Rpcs, Keys>;
 export function define<Rpcs extends Rpc.Any, E, Keys extends string>(
   protocol: RpcGroup.RpcGroup<Rpcs>,
   handlers: HandlerLayer<Rpcs, E, UtilityContext | ClientContext>,
-  options: { readonly bindings: readonly Declaration<Keys>[] } = { bindings: [] },
-): Definition<Rpcs, Keys> {
+  options: { readonly bindings: ReadonlyArray<Declaration<Keys>> } = { bindings: [] },
+): Pick<Definition<Rpcs, Keys>, "protocol"> {
   // Registration establishes the opaque brand for this runtime and these binding keys.
-  return registry.define(protocol, handlers, options.bindings) as Definition<Rpcs, Keys>;
+  return registry.define(protocol, handlers, options.bindings);
 }
 
 export function entry<Rpcs extends Rpc.Any>(
@@ -52,7 +53,7 @@ export function entry<Rpcs extends Rpc.Any>(
 export function entry<Rpcs extends Rpc.Any, Keys extends string>(
   url: URL,
   protocol: RpcGroup.RpcGroup<Rpcs>,
-  options: { readonly bindings: readonly Declaration<Keys>[] },
+  options: { readonly bindings: ReadonlyArray<Declaration<Keys>> },
 ): Entry<Rpcs, Keys>;
 /** Types the entry from the utility module without importing it into main. */
 export function entry<Module extends { readonly default: unknown }>(
@@ -62,7 +63,7 @@ export function entry<Module extends { readonly default: unknown }>(
 export function entry<Rpcs extends Rpc.Any, Keys extends string>(
   url: URL,
   protocol: RpcGroup.RpcGroup<Rpcs>,
-  options: { readonly bindings: readonly Declaration<Keys>[] } = { bindings: [] },
+  options: { readonly bindings: ReadonlyArray<Declaration<Keys>> } = { bindings: [] },
 ): Entry<Rpcs, Keys> {
   return { url, protocol, bindings: options.bindings };
 }

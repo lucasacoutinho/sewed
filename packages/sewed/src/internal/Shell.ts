@@ -1,12 +1,18 @@
 import { shell } from "electron";
 import path from "node:path";
 import { Effect, Layer, Schema } from "effect";
-import * as Capability from "../Capability.ts";
+import { fromHandlers } from "../Capability.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as Shell from "../Shell.ts";
+import {
+  capability as shellCapability,
+  Grants as ShellGrants,
+  Shortcut as ShellShortcut,
+} from "../Shell.ts";
+import type { Options as ShellOptions } from "../Shell.ts";
 import { only } from "./Platform.ts";
-import * as ShellPolicy from "./ShellPolicy.ts";
+import { operations as shellPolicyOperations, handlers } from "./ShellPolicy.ts";
+import type { Core } from "./ShellPolicy.ts";
 
 export { Grants, OpenResult, Policy, Shortcut, capability, protocol } from "../Shell.ts";
 export type { Options } from "../Shell.ts";
@@ -24,7 +30,7 @@ const asynchronous = <A>(run: () => Promise<A>): Effect.Effect<A, SewedError, Ma
 
 // Electron only ever sees a URL the policy allowed and a path it resolved inside a configured root
 // or a live grant.
-const core: ShellPolicy.Core<MainContext> = {
+const core: Core<MainContext> = {
   openExternal: (href) => asynchronous(() => shell.openExternal(href)),
   openPath: (target) =>
     Effect.map(
@@ -50,27 +56,28 @@ const core: ShellPolicy.Core<MainContext> = {
  * of the containment rule.
  */
 export const native = (
-  options: Shell.Options,
-): Layer.Layer<typeof Shell.capability | Shell.Grants, SewedError, MainContext> =>
+  options: ShellOptions,
+): Layer.Layer<typeof shellCapability | ShellGrants, SewedError, MainContext> =>
   Layer.unwrap(
-    Effect.map(ShellPolicy.operations(options, core), ({ operations, allow }) =>
+    Effect.map(shellPolicyOperations(options, core), ({ operations, allow }) =>
       Layer.mergeAll(
-        Capability.fromHandlers(Shell.capability, ShellPolicy.handlers(operations)),
-        Layer.succeed(Shell.Grants, { allow }),
+        fromHandlers(shellCapability, handlers(operations)),
+        Layer.succeed(ShellGrants, { allow }),
       ),
     ),
   );
 
-const decodeShortcut = Schema.decodeUnknownSync(Shell.Shortcut);
+const decodeShortcut = Schema.decodeUnknownSync(ShellShortcut);
 const decodeMode = Schema.decodeUnknownSync(Schema.Literals(["create", "update", "replace"]));
 const shortcutPath = (target: string): Effect.Effect<string, SewedError> =>
   Effect.try({
     try: () => {
-      if (typeof target !== "string" || !path.isAbsolute(target) || !target.endsWith(".lnk"))
+      if (typeof target !== "string" || !path.isAbsolute(target) || !target.endsWith(".lnk")) {
         throw new SewedError({
           code: "Protocol",
           message: "A shortcut path must be absolute and end in .lnk",
         });
+      }
       return target;
     },
     catch: nativeError,
@@ -82,21 +89,23 @@ const shortcutPath = (target: string): Effect.Effect<string, SewedError> =>
  */
 export const readShortcutLink = (
   target: string,
-): Effect.Effect<Shell.Shortcut, SewedError, MainContext> =>
+): Effect.Effect<ShellShortcut, SewedError, MainContext> =>
   Effect.andThen(shortcutPath(target), (value) =>
     operation(() => {
       only(["win32"], "Shortcut links");
       const details = shell.readShortcutLink(value);
       return {
         target: details.target,
-        ...(details.cwd === undefined ? {} : { cwd: details.cwd }),
-        ...(details.args === undefined ? {} : { args: details.args }),
-        ...(details.description === undefined ? {} : { description: details.description }),
-        ...(details.icon === undefined ? {} : { icon: details.icon }),
-        ...(details.iconIndex === undefined ? {} : { iconIndex: details.iconIndex }),
-        ...(details.appUserModelId === undefined ? {} : { appUserModelId: details.appUserModelId }),
+        ...(details.cwd === undefined ? null : { cwd: details.cwd }),
+        ...(details.args === undefined ? null : { args: details.args }),
+        ...(details.description === undefined ? null : { description: details.description }),
+        ...(details.icon === undefined ? null : { icon: details.icon }),
+        ...(details.iconIndex === undefined ? null : { iconIndex: details.iconIndex }),
+        ...(details.appUserModelId === undefined
+          ? null
+          : { appUserModelId: details.appUserModelId }),
         ...(details.toastActivatorClsid === undefined
-          ? {}
+          ? null
           : { toastActivatorClsid: details.toastActivatorClsid }),
       };
     }),
@@ -105,7 +114,7 @@ export const readShortcutLink = (
 /** Creates, updates or replaces a Windows shortcut; `create` is the default. */
 export const writeShortcutLink = (
   target: string,
-  shortcut: Shell.Shortcut,
+  shortcut: ShellShortcut,
   mode: "create" | "update" | "replace" = "create",
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
@@ -118,7 +127,8 @@ export const writeShortcutLink = (
     ([value, details, operationMode]) =>
       operation(() => {
         only(["win32"], "Shortcut links");
-        if (!shell.writeShortcutLink(value, operationMode, { ...details }))
+        if (!shell.writeShortcutLink(value, operationMode, { ...details })) {
           throw new SewedError({ code: "Native", message: "Could not write the shortcut" });
+        }
       }),
   );

@@ -2,10 +2,16 @@ import path from "node:path";
 import { Context, Effect, Exit, Fiber, Schema, Scope } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { Handle as SessionHandle } from "./Session.ts";
-import * as Session from "./Session.ts";
+import { resolve as sessionResolve } from "./Session.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as Protocol from "../Protocol.ts";
+import { Privileges as ProtocolPrivileges, Route } from "../Protocol.ts";
+import type {
+  Scheme as ProtocolScheme,
+  SchemeDefinition as ProtocolSchemeDefinition,
+  Handler as ProtocolHandler,
+  WebHandler as ProtocolWebHandler,
+} from "../Protocol.ts";
 import { definition as schemeDefinition } from "./ProtocolStore.ts";
 import { nativeError } from "./NativeOperation.ts";
 
@@ -57,12 +63,14 @@ const privilegeKeys = new Set([
 ]);
 
 export const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
+  new SewedError({ code: "Protocol", message, ...(cause === undefined ? null : { cause }) });
 
 /** Validates a scheme's own declared shape; `ProtocolSchemes.ts`'s `registerSchemes` shares it. */
-export const validateScheme = (value: Protocol.Scheme): Protocol.SchemeDefinition => {
+export const validateScheme = (value: ProtocolScheme): ProtocolSchemeDefinition => {
   const details = schemeDefinition(value);
-  if (details === undefined) throw protocolError("Unknown protocol scheme definition");
+  if (details === undefined) {
+    throw protocolError("Unknown protocol scheme definition");
+  }
   if (!schemePattern.test(details.name) || details.name !== details.name.toLowerCase()) {
     throw protocolError(`Invalid protocol scheme name: ${details.name}`);
   }
@@ -70,12 +78,14 @@ export const validateScheme = (value: Protocol.Scheme): Protocol.SchemeDefinitio
     throw protocolError(`Reserved protocol scheme name: ${details.name}`);
   }
   for (const key of Object.keys(details.privileges)) {
-    if (!privilegeKeys.has(key)) throw protocolError(`Unsupported protocol privilege: ${key}`);
+    if (!privilegeKeys.has(key)) {
+      throw protocolError(`Unsupported protocol privilege: ${key}`);
+    }
   }
   if (details.privileges.codeCache === true && details.privileges.standard !== true) {
     throw protocolError("The codeCache privilege requires standard");
   }
-  const privileges = Protocol.Privileges.make(details.privileges);
+  const privileges = ProtocolPrivileges.make(details.privileges);
   return { name: details.name, privileges };
 };
 
@@ -103,7 +113,7 @@ const closeScope = (scope: Scope.Closeable): Promise<void> =>
 const serve = <E, R>(
   request: globalThis.Request,
   registrationContext: Context.Context<R | MainContext>,
-  handler: Protocol.Handler<E, R>,
+  handler: ProtocolHandler<E, R>,
   active: Set<ActiveRequest>,
   reportCleanupFailure: (cause: unknown) => void,
 ): Promise<globalThis.Response> => {
@@ -128,14 +138,18 @@ const serve = <E, R>(
     resolveResponse = undefined;
   };
   const cancelReader = (reason?: unknown): Promise<void> => {
-    if (reader === undefined) return Promise.resolve();
+    if (reader === undefined) {
+      return Promise.resolve();
+    }
     if (readerCancellation === undefined) {
       readerCancellation = Promise.resolve().then(() => reader?.cancel(reason));
     }
     return readerCancellation;
   };
   const close = (reason?: unknown): Promise<void> => {
-    if (closing !== undefined) return closing;
+    if (closing !== undefined) {
+      return closing;
+    }
     closing = (async () => {
       removeAbortListener?.();
       removeAbortListener = undefined;
@@ -146,19 +160,25 @@ const serve = <E, R>(
           : Promise.resolve().then(() =>
               Effect.runPromise(Fiber.interrupt(currentFiber).pipe(Effect.asVoid)),
             );
-      const failures: unknown[] = [];
+      const failures: Array<unknown> = [];
       try {
         const interruption = await Promise.allSettled([cancelReader(reason), interrupt]);
         for (const result of interruption) {
-          if (result.status === "rejected") failures.push(result.reason);
+          if (result.status === "rejected") {
+            failures.push(result.reason);
+          }
         }
         const scopeClose = await Promise.allSettled([closeScope(requestScope)]);
         for (const result of scopeClose) {
-          if (result.status === "rejected") failures.push(result.reason);
+          if (result.status === "rejected") {
+            failures.push(result.reason);
+          }
         }
       } finally {
         active.delete(resource);
-        if (resolveResponse) resolveResponseOnce(internalServerError());
+        if (resolveResponse) {
+          resolveResponseOnce(internalServerError());
+        }
       }
       if (failures.length > 0) {
         throw nativeError("Could not clean up protocol request", failures);
@@ -171,14 +191,16 @@ const serve = <E, R>(
   const observeClose = async (reason?: unknown): Promise<void> => {
     try {
       await close(reason);
-    } catch (cause) {
-      reportCleanupFailure(cause);
+    } catch (error) {
+      reportCleanupFailure(error);
     }
   };
   const cancelUnacceptedBody = async (body: ReadableStream<Uint8Array>): Promise<void> => {
     const result = await Promise.allSettled([Promise.resolve().then(() => body.cancel())]);
     for (const value of result) {
-      if (value.status === "rejected") reportCleanupFailure(value.reason);
+      if (value.status === "rejected") {
+        reportCleanupFailure(value.reason);
+      }
     }
   };
 
@@ -211,9 +233,9 @@ const serve = <E, R>(
             } else {
               controller.enqueue(next.value);
             }
-          } catch (cause) {
+          } catch (error) {
             controller.error(new Error("Protocol response body failed"));
-            await observeClose(cause);
+            await observeClose(error);
           }
         },
         async cancel(reason) {
@@ -231,8 +253,8 @@ const serve = <E, R>(
           headers: nativeResponse.headers,
         }),
       );
-    } catch (cause) {
-      reportCleanupFailure(nativeError("Could not convert protocol response", cause));
+    } catch (error) {
+      reportCleanupFailure(nativeError("Could not convert protocol response", error));
       await observeClose();
     }
   };
@@ -251,8 +273,11 @@ const serve = <E, R>(
       handler(requestValue).pipe(Scope.provide(requestScope)),
     );
     void Effect.runPromiseExit(Fiber.join(fiber)).then((exit) => {
-      if (exit._tag === "Success") void finish(exit.value);
-      else void observeClose();
+      if (exit._tag === "Success") {
+        void finish(exit.value);
+      } else {
+        void observeClose();
+      }
     });
   } catch {
     void observeClose();
@@ -264,25 +289,31 @@ const serve = <E, R>(
 // finishes reading. Only cancellation, failure or teardown should abort the request.
 const serveWeb = (
   request: globalThis.Request,
-  handler: Protocol.WebHandler,
+  handler: ProtocolWebHandler,
   active: Set<ActiveRequest>,
 ): Promise<globalThis.Response> => {
   const controller = new AbortController();
   let body: "Pending" | ReadableStreamDefaultReader<Uint8Array> | "Settled" = "Pending";
   const onNativeAbort = () => close(request.signal.reason);
   const settle = () => {
-    if (body === "Settled") return;
+    if (body === "Settled") {
+      return;
+    }
     body = "Settled";
     request.signal.removeEventListener("abort", onNativeAbort);
     active.delete(resource);
   };
   const close = (reason?: unknown) => {
-    if (body === "Settled") return;
+    if (body === "Settled") {
+      return;
+    }
     const reader = body;
     settle();
     controller.abort(reason);
     // Aborting an upstream fetch may already have errored its reader.
-    if (reader !== "Pending") void reader.cancel(reason).catch(() => {});
+    if (reader !== "Pending") {
+      void reader.cancel(reason).catch(() => {});
+    }
   };
   const resource: ActiveRequest = { close: (reason) => Promise.resolve(close(reason)) };
   active.add(resource);
@@ -346,12 +377,12 @@ const serveWeb = (
 };
 
 type Handler<E, R> =
-  | { readonly kind: "Web"; readonly run: Protocol.WebHandler }
-  | { readonly kind: "Effect"; readonly run: Protocol.Handler<E, R> };
+  | { readonly kind: "Web"; readonly run: ProtocolWebHandler }
+  | { readonly kind: "Effect"; readonly run: ProtocolHandler<E, R> };
 
 const register = <E, R>(
   session: SessionHandle,
-  value: Protocol.Scheme,
+  value: ProtocolScheme,
   handler: Handler<E, R>,
 ): Effect.Effect<void, SewedError, MainContext | R | Scope.Scope> =>
   Effect.gen(function* () {
@@ -364,7 +395,7 @@ const register = <E, R>(
           : protocolError("Could not validate protocol scheme", cause),
     });
     const nativeSession = yield* Effect.try({
-      try: () => Session.resolve(session),
+      try: () => sessionResolve(session),
       catch: (cause) => nativeError("Could not resolve protocol session", cause),
     });
     const context = yield* Effect.context<R | MainContext>();
@@ -379,9 +410,12 @@ const register = <E, R>(
           : nativeError("Could not clean up protocol request", cause);
     };
     const nativeHandler = (request: globalThis.Request) => {
-      if (active === "Closed") return Promise.resolve(internalServerError());
-      if (active.size >= maximumActiveRequests)
+      if (active === "Closed") {
+        return Promise.resolve(internalServerError());
+      }
+      if (active.size >= maximumActiveRequests) {
         return Promise.resolve(internalServiceUnavailable());
+      }
       return handler.kind === "Web"
         ? serveWeb(request, handler.run, active)
         : serve(request, context, handler.run, active, reportCleanupFailure);
@@ -395,18 +429,22 @@ const register = <E, R>(
       }),
       () =>
         Effect.promise(async () => {
-          if (active === "Closed") return;
+          if (active === "Closed") {
+            return;
+          }
           const pending = active;
           active = "Closed";
           let unhandleError: unknown;
           try {
             nativeSession.protocol.unhandle(details.name);
-          } catch (cause) {
-            unhandleError = cause;
+          } catch (error) {
+            unhandleError = error;
           }
           const requests = await Promise.allSettled([...pending].map((request) => request.close()));
           for (const result of requests) {
-            if (result.status === "rejected") reportCleanupFailure(result.reason);
+            if (result.status === "rejected") {
+              reportCleanupFailure(result.reason);
+            }
           }
           if (unhandleError !== undefined || cleanupFailureCount > 0) {
             throw nativeError(
@@ -422,19 +460,19 @@ const register = <E, R>(
 
 export const handleWeb = (
   session: SessionHandle,
-  value: Protocol.Scheme,
-  handler: Protocol.WebHandler,
+  value: ProtocolScheme,
+  handler: ProtocolWebHandler,
 ): Effect.Effect<void, SewedError, MainContext | Scope.Scope> =>
   register<never, never>(session, value, { kind: "Web", run: handler });
 
 export const handle = <E, R>(
   session: SessionHandle,
-  value: Protocol.Scheme,
-  handler: Protocol.Handler<E, R>,
+  value: ProtocolScheme,
+  handler: ProtocolHandler<E, R>,
 ): Effect.Effect<void, SewedError, MainContext | R | Scope.Scope> =>
   register(session, value, { kind: "Effect", run: handler });
 
-const decodeRoutes = Schema.decodeUnknownSync(Schema.NonEmptyArray(Protocol.Route));
+const decodeRoutes = Schema.decodeUnknownSync(Schema.NonEmptyArray(Route));
 
 /**
  * Serves a scheme from directories on disk with no handler: Chromium streams the files itself,
@@ -445,8 +483,8 @@ const decodeRoutes = Schema.decodeUnknownSync(Schema.NonEmptyArray(Protocol.Rout
  */
 export const serveFiles = (
   session: SessionHandle,
-  value: Protocol.Scheme,
-  routes: ReadonlyArray<Protocol.Route>,
+  value: ProtocolScheme,
+  routes: ReadonlyArray<Route>,
 ): Effect.Effect<void, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -454,15 +492,18 @@ export const serveFiles = (
       try: () => {
         const details = validateScheme(value);
         const decodedRoutes = decodeRoutes(routes);
-        for (const route of decodedRoutes)
-          if (!path.isAbsolute(route.root)) throw protocolError("A route's root must be absolute");
+        for (const route of decodedRoutes) {
+          if (!path.isAbsolute(route.root)) {
+            throw protocolError("A route's root must be absolute");
+          }
+        }
         return { name: details.name, routes: decodedRoutes };
       },
       catch: (cause) =>
         cause instanceof SewedError ? cause : protocolError("Invalid protocol routes", cause),
     });
     const nativeSession = yield* Effect.try({
-      try: () => Session.resolve(session),
+      try: () => sessionResolve(session),
       catch: (cause) => nativeError("Could not resolve protocol session", cause),
     });
     yield* Effect.acquireRelease(
@@ -471,18 +512,18 @@ export const serveFiles = (
           nativeSession.protocol.registerSource(settings.name, {
             routes: settings.routes.map(({ host, path: prefix, root, index, headers }) => ({
               ...(host === undefined && prefix === undefined
-                ? {}
+                ? null
                 : {
                     match: {
-                      ...(host === undefined ? {} : { host }),
-                      ...(prefix === undefined ? {} : { path: prefix }),
+                      ...(host === undefined ? null : { host }),
+                      ...(prefix === undefined ? null : { path: prefix }),
                     },
                   }),
               source: {
                 type: "directory",
                 root: path.resolve(root),
-                ...(index === undefined ? {} : { index }),
-                ...(headers === undefined ? {} : { headers: { ...headers } }),
+                ...(index === undefined ? null : { index }),
+                ...(headers === undefined ? null : { headers: { ...headers } }),
               },
             })),
           });

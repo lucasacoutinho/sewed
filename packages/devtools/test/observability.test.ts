@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Option, Stream } from "effect";
 import { Diagnostics } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { main } from "@sewed/core/testing";
 
-test("forwarded running spans include ownership before their stream ends", async () => {
+void test("forwarded running spans include ownership before their stream ends", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -30,7 +30,7 @@ test("forwarded running spans include ownership before their stream ends", async
   );
 });
 
-test(
+void test(
   "instrument emits bounded spans and a scoped timer-lateness sample",
   { timeout: 5000 },
   async () => {
@@ -55,7 +55,7 @@ test(
                 Effect.timeout(1000),
               );
               inside = yield* collector.snapshot;
-            }).pipe(Effect.provide([collector.layer, Testing.main])),
+            }).pipe(Effect.provide([collector.layer, main])),
           );
           yield* Effect.sleep(20);
           const after = yield* collector.snapshot;

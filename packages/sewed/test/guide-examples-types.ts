@@ -1,16 +1,7 @@
-import { Effect, Schema, Stream, SubscriptionRef } from "effect";
-import type { Scope } from "effect";
-import {
-  Certificate,
-  Decidables,
-  Decision,
-  MainContext,
-  Navigation,
-  Permission,
-  SewedError,
-  WebContents,
-  WebRequest,
-} from "@sewed/core";
+import { Effect, Schema, Stream } from "effect";
+import type { Scope, SubscriptionRef } from "effect";
+import type { MainContext, SewedError, WebContents, WebRequest } from "@sewed/core";
+import { Certificate, Decidables, Decision, Navigation, Permission } from "@sewed/core";
 import {
   App,
   BrowserWindow,
@@ -19,11 +10,9 @@ import {
   Gpu,
   Paths,
   Protocol,
-  Session,
-  View,
 } from "@sewed/core/main";
-import type { GuestView } from "@sewed/core/main";
-import * as Testing from "@sewed/core/testing";
+import type { GuestView, Session, View } from "@sewed/core/main";
+import { contents as testingContents, requests as testingRequests } from "@sewed/core/testing";
 
 /**
  * Guide examples are not type-checked where they are written. This file holds the **natural
@@ -41,7 +30,7 @@ declare const window: BrowserWindow.Handle;
 declare const guest: GuestView.Handle;
 declare const session: Session.Handle;
 declare const root: string;
-declare const join: (...parts: readonly string[]) => string;
+declare const join: (...parts: ReadonlyArray<string>) => string;
 declare const fingerprint: string;
 declare const traceId: string;
 declare const allowedOrigins: ReadonlySet<string>;
@@ -153,7 +142,7 @@ export const nativePolicyTesting: Effect.Effect<
   SewedError,
   MainContext | Scope.Scope
 > = Effect.gen(function* () {
-  const contents = Testing.contents({ of: "window" });
+  const contents = testingContents({ of: "window" });
   yield* allowDocs(contents);
   return yield* contents.resolve(Decidables.WebContents.Navigation, {
     url: "https://docs.example/start",
@@ -397,7 +386,7 @@ export const sessionUsbChooser: Program = Effect.gen(function* () {
   yield* session.decide(
     Decidables.Session.UsbDevice,
     Decision.async((incoming) => {
-      const scale = incoming.devices.find((device) => device.vendorId === 0x0922);
+      const scale = incoming.devices.find((device) => device.vendorId === 0x09_22);
       return Effect.succeed(
         incoming.origin === "https://scales.example" && scale !== undefined
           ? { kind: "select" as const, id: scale.deviceId }
@@ -450,7 +439,7 @@ export const testingGuideStandIn: Effect.Effect<
   SewedError,
   MainContext | Scope.Scope
 > = Effect.gen(function* () {
-  const requests = Testing.requests();
+  const requests = testingRequests();
   yield* blockTrackers(requests);
   return yield* requests.resolve(Decidables.Session.Request, request);
 });
@@ -460,7 +449,7 @@ export const testingGuideChain: Effect.Effect<
   Decision.ChainOutcome<WebRequest.RequestHeaders, WebRequest.RequestHeadersDecision>,
   never,
   never
-> = Testing.requests().resolveChain(Decidables.Session.RequestHeaders, {
+> = testingRequests().resolveChain(Decidables.Session.RequestHeaders, {
   id: 1,
   url: "https://api.example.com/v1",
   method: "GET",
@@ -473,8 +462,8 @@ export const testingGuideChain: Effect.Effect<
 // `observe`/`emit` are the third door, for the observation stages deciders never see.
 export const testingGuideObserveEmit: Effect.Effect<void, SewedError, MainContext | Scope.Scope> =
   Effect.gen(function* () {
-    const requests = Testing.requests();
-    const seen: WebRequest.Event[] = [];
+    const requests = testingRequests();
+    const seen: Array<WebRequest.Event> = [];
     const observed = yield* requests.observe({ urls: ["<all_urls>"] });
     yield* observed.pipe(
       Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
@@ -529,5 +518,5 @@ const Invented = Decision.decidable({
 Effect.gen(function* () {
   // A decidable outside the catalog type-checks and is refused at run time on this door, which is
   // what the model guide means by a stage `intercept` refusing one outright.
-  yield* Testing.requests().intercept(Invented, { urls: ["<all_urls>"] }, Decision.pass);
+  yield* testingRequests().intercept(Invented, { urls: ["<all_urls>"] }, Decision.pass);
 });

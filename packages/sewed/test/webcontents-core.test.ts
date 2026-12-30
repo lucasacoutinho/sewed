@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { WebContents } from "electron";
-import { Cause, Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
+import type { Exit, Scope } from "effect";
+import { Cause, Effect, Fiber, Schema, Stream } from "effect";
+import { WebContents as DecidablesWebContents } from "../src/Decidables.ts";
+import { sync } from "../src/Decision.ts";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
+import { main } from "../src/Testing.ts";
+import { make as registryMake } from "../src/internal/DecisionRegistry.ts";
 import { core } from "../src/internal/WebContentsCore.ts";
+import { contentsDouble } from "./electron-doubles.ts";
 
 /**
  * A fresh owner whose registry has no deciders installed, reports nothing blocked, and answers a
@@ -17,7 +18,7 @@ import { core } from "../src/internal/WebContentsCore.ts";
  * lookup, so a no-`rect` capture is exercisable under Node.
  */
 const freshOwner = () => ({
-  registry: Registry.make({ owner: "contents" }),
+  registry: registryMake({ owner: "contents" }),
   blocked: () => {},
   displayScaleFactor: () => 2,
   imageOf: () => {
@@ -36,9 +37,9 @@ class FakeContents extends EventEmitter {
   getZoomFactor = () => 1;
   isAudioMuted = () => false;
   isCurrentlyAudible = () => false;
-  historyEntries: { readonly url: string; readonly title: string }[] = [];
+  historyEntries: Array<{ readonly url: string; readonly title: string }> = [];
   historyIndex = 0;
-  goToIndexCalls: number[] = [];
+  goToIndexCalls: Array<number> = [];
   navigationHistory = {
     getAllEntries: () => this.historyEntries,
     getActiveIndex: () => this.historyIndex,
@@ -71,24 +72,24 @@ const finish = (contents: FakeContents) => {
 
 const settled = (done: () => boolean) =>
   Effect.gen(function* () {
-    for (let attempt = 0; attempt < 200 && !done(); attempt++) yield* Effect.sleep(5);
+    for (let attempt = 0; attempt < 200 && !done(); attempt++) {
+      yield* Effect.sleep(5);
+    }
     assert.ok(done(), "the observer did not settle in time");
   });
 
 const withCore = <A, E>(
   use: (
     contents: FakeContents,
-    states: () => readonly { readonly status: string; readonly url?: string }[],
+    states: () => ReadonlyArray<{ readonly status: string; readonly url?: string }>,
   ) => Effect.Effect<A, E, MainContext | Scope.Scope>,
 ) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const contents = new FakeContents();
-        // Test-only bridge: the core reads these members structurally.
-        const native = contents as unknown as WebContents;
-        const { contents: web } = yield* core(native, freshOwner());
-        const seen: { readonly status: string; readonly url?: string }[] = [];
+        const { contents: web } = yield* core(contentsDouble(contents), freshOwner());
+        const seen: Array<{ readonly status: string; readonly url?: string }> = [];
         yield* web.state.pipe(
           Stream.runForEach((state) => Effect.sync(() => seen.push(state))),
           Effect.forkScoped,
@@ -96,10 +97,10 @@ const withCore = <A, E>(
         yield* settled(() => seen.length >= 1);
         return yield* use(contents, () => seen);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 
-test("a load is ready once its own navigation has committed and finished", async () => {
+void test("a load is ready once its own navigation has committed and finished", async () => {
   await withCore((contents, states) =>
     Effect.gen(function* () {
       start(contents, "http://host/one");
@@ -118,7 +119,7 @@ test("a load is ready once its own navigation has committed and finished", async
   );
 });
 
-test("a stale document finishing after a newer navigation started does not mark it ready", async () => {
+void test("a stale document finishing after a newer navigation started does not mark it ready", async () => {
   await withCore((contents, states) =>
     Effect.gen(function* () {
       start(contents, "http://host/submit");
@@ -141,7 +142,7 @@ test("a stale document finishing after a newer navigation started does not mark 
   );
 });
 
-test("did-navigate keeps the committed generation's HTTP status for the ready it settles", async () => {
+void test("did-navigate keeps the committed generation's HTTP status for the ready it settles", async () => {
   await withCore((contents, states) =>
     Effect.gen(function* () {
       start(contents, "http://host/error");
@@ -158,7 +159,7 @@ test("did-navigate keeps the committed generation's HTTP status for the ready it
   );
 });
 
-test("a stale did-navigate cannot change the HTTP status a newer ready reports", async () => {
+void test("a stale did-navigate cannot change the HTTP status a newer ready reports", async () => {
   await withCore((contents, states) =>
     Effect.gen(function* () {
       // The first navigation commits with a server error, then a newer navigation supersedes it
@@ -182,15 +183,13 @@ test("a stale did-navigate cannot change the HTTP status a newer ready reports",
   );
 });
 
-test("console messages stream with their level, text, line, and source until the observer ends", async () => {
+void test("console messages stream with their level, text, line, and source until the observer ends", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const contents = new FakeContents();
-        // Test-only bridge: the core reads these members structurally.
-        const native = contents as unknown as WebContents;
-        const { contents: web } = yield* core(native, freshOwner());
-        const seen: unknown[] = [];
+        const { contents: web } = yield* core(contentsDouble(contents), freshOwner());
+        const seen: Array<unknown> = [];
         const observer = yield* web.console.pipe(
           Stream.runForEach((message) => Effect.sync(() => seen.push(message))),
           Effect.forkScoped,
@@ -209,12 +208,14 @@ test("console messages stream with their level, text, line, and source until the
         yield* Fiber.interrupt(observer);
         assert.equal(contents.listenerCount("console-message"), 0);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
 const errorOf = (exit: Exit.Exit<unknown, unknown>): SewedError | undefined => {
-  if (exit._tag !== "Failure") return undefined;
+  if (exit._tag !== "Failure") {
+    return undefined;
+  }
   const error = Cause.squash(exit.cause);
   return error instanceof SewedError ? error : undefined;
 };
@@ -229,15 +230,13 @@ const withContents = <A, E>(
     Effect.scoped(
       Effect.gen(function* () {
         const contents = new FakeContents();
-        // Test-only bridge: the core reads these members structurally.
-        const native = contents as unknown as WebContents;
-        const { contents: web } = yield* core(native, freshOwner());
+        const { contents: web } = yield* core(contentsDouble(contents), freshOwner());
         return yield* use(contents, web);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 
-test("terminate crashes the renderer, reports gone, and does not reload", async () => {
+void test("terminate crashes the renderer, reports gone, and does not reload", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
       let reloads = 0;
@@ -251,7 +250,7 @@ test("terminate crashes the renderer, reports gone, and does not reload", async 
           contents.emit("render-process-gone", {}, { reason: "killed", exitCode: 9 });
         },
       });
-      const seen: { readonly status: string }[] = [];
+      const seen: Array<{ readonly status: string }> = [];
       yield* web.state.pipe(
         Stream.runForEach((state) => Effect.sync(() => seen.push(state))),
         Effect.forkScoped,
@@ -265,7 +264,7 @@ test("terminate crashes the renderer, reports gone, and does not reload", async 
   );
 });
 
-test("capture answers the image's own pixel size and derives scale factor from the given rect's DIP width", async () => {
+void test("capture answers the image's own pixel size and derives scale factor from the given rect's DIP width", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
       // The fake renders at 2x the requested rect, the way a device-scale-factor-2 display would.
@@ -284,7 +283,7 @@ test("capture answers the image's own pixel size and derives scale factor from t
   );
 });
 
-test("capture with no rect derives scale factor from the owner, synchronously and under Node", async () => {
+void test("capture with no rect derives scale factor from the owner, synchronously and under Node", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
       Object.assign(contents, {
@@ -301,10 +300,10 @@ test("capture with no rect derives scale factor from the owner, synchronously an
   );
 });
 
-test("favicons replay the latest list and reset when a new document starts loading", async () => {
+void test("favicons replay the latest list and reset when a new document starts loading", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
-      const seen: (readonly string[])[] = [];
+      const seen: Array<ReadonlyArray<string>> = [];
       yield* web.favicons.pipe(
         Stream.runForEach((list) => Effect.sync(() => seen.push(list))),
         Effect.forkScoped,
@@ -322,10 +321,10 @@ test("favicons replay the latest list and reset when a new document starts loadi
   );
 });
 
-test("title mirrors page-title-updated whatever TitleUpdate answers, and resets when a new document starts loading", async () => {
+void test("title mirrors page-title-updated whatever TitleUpdate answers, and resets when a new document starts loading", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
-      const seen: string[] = [];
+      const seen: Array<string> = [];
       yield* web.title.pipe(
         Stream.runForEach((value) => Effect.sync(() => seen.push(value))),
         Effect.forkScoped,
@@ -338,8 +337,8 @@ test("title mirrors page-title-updated whatever TitleUpdate answers, and resets 
       contents.emit("page-title-updated", { preventDefault: () => {} }, "Kept title");
       yield* settled(() => seen.length >= 2);
       yield* web.decide(
-        Decidables.WebContents.TitleUpdate,
-        Decision.sync(() => "accept"),
+        DecidablesWebContents.TitleUpdate,
+        sync(() => "accept"),
       );
       contents.emit("page-title-updated", { preventDefault: () => {} }, "First title");
       yield* settled(() => seen.length >= 3);
@@ -353,10 +352,10 @@ test("title mirrors page-title-updated whatever TitleUpdate answers, and resets 
   );
 });
 
-test("current answers the same values the streams last published, read fresh rather than waited for", async () => {
+void test("current answers the same values the streams last published, read fresh rather than waited for", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
-      const seen: { readonly status: string }[] = [];
+      const seen: Array<{ readonly status: string }> = [];
       yield* web.state.pipe(
         Stream.runForEach((state) => Effect.sync(() => seen.push(state))),
         Effect.forkScoped,
@@ -369,8 +368,8 @@ test("current answers the same values the streams last published, read fresh rat
       // After the navigation settles, so neither is wiped by the reset a real one would trigger.
       contents.emit("page-favicon-updated", {}, ["https://host/icon.png"]);
       yield* web.decide(
-        Decidables.WebContents.TitleUpdate,
-        Decision.sync(() => "accept"),
+        DecidablesWebContents.TitleUpdate,
+        sync(() => "accept"),
       );
       contents.emit("page-title-updated", { preventDefault: () => {} }, "A title");
       const current = yield* web.current;
@@ -397,13 +396,13 @@ const withHistory = (contents: FakeContents) => {
   contents.historyIndex = 1;
 };
 
-test("back waits for the navigation it triggered to reach ready, and answers that state", async () => {
+void test("back waits for the navigation it triggered to reach ready, and answers that state", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
       withHistory(contents);
       yield* web.decide(
-        Decidables.WebContents.Navigation,
-        Decision.sync(() => "allow"),
+        DecidablesWebContents.Navigation,
+        sync(() => "allow"),
       );
       const fiber = yield* Effect.forkChild(web.back);
       yield* settled(() => contents.goToIndexCalls.length >= 1);
@@ -425,13 +424,13 @@ test("back waits for the navigation it triggered to reach ready, and answers tha
   );
 });
 
-test("back answers the failed state when the navigation it triggered fails to load", async () => {
+void test("back answers the failed state when the navigation it triggered fails to load", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
       withHistory(contents);
       yield* web.decide(
-        Decidables.WebContents.Navigation,
-        Decision.sync(() => "allow"),
+        DecidablesWebContents.Navigation,
+        sync(() => "allow"),
       );
       const fiber = yield* Effect.forkChild(web.back);
       yield* settled(() => contents.goToIndexCalls.length >= 1);
@@ -448,7 +447,7 @@ test("back answers the failed state when the navigation it triggered fails to lo
   );
 });
 
-test("back fails Protocol with reason history/no-entry when there is no entry to move to", async () => {
+void test("back fails Protocol with reason history/no-entry when there is no entry to move to", async () => {
   await withContents((_contents, web) =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(web.back);
@@ -459,7 +458,7 @@ test("back fails Protocol with reason history/no-entry when there is no entry to
   );
 });
 
-test("back fails Protocol with reason policy/denied when the target entry is outside the navigation policy", async () => {
+void test("back fails Protocol with reason policy/denied when the target entry is outside the navigation policy", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
       withHistory(contents);
@@ -473,13 +472,13 @@ test("back fails Protocol with reason policy/denied when the target entry is out
   );
 });
 
-test("go naming the entry already active answers its settled state at once, without calling goToIndex", async () => {
+void test("go naming the entry already active answers its settled state at once, without calling goToIndex", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
       withHistory(contents);
       yield* web.decide(
-        Decidables.WebContents.Navigation,
-        Decision.sync(() => "allow"),
+        DecidablesWebContents.Navigation,
+        sync(() => "allow"),
       );
       // Reach `ready` the ordinary way first, so the snapshot has a settled state to answer.
       start(contents, "http://host/two");
@@ -497,13 +496,13 @@ test("go naming the entry already active answers its settled state at once, with
   );
 });
 
-test("go naming the entry already active fails Protocol when nothing has settled there yet", async () => {
+void test("go naming the entry already active fails Protocol when nothing has settled there yet", async () => {
   await withContents((contents, web) =>
     Effect.gen(function* () {
       withHistory(contents);
       yield* web.decide(
-        Decidables.WebContents.Navigation,
-        Decision.sync(() => "allow"),
+        DecidablesWebContents.Navigation,
+        sync(() => "allow"),
       );
       // Never navigated: the snapshot is still its initial "idle", not ready or failed.
       const exit = yield* Effect.exit(web.go(contents.historyIndex));
@@ -515,7 +514,7 @@ test("go naming the entry already active fails Protocol when nothing has settled
   );
 });
 
-test("SewedError's reason decodes when given and is optional when absent", () => {
+void test("SewedError's reason decodes when given and is optional when absent", () => {
   const decode = Schema.decodeUnknownSync(SewedError);
   const withReason = decode({
     _tag: "SewedError",

@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { Deferred, Effect, Fiber, Stream } from "effect";
 import { Updater as UpdaterContract } from "../src/index.ts";
 import { Capability, NativeTheme, Updater } from "../src/desktop.ts";
-import * as Testing from "../src/Testing.ts";
+import { desktop } from "../src/Testing.ts";
 
-test("Updater URL helpers validate GitHub repos and feed URLs", () => {
+void test("Updater URL helpers validate GitHub repos and feed URLs", () => {
   assert.equal(
     UpdaterContract.githubReleaseBaseUrl({
       provider: "github",
@@ -40,9 +40,9 @@ test("Updater URL helpers validate GitHub repos and feed URLs", () => {
   );
 });
 
-test("Testing.desktop Updater drives check -> download -> onBeforeInstall -> install and capability RPC", async () => {
-  const memory = Testing.desktop({ appName: "updater-test", appVersion: "1.0.0" });
-  const events: string[] = [];
+void test("Testing.desktop Updater drives check -> download -> onBeforeInstall -> install and capability RPC", async () => {
+  const memory = desktop({ appName: "updater-test", appVersion: "1.0.0" });
+  const events: Array<string> = [];
 
   await Effect.runPromise(
     Effect.scoped(
@@ -99,8 +99,8 @@ test("Testing.desktop Updater drives check -> download -> onBeforeInstall -> ins
   );
 });
 
-test("Updater autoDownload transitions from available through downloading to downloaded", async () => {
-  const memory = Testing.desktop({ appName: "auto-dl-test", appVersion: "1.0.0" });
+void test("Updater autoDownload transitions from available through downloading to downloaded", async () => {
+  const memory = desktop({ appName: "auto-dl-test", appVersion: "1.0.0" });
 
   await Effect.runPromise(
     Effect.scoped(
@@ -132,8 +132,8 @@ test("Updater autoDownload transitions from available through downloading to dow
   );
 });
 
-test("Updater handles unsupported hosts, up-to-date checks, and invalid feeds", async () => {
-  const memory = Testing.desktop({ appName: "unsupported-test", appVersion: "1.0.0" });
+void test("Updater handles unsupported hosts, up-to-date checks, and invalid feeds", async () => {
+  const memory = desktop({ appName: "unsupported-test", appVersion: "1.0.0" });
 
   await Effect.runPromise(
     Effect.scoped(
@@ -176,8 +176,8 @@ test("Updater handles unsupported hosts, up-to-date checks, and invalid feeds", 
   );
 });
 
-test("Portable NativeTheme reads state, updates source, and streams changes on Testing.desktop", async () => {
-  const memory = Testing.desktop({ appName: "theme-test", darkColors: false });
+void test("Portable NativeTheme reads state, updates source, and streams changes on Testing.desktop", async () => {
+  const memory = desktop({ appName: "theme-test", darkColors: false });
 
   await Effect.runPromise(
     Effect.scoped(

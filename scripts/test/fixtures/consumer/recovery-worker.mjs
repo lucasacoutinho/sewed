@@ -1,9 +1,9 @@
 import { Deferred, Effect, Layer } from "effect";
-import * as Worker from "@sewed/core/worker";
+import { define as workerDefine } from "@sewed/core/worker";
 import { Rejected, RecoveryProtocol } from "./recovery-protocol.ts";
 import { SewedError } from "@sewed/core";
 
-export default Worker.define(RecoveryProtocol, (implement) =>
+export default workerDefine(RecoveryProtocol, (implement) =>
   Layer.unwrap(
     Effect.gen(function* () {
       /** @type {Deferred.Deferred<number>} */
@@ -16,9 +16,12 @@ export default Worker.define(RecoveryProtocol, (implement) =>
             : Effect.gen(function* () {
                 saved++;
                 yield* Deferred.succeed(committed, saved);
-                if (value === "hold-after-save") return yield* Effect.never;
-                if (value === "closed-after-save")
+                if (value === "hold-after-save") {
+                  return yield* Effect.never;
+                }
+                if (value === "closed-after-save") {
                   return yield* new SewedError({ code: "Closed", message: "Storage closed" });
+                }
                 return saved;
               }),
         committed: () => Deferred.await(committed),

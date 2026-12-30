@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Capability from "./Capability.ts";
+import { define as capabilityDefine } from "./Capability.ts";
 import { SewedError } from "./SewedError.ts";
-import * as UrlRule from "./UrlRule.ts";
+import { Origin } from "./UrlRule.ts";
 
 export const SameSite = Schema.Literals(["unspecified", "no_restriction", "lax", "strict"]);
 export type SameSite = typeof SameSite.Type;
@@ -61,7 +61,7 @@ export const Change = Schema.Struct({ cookie: Cookie, cause: Cause, removed: Sch
 export type Change = typeof Change.Type;
 
 /** Origins this capability may read, write, and observe cookies for; nothing else is reachable. */
-export const Policy = Schema.Array(UrlRule.Origin);
+export const Policy = Schema.Array(Origin);
 export type Policy = typeof Policy.Type;
 
 export const protocol = RpcGroup.make(
@@ -81,4 +81,4 @@ export const protocol = RpcGroup.make(
  * the origin policy for one acquired session, `Capability.client` reaches it from a document, and
  * `Testing.Cookies.memory` stands in for tests.
  */
-export const capability = Capability.define("cookies", protocol);
+export const capability = capabilityDefine("cookies", protocol);

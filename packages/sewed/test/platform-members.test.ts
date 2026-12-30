@@ -12,12 +12,12 @@ import {
 } from "@sewed/core";
 import { SewedError } from "../src/SewedError.ts";
 import { only } from "../src/internal/Platform.ts";
-import * as SeenCertificates from "../src/internal/SeenCertificates.ts";
+import { remember, find } from "../src/internal/SeenCertificates.ts";
 
 const accepts = <A, I>(schema: Schema.Codec<A, I>, value: unknown) =>
   Schema.decodeUnknownExit(schema)(value)._tag === "Success";
 
-test("a platform guard passes on a named platform and fails Native elsewhere", () => {
+void test("a platform guard passes on a named platform and fails Native elsewhere", () => {
   const current =
     process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux";
   only([current], "This member");
@@ -31,19 +31,45 @@ test("a platform guard passes on a named platform and fails Native elsewhere", (
   );
 });
 
-test("recently presented certificates are found by fingerprint, oldest out first", () => {
-  const certificate = (fingerprint: string) => ({ fingerprint }) as Electron.Certificate;
-  SeenCertificates.remember(certificate("first"));
-  for (let index = 0; index < 63; index++) SeenCertificates.remember(certificate(`c${index}`));
-  assert.equal(SeenCertificates.find("first")?.fingerprint, "first");
-  SeenCertificates.remember(certificate("first"));
-  SeenCertificates.remember(certificate("one-more"));
-  assert.equal(SeenCertificates.find("first")?.fingerprint, "first", "seen again, so kept");
-  assert.equal(SeenCertificates.find("c0"), undefined, "the oldest was dropped");
-  assert.equal(SeenCertificates.find("unknown"), undefined);
+const certificate = (fingerprint: string): Electron.Certificate => {
+  const principal = {
+    commonName: "example.com",
+    country: "",
+    locality: "",
+    organizations: [],
+    organizationUnits: [],
+    state: "",
+  };
+  return {
+    fingerprint,
+    data: "",
+    serialNumber: fingerprint,
+    issuer: principal,
+    issuerName: principal.commonName,
+    get issuerCert() {
+      return this;
+    },
+    subject: principal,
+    subjectName: principal.commonName,
+    validStart: 0,
+    validExpiry: 1,
+  };
+};
+
+void test("recently presented certificates are found by fingerprint, oldest out first", () => {
+  remember(certificate("first"));
+  for (let index = 0; index < 63; index++) {
+    remember(certificate(`c${index}`));
+  }
+  assert.equal(find("first")?.fingerprint, "first");
+  remember(certificate("first"));
+  remember(certificate("one-more"));
+  assert.equal(find("first")?.fingerprint, "first", "seen again, so kept");
+  assert.equal(find("c0"), undefined, "the oldest was dropped");
+  assert.equal(find("unknown"), undefined);
 });
 
-test("window platform schemas keep Electron's closed sets", () => {
+void test("window platform schemas keep Electron's closed sets", () => {
   assert.ok(accepts(WindowControls.Vibrancy, "sidebar"));
   assert.ok(accepts(WindowControls.Vibrancy, null));
   assert.ok(!accepts(WindowControls.Vibrancy, "glass"));
@@ -67,21 +93,23 @@ test("window platform schemas keep Electron's closed sets", () => {
     { kind: "new-window-for-tab" },
     { kind: "session-end", reasons: ["shutdown"] },
     { kind: "persisted-state-restored" },
-  ])
+  ]) {
     assert.ok(accepts(WindowControls.Event, event), event.kind);
+  }
   assert.ok(!accepts(WindowControls.Event, { kind: "will-move" }), "a move names its bounds");
   assert.equal(Decidables.Window.SessionEnd.fallback, "allow");
 });
 
-test("tray, notification, activity, defaults and shortcut schemas", () => {
+void test("tray, notification, activity, defaults and shortcut schemas", () => {
   for (const event of [
     { kind: "middle-click" },
     { kind: "mouse-move", x: 1, y: 2 },
     { kind: "balloon-click" },
     { kind: "drop-files", files: ["/tmp/a"] },
     { kind: "drop-text", text: "hello" },
-  ])
+  ]) {
     assert.ok(accepts(Tray.Event, event), event.kind);
+  }
   assert.ok(!accepts(Tray.Event, { kind: "mouse-move" }));
   assert.ok(accepts(Tray.Balloon, { title: "Done", content: "Saved", iconType: "info" }));
   assert.ok(!accepts(Tray.Balloon, { title: "Done" }));
@@ -94,11 +122,11 @@ test("tray, notification, activity, defaults and shortcut schemas", () => {
   assert.ok(accepts(SystemPreferences.Defaults, { theme: "dark", count: 2, on: true }));
   assert.ok(!accepts(SystemPreferences.Defaults, { nested: { a: 1 } }));
   assert.ok(accepts(SystemPreferences.NotificationCenter, "workspace"));
-  assert.ok(accepts(Shell.Shortcut, { target: "C:\\App\\app.exe", args: "--flag" }));
+  assert.ok(accepts(Shell.Shortcut, { target: String.raw`C:\App\app.exe`, args: "--flag" }));
   assert.ok(!accepts(Shell.Shortcut, { args: "--flag" }));
 });
 
-test("a user default carries the type it is stored as, and a value of another type is refused", () => {
+void test("a user default carries the type it is stored as, and a value of another type is refused", () => {
   const decode = Schema.decodeUnknownSync(SystemPreferences.UserDefault);
   for (const entry of [
     { type: "string", value: "dark" },
@@ -108,14 +136,16 @@ test("a user default carries the type it is stored as, and a value of another ty
     { type: "double", value: 1.5 },
     { type: "array", value: [1, "two"] },
     { type: "dictionary", value: { a: 1 } },
-  ])
+  ]) {
     assert.deepEqual(decode(entry), entry);
+  }
   for (const entry of [
     { type: "integer", value: 1.5 },
     { type: "boolean", value: "yes" },
     { type: "string", value: 1 },
     { type: "dictionary", value: [1] },
     { type: "date", value: "now" },
-  ])
+  ]) {
     assert.throws(() => decode(entry));
+  }
 });

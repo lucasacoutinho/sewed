@@ -65,7 +65,7 @@ try {
     "electron-main.mjs",
     "electron-protocol.mjs",
     "electron-renderer.mjs",
-    "electron-raw.cjs",
+    "electron-raw.mjs",
   ]);
   run(process.execPath, ["--random-seed=42", "consumer.mjs"]);
   run(join(root, "node_modules", ".bin", "esbuild"), [
@@ -74,6 +74,15 @@ try {
     "--platform=browser",
     "--format=esm",
     "--outfile=electron-renderer.js",
+  ]);
+  // The sandbox injects a limited CommonJS loader for Electron preloads.
+  run(join(root, "node_modules", ".bin", "esbuild"), [
+    "electron-raw.mjs",
+    "--bundle",
+    "--platform=node",
+    "--format=cjs",
+    "--external:electron",
+    "--outfile=electron-raw.cjs",
   ]);
   run(join(root, "node_modules", ".bin", "electron"), [
     "--js-flags=--random-seed=42",

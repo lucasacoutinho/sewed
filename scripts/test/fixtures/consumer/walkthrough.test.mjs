@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { threadId } from "node:worker_threads";
-import { Cause, Deferred, Effect, Fiber, Stream } from "effect";
+import { Cause, Deferred, Effect, Fiber, Schema, Stream } from "effect";
 import { Binding, SewedError } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { Worker, main } from "@sewed/core/testing";
 import { Clock } from "../dist/shared/bindings.js";
 import { ClockProtocol } from "../dist/shared/contracts.js";
 import { attempt } from "../src/shared/attempt.ts";
 import { Documents, Encoding, Rejected, RecoveryProtocol } from "./recovery-protocol.ts";
 
-const recoveryEntry = Testing.Worker.entry(
+const recoveryEntry = Worker.entry(
   new URL("./recovery-worker.mjs", import.meta.url),
   RecoveryProtocol,
   { bindings: [] },
@@ -23,12 +23,12 @@ const encoding = Effect.gen(function* () {
   return { entered, release, finalized };
 });
 
-test("the application guide runs its clock in an actual scoped worker", async () => {
+void test("the application guide runs its clock in an actual scoped worker", async () => {
   const owner = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const owner = yield* Testing.Worker.spawn(
-          Testing.Worker.entry(new URL("../dist/worker/clock.js", import.meta.url), ClockProtocol, {
+        const owner = yield* Worker.spawn(
+          Worker.entry(new URL("../dist/worker/clock.js", import.meta.url), ClockProtocol, {
             bindings: [],
           }),
         );
@@ -45,17 +45,17 @@ test("the application guide runs its clock in an actual scoped worker", async ()
         }).pipe(Effect.provide(Binding.layer([Binding.to(Clock, owner)])));
         return owner;
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
-  assert.equal(await Effect.runPromise(owner.awaitExit.pipe(Effect.provide(Testing.main))), 0);
+  assert.equal(await Effect.runPromise(owner.awaitExit.pipe(Effect.provide(main))), 0);
 });
 
-test("uncertain delivery does not replay a mutation that already committed", async () => {
+void test("uncertain delivery does not replay a mutation that already committed", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const gates = yield* encoding;
-        const owner = yield* Testing.Worker.spawn(recoveryEntry);
+        const owner = yield* Worker.spawn(recoveryEntry);
         yield* Effect.gen(function* () {
           const documents = yield* Documents();
           const pending = yield* attempt(documents.save({ value: "hold-after-save" })).pipe(
@@ -76,16 +76,16 @@ test("uncertain delivery does not replay a mutation that already committed", asy
           Effect.provide(Binding.layer([Binding.to(Documents, owner)])),
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("owner exit finalizes suspended caller encoding without fabricating a delivery guarantee", async () => {
+void test("owner exit finalizes suspended caller encoding without fabricating a delivery guarantee", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const gates = yield* encoding;
-        const owner = yield* Testing.Worker.spawn(recoveryEntry);
+        const owner = yield* Worker.spawn(recoveryEntry);
         yield* Effect.gen(function* () {
           const documents = yield* Documents();
           const pending = yield* attempt(documents.save({ value: "hold-encode" })).pipe(
@@ -96,8 +96,7 @@ test("owner exit finalizes suspended caller encoding without fabricating a deliv
           yield* owner.shutdown;
           assert.equal(yield* owner.awaitExit, 0);
           const error = yield* Effect.flip(Fiber.join(pending));
-          assert.ok(error instanceof SewedError);
-          assert.equal(error.code, "Closed");
+          assert.ok(SewedError.isCode("Closed")(error));
           assert.equal(error.reason, undefined);
           yield* Deferred.await(gates.finalized);
         }).pipe(
@@ -105,20 +104,21 @@ test("owner exit finalizes suspended caller encoding without fabricating a deliv
           Effect.provide(Binding.layer([Binding.to(Documents, owner)])),
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("a domain refusal remains typed and leaves the owner usable", async () => {
+void test("a domain refusal remains typed and leaves the owner usable", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const gates = yield* encoding;
-        const owner = yield* Testing.Worker.spawn(recoveryEntry);
+        const owner = yield* Worker.spawn(recoveryEntry);
         yield* Effect.gen(function* () {
           const documents = yield* Documents();
           const error = yield* Effect.flip(attempt(documents.save({ value: "reject" })));
-          assert.ok(error instanceof Rejected);
+          assert.ok(Schema.is(Rejected)(error));
+          assert.equal(error.message, "Document is locked");
           assert.equal(yield* documents.count(), 0);
           const outcome = yield* attempt(documents.save({ value: "accepted" }));
           assert.deepEqual(outcome, { status: "success", value: 1 });
@@ -128,21 +128,20 @@ test("a domain refusal remains typed and leaves the owner usable", async () => {
           Effect.provide(Binding.layer([Binding.to(Documents, owner)])),
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("Closed without a transport guarantee cannot hide a committed side effect", async () => {
+void test("Closed without a transport guarantee cannot hide a committed side effect", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const gates = yield* encoding;
-        const owner = yield* Testing.Worker.spawn(recoveryEntry);
+        const owner = yield* Worker.spawn(recoveryEntry);
         yield* Effect.gen(function* () {
           const documents = yield* Documents();
           const error = yield* Effect.flip(attempt(documents.save({ value: "closed-after-save" })));
-          assert.ok(error instanceof SewedError);
-          assert.equal(error.code, "Closed");
+          assert.ok(SewedError.isCode("Closed")(error));
           assert.equal(error.reason, undefined);
           assert.equal(yield* documents.count(), 1);
         }).pipe(
@@ -150,11 +149,11 @@ test("Closed without a transport guarantee cannot hide a committed side effect",
           Effect.provide(Binding.layer([Binding.to(Documents, owner)])),
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("recovery preserves interruption and waits for scoped cleanup", async () => {
+void test("recovery preserves interruption and waits for scoped cleanup", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -177,7 +176,9 @@ test("recovery preserves interruption and waits for scoped cleanup", async () =>
         yield* Fiber.interrupt(pending);
         const exit = yield* Fiber.await(pending);
         assert.equal(exit._tag, "Failure");
-        if (exit._tag === "Failure") assert.ok(Cause.hasInterrupts(exit.cause));
+        if (exit._tag === "Failure") {
+          assert.ok(Cause.hasInterrupts(exit.cause));
+        }
         assert.equal(acquired, 1);
         assert.equal(released, 1);
       }),
@@ -185,7 +186,7 @@ test("recovery preserves interruption and waits for scoped cleanup", async () =>
   );
 });
 
-test("recovery does not turn a defect into a delivery outcome", async () => {
+void test("recovery does not turn a defect into a delivery outcome", async () => {
   const defect = new Error("unrecoverable");
   let acquired = 0;
   let released = 0;

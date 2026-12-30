@@ -1,14 +1,9 @@
-import { Context, Effect, Scope, Stream } from "effect";
-import {
-  Decidables,
-  Decision,
-  Launch,
-  MainContext,
-  RendererContext,
-  WorkerContext,
-} from "@sewed/core";
-import { App, BrowserWindow } from "@sewed/core/main";
-import type { SewedError } from "@sewed/core";
+import type { Scope } from "effect";
+import { Context, Effect, Stream } from "effect";
+import { Decidables, Decision } from "@sewed/core";
+import type { BrowserWindow } from "@sewed/core/main";
+import { App } from "@sewed/core/main";
+import type { SewedError, Launch, MainContext, RendererContext, WorkerContext } from "@sewed/core";
 
 class Documents extends Context.Service<Documents, { readonly saved: boolean }>()(
   "lifecycle/Documents",
@@ -50,10 +45,8 @@ const wrongOwnerOnWindow = (window: BrowserWindow.Handle) =>
     Decision.async(() => Effect.succeed("deny")),
   );
 void wrongOwnerOnWindow;
-const missingWindowGuard = (window: BrowserWindow.Handle) =>
-  // @ts-expect-error guardClose is gone; a window's close decision goes through decide.
-  window.guardClose(Effect.map(Documents, ({ saved }) => saved));
-void missingWindowGuard;
+// @ts-expect-error guardClose is gone; a window's close decision goes through decide.
+export type MissingWindowGuard = BrowserWindow.Handle["guardClose"];
 // @ts-expect-error Main operations cannot be executed with only renderer capabilities.
 const renderer: Effect.Effect<void, SewedError, RendererContext | Scope.Scope> = App.decide(
   Decidables.App.Quit,
@@ -93,9 +86,8 @@ const quiet: Effect.Effect<void, SewedError, MainContext | Scope.Scope> = Effect
   );
 }).pipe(Effect.catchTag("SecondaryInstance", () => App.quit));
 // Later launches carry the forwarded arguments and data, with no kind: they are all second instances.
-const later: Stream.Stream<Launch.SecondInstance, SewedError> = Effect.runSync(
-  Effect.succeed(undefined as unknown as App.Instance),
-).launches;
+declare const instance: App.Instance;
+const later: Stream.Stream<Launch.SecondInstance, SewedError> = instance.launches;
 // @ts-expect-error instance data is a JSON object; a function cannot be forwarded to another process.
 App.claimInstance({ data: { callback: () => {} } });
 // @ts-expect-error `singleInstance` is no longer an App.run option; claim the instance in the program.
@@ -122,7 +114,7 @@ App.exit("0");
 
 // App.preferredSystemLanguages is a plain synchronous accessor, not an Effect: it is meant to run
 // as an input to a declaration thunk, before any Effect runs and before Electron is ready.
-const languages: readonly string[] = App.preferredSystemLanguages();
+const languages: ReadonlyArray<string> = App.preferredSystemLanguages();
 void languages;
 // TypeScript reports a generator's yield* mismatch against the whole function literal, not the
 // offending statement inside it -- confirmed by stripping this directive and reading the error: it
@@ -181,7 +173,6 @@ App.terminate("0");
 // So the directive sits on the `yield*` line here, unlike the placement above.
 const terminateNotAnEffect = Effect.gen(function* () {
   // @ts-expect-error App.terminate() returns never, not an Effect to yield*.
-  const value = yield* App.terminate(0);
-  return value;
+  yield* App.terminate(0);
 });
 void terminateNotAnEffect;

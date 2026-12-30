@@ -1,6 +1,7 @@
 import type { MessageEvent, MessagePortMain } from "electron";
 import { scopedConnection } from "../Runtime.ts";
 import { SewedError } from "../SewedError.ts";
+import { isObject } from "effect/Predicate";
 import type { Connection } from "./Transport.ts";
 
 /** The MessagePortMain surface shared by main and an Electron utility child. */
@@ -8,9 +9,6 @@ export type ElectronPortLike = Pick<
   MessagePortMain,
   "on" | "off" | "once" | "postMessage" | "close" | "start"
 >;
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
 
 export const isElectronPort = (value: unknown): value is ElectronPortLike =>
   isObject(value) &&
@@ -28,13 +26,17 @@ export const electronPort = (port: ElectronPortLike): Connection => {
   });
   return {
     send(message) {
-      if (closed) throw new SewedError({ code: "Closed", message: "Owner port is closed" });
+      if (closed) {
+        throw new SewedError({ code: "Closed", message: "Owner port is closed" });
+      }
       port.postMessage(message);
     },
     subscribe(receive, close) {
       let settled = false;
       const onClose = () => {
-        if (settled) return;
+        if (settled) {
+          return;
+        }
         settled = true;
         close(new SewedError({ code: "Closed", message: "Owner disconnected" }));
       };
@@ -43,29 +45,31 @@ export const electronPort = (port: ElectronPortLike): Connection => {
       const onMessage = (event: MessageEvent) => {
         try {
           receive(event.data);
-        } catch (cause) {
+        } catch (error) {
           close(
             new SewedError({
               code: "Protocol",
               message: "Owner message could not be handled",
-              cause,
+              cause: error,
             }),
           );
         }
       };
-      if (closed) onClose();
+      if (closed) {
+        onClose();
+      }
       try {
         port.on("message", onMessage);
         port.on("close", onClose);
         port.start();
-      } catch (cause) {
+      } catch (error) {
         port.off("message", onMessage);
         port.off("close", onClose);
         onClose();
         throw new SewedError({
           code: "Protocol",
           message: "Owner message port could not start",
-          cause,
+          cause: error,
         });
       }
       return () => {
@@ -74,7 +78,9 @@ export const electronPort = (port: ElectronPortLike): Connection => {
       };
     },
     close() {
-      if (closed) return;
+      if (closed) {
+        return;
+      }
       closed = true;
       try {
         port.close();
@@ -94,7 +100,7 @@ export const connectElectronPort = (
     try {
       transfer(channel.port2);
       return electronPort(channel.port1);
-    } catch (cause) {
+    } catch (error) {
       try {
         channel.port1.close();
       } catch {
@@ -105,6 +111,6 @@ export const connectElectronPort = (
       } catch {
         // Preserve the transfer failure.
       }
-      throw cause;
+      throw error;
     }
   });

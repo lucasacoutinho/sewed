@@ -5,8 +5,16 @@ import type { View as NativeView } from "electron";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { MainContext, mainIdentity } from "../src/RuntimeContext.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
-import * as View from "../src/internal/View.ts";
+import { main } from "../src/Testing.ts";
+import {
+  lifecycle,
+  viewIdentity,
+  register as viewRegister,
+  makeParent,
+  fromNative,
+  makeRoot,
+} from "../src/internal/View.ts";
+import type { Attachable, ParentState } from "../src/internal/View.ts";
 
 /**
  * A structural stand-in for Electron's `View`, minimal enough for `internal/View.ts`'s attach,
@@ -14,18 +22,22 @@ import * as View from "../src/internal/View.ts";
  * `View.children` array `.artifacts/probe-wave-5/children-order.mjs` reads: `addChildView` moves
  * an already-present child to the end (the topmost slot) rather than appending a duplicate.
  */
-class FakeNativeView extends EventEmitter {
+class FakeNativeView extends EventEmitter implements NativeView {
   bounds = { x: 0, y: 0, width: 0, height: 0 };
   visible = false;
-  children: FakeNativeView[] = [];
-  addChildView(child: FakeNativeView) {
+  children: Array<NativeView> = [];
+  addChildView(child: NativeView) {
     const index = this.children.indexOf(child);
-    if (index !== -1) this.children.splice(index, 1);
+    if (index !== -1) {
+      this.children.splice(index, 1);
+    }
     this.children.push(child);
   }
-  removeChildView(child: FakeNativeView) {
+  removeChildView(child: NativeView) {
     const index = this.children.indexOf(child);
-    if (index !== -1) this.children.splice(index, 1);
+    if (index !== -1) {
+      this.children.splice(index, 1);
+    }
   }
   getBounds() {
     return this.bounds;
@@ -39,6 +51,8 @@ class FakeNativeView extends EventEmitter {
   setVisible(visible: boolean) {
     this.visible = visible;
   }
+  setBackgroundBlur() {}
+  setLayout() {}
   setBackgroundColor() {}
   setBorderRadius() {}
 }
@@ -46,26 +60,26 @@ class FakeNativeView extends EventEmitter {
 /** What `View.make` would have registered, over a fake native view instead of a real one. */
 const registerFake = (nativeView: FakeNativeView, finalizer: Effect.Effect<void> = Effect.void) =>
   Effect.gen(function* () {
-    const base = yield* View.lifecycle(nativeView as unknown as NativeView, () => false);
+    const base = yield* lifecycle(nativeView, () => false);
     yield* Scope.addFinalizer(base.lifetime, finalizer);
-    const handle: View.Attachable = { [View.viewIdentity]: true, id: base.id };
-    View.register(handle, base.state);
+    const handle: Attachable = { [viewIdentity]: true, id: base.id };
+    viewRegister(handle, base.state);
     return handle;
   });
 
 const run = <A>(effect: Effect.Effect<A, unknown, MainContext | Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(Testing.main)));
+  Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(main)));
 
 const bounds = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 
-test("attachment.current answers bounds and visible fresh, after setBounds and setVisible", async () => {
+void test("attachment.current answers bounds and visible fresh, after setBounds and setVisible", async () => {
   const parent = new FakeNativeView();
   const child = new FakeNativeView();
   await run(
     Effect.gen(function* () {
       const handle = yield* registerFake(child);
-      const parents = View.makeParent({
-        view: () => parent as unknown as NativeView,
+      const parents = makeParent({
+        view: () => parent,
         state: () => "open",
       });
       const attachment = yield* parents.attach(handle, {
@@ -80,15 +94,15 @@ test("attachment.current answers bounds and visible fresh, after setBounds and s
   );
 });
 
-test("raise moves this attachment to the top of the parent's children, over any number of siblings", async () => {
+void test("raise moves this attachment to the top of the parent's children, over any number of siblings", async () => {
   const parent = new FakeNativeView();
   const a = new FakeNativeView();
   const b = new FakeNativeView();
   const c = new FakeNativeView();
   await run(
     Effect.gen(function* () {
-      const parents = View.makeParent({
-        view: () => parent as unknown as NativeView,
+      const parents = makeParent({
+        view: () => parent,
         state: () => "open",
       });
       const handleA = yield* registerFake(a);
@@ -116,7 +130,7 @@ test("raise moves this attachment to the top of the parent's children, over any 
   );
 });
 
-test("Effect.runSync completes setBounds, setVisible, raise, and detach: they are synchronous underneath", () => {
+void test("Effect.runSync completes setBounds, setVisible, raise, and detach: they are synchronous underneath", () => {
   const parent = new FakeNativeView();
   const child = new FakeNativeView();
   const context = Context.make(MainContext, mainIdentity);
@@ -130,8 +144,8 @@ test("Effect.runSync completes setBounds, setVisible, raise, and detach: they ar
     runSync(effect.pipe(Effect.provideService(Scope.Scope, scope)));
 
   const handle = withScope(registerFake(child));
-  const parents = View.makeParent({
-    view: () => parent as unknown as NativeView,
+  const parents = makeParent({
+    view: () => parent,
     state: () => "open",
   });
   const attachment = withScope(parents.attach(handle, { bounds: bounds(0, 0, 1, 1) }));
@@ -147,15 +161,13 @@ test("Effect.runSync completes setBounds, setVisible, raise, and detach: they ar
   runSync(Scope.close(scope, Exit.void));
 });
 
-test("a closing container rejects new children while an existing child's finalizer waits", async () => {
+void test("a closing container rejects new children while an existing child's finalizer waits", async () => {
   const context = Context.make(MainContext, mainIdentity);
   const runMain = Effect.runPromiseWith(context);
   const scope = Scope.makeUnsafe();
   const gate = Deferred.makeUnsafe<void>();
   const started = Deferred.makeUnsafe<void>();
-  const parent = await runMain(
-    View.fromNative(new FakeNativeView() as unknown as NativeView).pipe(Scope.provide(scope)),
-  );
+  const parent = await runMain(fromNative(new FakeNativeView()).pipe(Scope.provide(scope)));
   const first = await runMain(
     registerFake(
       new FakeNativeView(),
@@ -182,15 +194,13 @@ test("a closing container rejects new children while an existing child's finaliz
   }
 });
 
-test("container closure preserves a child's cleanup defect and still detaches its children", async () => {
+void test("container closure preserves a child's cleanup defect and still detaches its children", async () => {
   const context = Context.make(MainContext, mainIdentity);
   const runMain = Effect.runPromiseWith(context);
   const scope = Scope.makeUnsafe();
   const defect = new Error("child cleanup failed");
   const native = new FakeNativeView();
-  const parent = await runMain(
-    View.fromNative(native as unknown as NativeView).pipe(Scope.provide(scope)),
-  );
+  const parent = await runMain(fromNative(native).pipe(Scope.provide(scope)));
   const child = await runMain(
     registerFake(new FakeNativeView(), Effect.die(defect)).pipe(Scope.provide(scope)),
   );
@@ -206,9 +216,14 @@ test("container closure preserves a child's cleanup defect and still detaches it
   }
 });
 
-const rootOf = (window: { root: unknown; state: View.ParentState }) =>
-  View.makeRoot({
-    get: () => window.root as NativeView,
+interface TestWindow {
+  root: NativeView;
+  state: ParentState;
+}
+
+const rootOf = (window: TestWindow) =>
+  makeRoot({
+    get: () => window.root,
     set: (view) => {
       window.root = view;
     },
@@ -222,28 +237,24 @@ const codeOf = <A, E>(exit: Exit.Exit<A, E>) => {
   return error.code;
 };
 
-test("a container is a window's root for a scope, and the window's own root returns", async () => {
+void test("a container is a window's root for a scope, and the window's own root returns", async () => {
   const context = Context.make(MainContext, mainIdentity);
   const runMain = Effect.runPromiseWith(context);
   const exitOf = <A, E>(effect: Effect.Effect<A, E, MainContext>) =>
     Effect.runPromiseExit(Effect.provideContext(effect, context));
   const original = new FakeNativeView();
-  const window = { root: original as unknown, state: "open" as View.ParentState };
+  const window: TestWindow = { root: original, state: "open" };
   const root = rootOf(window);
   const views = Scope.makeUnsafe();
   const nativeContainer = new FakeNativeView();
-  const container = await runMain(
-    View.fromNative(nativeContainer as unknown as NativeView).pipe(Scope.provide(views)),
-  );
+  const container = await runMain(fromNative(nativeContainer).pipe(Scope.provide(views)));
   assert.equal(await runMain(root.contentViewId), null);
   const held = Scope.makeUnsafe();
   await runMain(root.setContentView(container).pipe(Scope.provide(held)));
   assert.equal(window.root, nativeContainer);
   assert.equal(await runMain(root.contentViewId), container.id);
   // One root at a time, and a view that is a root is attached nowhere else.
-  const other = await runMain(
-    View.fromNative(new FakeNativeView() as unknown as NativeView).pipe(Scope.provide(views)),
-  );
+  const other = await runMain(fromNative(new FakeNativeView()).pipe(Scope.provide(views)));
   assert.equal(codeOf(await exitOf(root.setContentView(other).pipe(Scope.provide(held)))), "Limit");
   assert.equal(
     codeOf(
@@ -269,23 +280,22 @@ test("a container is a window's root for a scope, and the window's own root retu
   await runMain(Scope.close(views, Exit.void));
 });
 
-test("only a container can be a root, and only of an open window", async () => {
+void test("only a container can be a root, and only of an open window", async () => {
   const context = Context.make(MainContext, mainIdentity);
   const runMain = Effect.runPromiseWith(context);
   const scope = Scope.makeUnsafe();
-  const window = { root: new FakeNativeView() as unknown, state: "open" as View.ParentState };
+  const window: TestWindow = { root: new FakeNativeView(), state: "open" };
   const root = rootOf(window);
   // A registered view that is not a container stands in for one with web contents.
   const leaf = await runMain(registerFake(new FakeNativeView()).pipe(Scope.provide(scope)));
   const refused = await Effect.runPromiseExit(
     root
-      .setContentView(leaf as unknown as View.Handle)
+      // @ts-expect-error A leaf view must be rejected as a root at runtime too.
+      .setContentView(leaf)
       .pipe(Scope.provide(scope), Effect.provideContext(context)),
   );
   assert.equal(codeOf(refused), "Protocol");
-  const container = await runMain(
-    View.fromNative(new FakeNativeView() as unknown as NativeView).pipe(Scope.provide(scope)),
-  );
+  const container = await runMain(fromNative(new FakeNativeView()).pipe(Scope.provide(scope)));
   window.state = "closed";
   const closed = await Effect.runPromiseExit(
     root.setContentView(container).pipe(Scope.provide(scope), Effect.provideContext(context)),

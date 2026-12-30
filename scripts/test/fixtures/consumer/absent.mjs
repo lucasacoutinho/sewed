@@ -5,7 +5,8 @@ import { createRequire } from "node:module";
 export const absent = ({ packages, entries }) => {
   for (const origin of [import.meta.url, ...entries.map((entry) => import.meta.resolve(entry))]) {
     const require = createRequire(origin);
-    for (const name of packages)
+    for (const name of packages) {
       assert.throws(() => require.resolve(name), { code: "MODULE_NOT_FOUND" }, name);
+    }
   }
 };

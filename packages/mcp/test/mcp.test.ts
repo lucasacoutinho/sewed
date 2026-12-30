@@ -9,9 +9,66 @@ import { McpServer } from "effect/ai";
 import { Rpc, RpcGroup, RpcSchema } from "effect/rpc";
 import { Binary, Capability, NativeTheme } from "@sewed/core";
 import { BrowserWindow as DesktopBrowserWindow } from "@sewed/core/desktop";
-import * as Testing from "@sewed/core/testing";
-import * as Mcp from "../src/index.ts";
-import * as McpMain from "../src/main.ts";
+import {
+  NativeTheme as TestingNativeTheme,
+  Worker,
+  main,
+  desktop as testingDesktop,
+} from "@sewed/core/testing";
+import {
+  fromProtocol,
+  testClient,
+  fromCapability,
+  policy,
+  stateResource,
+  serveHttp,
+  readDiscovery,
+  stdio as mcpStdio,
+  bridge,
+} from "../src/index.ts";
+import type { ApprovalRequest } from "../src/index.ts";
+import { fromOwner, captureTool, serve, diagnosticsTool } from "../src/main.ts";
+import type { DiagnosticsSource } from "../src/main.ts";
+
+const PlacementSchema = Schema.Struct({
+  isMainThread: Schema.Boolean,
+  threadId: Schema.Number,
+});
+const decodePlacement = Schema.decodeUnknownSync(PlacementSchema);
+const HttpCallResponseSchema = Schema.Struct({
+  result: Schema.Struct({
+    structuredContent: Schema.Struct({ title: Schema.String }),
+  }),
+});
+const decodeHttpCallResponse = Schema.decodeUnknownSync(HttpCallResponseSchema);
+const JsonRpcMessageSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.Number),
+  result: Schema.optionalKey(Schema.Json),
+});
+type JsonRpcMessage = typeof JsonRpcMessageSchema.Type;
+const decodeJsonRpcLine = Schema.decodeUnknownSync(Schema.fromJsonString(JsonRpcMessageSchema));
+const LayersResultSchema = Schema.Struct({
+  structuredContent: Schema.Struct({ layers: Schema.Number }),
+});
+const decodeLayersResult = Schema.decodeUnknownSync(LayersResultSchema);
+const ToolsListResultSchema = Schema.Struct({
+  tools: Schema.Array(Schema.Struct({ name: Schema.String })),
+});
+const decodeToolsListResult = Schema.decodeUnknownSync(ToolsListResultSchema);
+const CanvasCallResultSchema = Schema.Struct({
+  structuredContent: Schema.Struct({ title: Schema.String, layers: Schema.Number }),
+});
+const decodeCanvasCallResult = Schema.decodeUnknownSync(CanvasCallResultSchema);
+const TextBlockSchema = Schema.Struct({ text: Schema.String });
+const decodeTextBlock = Schema.decodeUnknownSync(TextBlockSchema);
+const HealthPayloadSchema = Schema.Struct({
+  complete: Schema.Boolean,
+  blocking: Schema.Array(Schema.Json),
+  leaks: Schema.Array(Schema.Json),
+  runtimeStats: Schema.optionalKey(Schema.Array(Schema.Json)),
+  spans: Schema.optionalKey(Schema.Array(Schema.Json)),
+});
+const decodeHealthPayload = Schema.decodeUnknownSync(Schema.fromJsonString(HealthPayloadSchema));
 
 const MathWorkerProtocol = RpcGroup.make(
   Rpc.make("where", {
@@ -78,11 +135,11 @@ const makeCanvasOps = () => {
   };
 };
 
-test("fromProtocol projects unary RPCs, skips streams, handles void/scalar/bytes/errors, and composes with raw McpServer", async () => {
+void test("fromProtocol projects unary RPCs, skips streams, handles void/scalar/bytes/errors, and composes with raw McpServer", async () => {
   const { ops, getTitle } = makeCanvasOps();
 
   const registrations = Layer.mergeAll(
-    Mcp.fromProtocol(CanvasProtocol, ops, {
+    fromProtocol(CanvasProtocol, ops, {
       prefix: "canvas_",
       access: { inspect: "read", echo: "read", lookup: "read", render: "read" },
       descriptions: {
@@ -105,7 +162,7 @@ test("fromProtocol projects unary RPCs, skips streams, handles void/scalar/bytes
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* Mcp.testClient(registrations, { name: "studio", version: "1.0.0" });
+        const client = yield* testClient(registrations, { name: "studio", version: "1.0.0" });
         const { tools } = yield* client.listTools();
         const names = tools.map((t) => t.name).sort();
         assert.deepEqual(names, [
@@ -169,13 +226,13 @@ test("fromProtocol projects unary RPCs, skips streams, handles void/scalar/bytes
   );
 });
 
-test("fromProtocol encodes Binary.Bytes as base64 when no content mapper is given", async () => {
+void test("fromProtocol encodes Binary.Bytes as base64 when no content mapper is given", async () => {
   const { ops } = makeCanvasOps();
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* Mcp.testClient(
-          Mcp.fromProtocol(CanvasProtocol, ops, { include: ["render"] }),
+        const client = yield* testClient(
+          fromProtocol(CanvasProtocol, ops, { include: ["render"] }),
         );
         const result = yield* client.callTool({ name: "render", arguments: {} });
         assert.equal(result.isError, false);
@@ -188,14 +245,14 @@ test("fromProtocol encodes Binary.Bytes as base64 when no content mapper is give
   );
 });
 
-test("fromCapability works with Sewed memory capabilities including NativeTheme", async () => {
+void test("fromCapability works with Sewed memory capabilities including NativeTheme", async () => {
   const { ops } = makeCanvasOps();
   const canvasLayer = Capability.fromHandlers(CanvasCapability, (implement) => implement(ops));
-  const themeLayer = Testing.NativeTheme.memory({ allowSetSource: true });
+  const themeLayer = TestingNativeTheme.memory({ allowSetSource: true });
 
   const registrations = Layer.mergeAll(
-    Mcp.fromCapability(CanvasCapability, { include: ["inspect"], access: { inspect: "read" } }),
-    Mcp.fromCapability(NativeTheme.capability, {
+    fromCapability(CanvasCapability, { include: ["inspect"], access: { inspect: "read" } }),
+    fromCapability(NativeTheme.capability, {
       prefix: "theme_",
     }),
   ).pipe(Layer.provide(canvasLayer), Layer.provide(themeLayer));
@@ -203,7 +260,7 @@ test("fromCapability works with Sewed memory capabilities including NativeTheme"
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* Mcp.testClient(registrations);
+        const client = yield* testClient(registrations);
         const { tools } = yield* client.listTools();
         assert.deepEqual(tools.map((t) => t.name).sort(), ["inspect", "theme_setSource"]);
 
@@ -218,12 +275,12 @@ test("fromCapability works with Sewed memory capabilities including NativeTheme"
   );
 });
 
-test("policy enforces off, read-only, allow-writes, and ask-writes modes and emits tools/list_changed", async () => {
+void test("policy enforces off, read-only, allow-writes, and ask-writes modes and emits tools/list_changed", async () => {
   const { ops, getTitle } = makeCanvasOps();
   let decision: "allow" | "deny" = "deny";
-  const seenApprovals: Mcp.ApprovalRequest[] = [];
+  const seenApprovals: Array<ApprovalRequest> = [];
 
-  const access = Mcp.policy({
+  const access = policy({
     initial: "read-only",
     approve: (req) =>
       Effect.sync(() => {
@@ -234,7 +291,7 @@ test("policy enforces off, read-only, allow-writes, and ask-writes modes and emi
 
   const registrations = Layer.mergeAll(
     access.layer,
-    Mcp.fromProtocol(CanvasProtocol, ops, {
+    fromProtocol(CanvasProtocol, ops, {
       include: ["inspect", "rename"],
       access: { inspect: "read" },
     }),
@@ -243,7 +300,7 @@ test("policy enforces off, read-only, allow-writes, and ask-writes modes and emi
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* Mcp.testClient(registrations);
+        const client = yield* testClient(registrations);
 
         // Default: read-only hides write tools and refuses direct write calls.
         const readOnlyList = yield* client.listTools();
@@ -310,7 +367,7 @@ test("policy enforces off, read-only, allow-writes, and ask-writes modes and emi
   );
 });
 
-test("stateResource serves current snapshots and emits notifications/resources/updated on stream changes", async () => {
+void test("stateResource serves current snapshots and emits notifications/resources/updated on stream changes", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -318,7 +375,7 @@ test("stateResource serves current snapshots and emits notifications/resources/u
         let latest = { step: 0 };
         yield* Queue.offer(updates, latest);
 
-        const registrations = Mcp.stateResource({
+        const registrations = stateResource({
           uri: "app://doc/state",
           name: "Document state",
           description: "Live document state snapshot",
@@ -326,7 +383,7 @@ test("stateResource serves current snapshots and emits notifications/resources/u
           state: Stream.fromQueue(updates),
         });
 
-        const client = yield* Mcp.testClient(registrations);
+        const client = yield* testClient(registrations);
         yield* client.subscribe({ uri: "app://doc/state" });
         const read1 = yield* client.readResource({ uri: "app://doc/state" });
         assert.equal(read1.contents.length, 1);
@@ -349,17 +406,17 @@ test("stateResource serves current snapshots and emits notifications/resources/u
   );
 });
 
-test("fromOwner projects a real Sewed worker over MessagePort and fails Closed when the worker exits", async () => {
+void test("fromOwner projects a real Sewed worker over MessagePort and fails Closed when the worker exits", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const workerScope = yield* Scope.make();
-        const worker = yield* Testing.Worker.spawn(
-          Testing.Worker.entry(new URL("./mcp-worker.mjs", import.meta.url), MathWorkerProtocol),
+        const worker = yield* Worker.spawn(
+          Worker.entry(new URL("./mcp-worker.mjs", import.meta.url), MathWorkerProtocol),
         ).pipe(Scope.provide(workerScope));
 
-        const client = yield* Mcp.testClient(
-          McpMain.fromOwner(worker, {
+        const client = yield* testClient(
+          fromOwner(worker, {
             prefix: "worker_",
             access: { where: "read", add: "read" },
           }),
@@ -367,10 +424,7 @@ test("fromOwner projects a real Sewed worker over MessagePort and fails Closed w
 
         const whereResult = yield* client.callTool({ name: "worker_where", arguments: {} });
         assert.equal(whereResult.isError, false);
-        const placement = whereResult.structuredContent as {
-          readonly isMainThread: boolean;
-          readonly threadId: number;
-        };
+        const placement = decodePlacement(whereResult.structuredContent);
         assert.equal(placement.isMainThread, false);
         assert.ok(placement.threadId > 0);
 
@@ -386,12 +440,12 @@ test("fromOwner projects a real Sewed worker over MessagePort and fails Closed w
         const afterExit = yield* client.callTool({ name: "worker_where", arguments: {} });
         assert.equal(afterExit.isError, true);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("captureTool exposes an opt-in read-only PNG screenshot tool", async () => {
-  const access = Mcp.policy({ initial: "read-only" });
+void test("captureTool exposes an opt-in read-only PNG screenshot tool", async () => {
+  const access = policy({ initial: "read-only" });
   const fakeContents = {
     capture: () =>
       Effect.succeed({
@@ -405,9 +459,7 @@ test("captureTool exposes an opt-in read-only PNG screenshot tool", async () => 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* Mcp.testClient(
-          Layer.mergeAll(access.layer, McpMain.captureTool(fakeContents)),
-        );
+        const client = yield* testClient(Layer.mergeAll(access.layer, captureTool(fakeContents)));
         const { tools } = yield* client.listTools();
         assert.deepEqual(
           tools.map((t) => t.name),
@@ -421,11 +473,11 @@ test("captureTool exposes an opt-in read-only PNG screenshot tool", async () => 
           assert.deepEqual(shot.content[0].data, PNG_BYTES);
         }
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("serve (Streamable HTTP) enforces Bearer auth, Origin rejection, loopback guard, and 0600 discovery lifecycle", async () => {
+void test("serve (Streamable HTTP) enforces Bearer auth, Origin rejection, loopback guard, and 0600 discovery lifecycle", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "sewed-mcp-http-"));
   const discoveryPath = path.join(dir, "mcp.json");
   const { ops } = makeCanvasOps();
@@ -435,7 +487,7 @@ test("serve (Streamable HTTP) enforces Bearer auth, Origin rejection, loopback g
     const nonLoopback = await Effect.runPromise(
       Effect.scoped(
         Effect.exit(
-          Mcp.serveHttp({
+          serveHttp({
             name: "studio",
             version: "1.0.0",
             host: "0.0.0.0",
@@ -448,11 +500,11 @@ test("serve (Streamable HTTP) enforces Bearer auth, Origin rejection, loopback g
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const handle = yield* McpMain.serve({
+          const handle = yield* serve({
             name: "studio",
             version: "1.2.3",
             discoveryPath,
-            registrations: Mcp.fromProtocol(CanvasProtocol, ops, {
+            registrations: fromProtocol(CanvasProtocol, ops, {
               include: ["inspect"],
               access: { inspect: "read" },
             }),
@@ -471,7 +523,7 @@ test("serve (Streamable HTTP) enforces Bearer auth, Origin rejection, loopback g
           if (process.platform !== "win32") {
             assert.equal(statSync(discoveryPath).mode & 0o777, 0o600);
           }
-          const manifest = yield* Mcp.readDiscovery(discoveryPath);
+          const manifest = yield* readDiscovery(discoveryPath);
           assert.equal(manifest.url, handle.url);
           assert.equal(manifest.token, handle.token);
           assert.equal(manifest.pid, process.pid);
@@ -578,9 +630,7 @@ test("serve (Streamable HTTP) enforces Bearer auth, Origin rejection, loopback g
             }),
           );
           assert.equal(callRes.status, 200);
-          const callJson = (yield* Effect.promise(() => callRes.json())) as {
-            readonly result: { readonly structuredContent: { readonly title: string } };
-          };
+          const callJson = decodeHttpCallResponse(yield* Effect.promise(() => callRes.json()));
           assert.equal(callJson.result.structuredContent.title, "Untitled");
 
           // DELETE terminates session -> 204
@@ -596,7 +646,7 @@ test("serve (Streamable HTTP) enforces Bearer auth, Origin rejection, loopback g
           );
           assert.equal(delRes.status, 204);
         }),
-      ).pipe(Effect.provide(Testing.main)),
+      ).pipe(Effect.provide(main)),
     );
 
     // Discovery file is removed automatically once scope closes.
@@ -606,11 +656,11 @@ test("serve (Streamable HTTP) enforces Bearer auth, Origin rejection, loopback g
   }
 });
 
-test("stdio serves headless MCP over NDJSON streams", async () => {
+void test("stdio serves headless MCP over NDJSON streams", async () => {
   const { ops } = makeCanvasOps();
   const input = new PassThrough();
   const output = new PassThrough();
-  const responses: Array<Record<string, unknown>> = [];
+  const responses: Array<JsonRpcMessage> = [];
 
   const waitForCount = (expected: number) =>
     new Promise<void>((resolve) => {
@@ -619,11 +669,13 @@ test("stdio serves headless MCP over NDJSON streams", async () => {
         buf += chunk.toString("utf8");
         for (;;) {
           const nl = buf.indexOf("\n");
-          if (nl === -1) break;
+          if (nl === -1) {
+            break;
+          }
           const line = buf.slice(0, nl).trim();
           buf = buf.slice(nl + 1);
           if (line.length > 0) {
-            responses.push(JSON.parse(line) as Record<string, unknown>);
+            responses.push(decodeJsonRpcLine(line));
             if (responses.length >= expected) {
               output.off("data", onData);
               resolve();
@@ -639,10 +691,10 @@ test("stdio serves headless MCP over NDJSON streams", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const handle = yield* Mcp.stdio({
+        const handle = yield* mcpStdio({
           name: "studio-cli",
           version: "1.0.0",
-          registrations: Mcp.fromProtocol(CanvasProtocol, ops, {
+          registrations: fromProtocol(CanvasProtocol, ops, {
             include: ["inspect"],
             access: { inspect: "read" },
           }),
@@ -678,15 +730,13 @@ test("stdio serves headless MCP over NDJSON streams", async () => {
     ),
   );
 
-  assert.equal(responses[0]?.["id"], 1);
-  assert.equal(responses[1]?.["id"], 2);
-  const callResult = responses[1]?.["result"] as {
-    readonly structuredContent: { readonly layers: number };
-  };
+  assert.equal(responses[0]?.id, 1);
+  assert.equal(responses[1]?.id, 2);
+  const callResult = decodeLayersResult(responses[1]?.result);
   assert.equal(callResult.structuredContent.layers, 3);
 });
 
-test("bridge proxies stdio NDJSON-RPC to a live serveHttp server using the discovery manifest", async () => {
+void test("bridge proxies stdio NDJSON-RPC to a live serveHttp server using the discovery manifest", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "sewed-mcp-bridge-"));
   const discoveryPath = path.join(dir, "mcp.json");
   const { ops } = makeCanvasOps();
@@ -695,11 +745,11 @@ test("bridge proxies stdio NDJSON-RPC to a live serveHttp server using the disco
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          yield* Mcp.serveHttp({
+          yield* serveHttp({
             name: "studio",
             version: "1.0.0",
             discoveryPath,
-            registrations: Mcp.fromProtocol(CanvasProtocol, ops, {
+            registrations: fromProtocol(CanvasProtocol, ops, {
               include: ["inspect"],
               access: { inspect: "read" },
             }),
@@ -707,7 +757,7 @@ test("bridge proxies stdio NDJSON-RPC to a live serveHttp server using the disco
 
           const input = new PassThrough();
           const output = new PassThrough();
-          const chunks: Buffer[] = [];
+          const chunks: Array<Buffer> = [];
           output.on("data", (chunk: Buffer) => chunks.push(chunk));
 
           input.write(
@@ -743,28 +793,24 @@ test("bridge proxies stdio NDJSON-RPC to a live serveHttp server using the disco
           );
           input.end();
 
-          yield* Mcp.bridge({ discoveryPath, input, output });
+          yield* bridge({ discoveryPath, input, output });
 
           const lines = Buffer.concat(chunks)
             .toString("utf8")
             .trim()
             .split("\n")
-            .map((line) => JSON.parse(line) as Record<string, unknown>);
+            .map((line) => decodeJsonRpcLine(line));
 
           assert.equal(lines.length, 3);
-          assert.equal(lines[0]?.["id"], 1);
-          assert.equal(lines[1]?.["id"], 2);
-          assert.equal(lines[2]?.["id"], 3);
-          const listResult = lines[1]?.["result"] as {
-            readonly tools: ReadonlyArray<{ readonly name: string }>;
-          };
+          assert.equal(lines[0]?.id, 1);
+          assert.equal(lines[1]?.id, 2);
+          assert.equal(lines[2]?.id, 3);
+          const listResult = decodeToolsListResult(lines[1]?.result);
           assert.deepEqual(
             listResult.tools.map((t) => t.name),
             ["inspect"],
           );
-          const callResult = lines[2]?.["result"] as {
-            readonly structuredContent: { readonly title: string; readonly layers: number };
-          };
+          const callResult = decodeCanvasCallResult(lines[2]?.result);
           assert.deepEqual(callResult.structuredContent, { title: "Untitled", layers: 3 });
         }),
       ),
@@ -774,11 +820,11 @@ test("bridge proxies stdio NDJSON-RPC to a live serveHttp server using the disco
   }
 });
 
-test("diagnosticsTool exposes structured runtime health, blocking events, and leaks to MCP clients", async () => {
+void test("diagnosticsTool exposes structured runtime health, blocking events, and leaks to MCP clients", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const fakeDevTools: McpMain.DiagnosticsSource = {
+        const fakeDevTools: DiagnosticsSource = {
           snapshot: Effect.succeed({
             capturedAt: 123_456,
             capacity: 64,
@@ -835,45 +881,40 @@ test("diagnosticsTool exposes structured runtime health, blocking events, and le
           }),
         };
 
-        const client = yield* Mcp.testClient(McpMain.diagnosticsTool(fakeDevTools));
+        const client = yield* testClient(diagnosticsTool(fakeDevTools));
         const all = yield* client.callTool({ name: "runtime_health", arguments: {} });
         assert.equal(all.isError, false);
-        const parsedAll = JSON.parse((all.content[0] as { readonly text: string }).text) as Record<
-          string,
-          unknown
-        >;
-        assert.equal(parsedAll["complete"], true);
-        assert.equal((parsedAll["blocking"] as unknown[]).length, 1);
-        assert.equal((parsedAll["leaks"] as unknown[]).length, 1);
-        assert.equal(parsedAll["spans"], undefined);
+        const parsedAll = decodeHealthPayload(decodeTextBlock(all.content[0]).text);
+        assert.equal(parsedAll.complete, true);
+        assert.equal(parsedAll.blocking.length, 1);
+        assert.equal(parsedAll.leaks.length, 1);
+        assert.equal(parsedAll.spans, undefined);
 
         const filtered = yield* client.callTool({
           name: "runtime_health",
           arguments: { runtime: "renderer", includeSpans: true },
         });
         assert.equal(filtered.isError, false);
-        const parsedFiltered = JSON.parse(
-          (filtered.content[0] as { readonly text: string }).text,
-        ) as Record<string, unknown>;
-        assert.equal((parsedFiltered["runtimeStats"] as unknown[]).length, 1);
-        assert.equal((parsedFiltered["spans"] as unknown[]).length, 1);
-      }).pipe(Effect.provide(Testing.main)),
+        const parsedFiltered = decodeHealthPayload(decodeTextBlock(filtered.content[0]).text);
+        assert.equal(parsedFiltered.runtimeStats?.length, 1);
+        assert.equal(parsedFiltered.spans?.length, 1);
+      }).pipe(Effect.provide(main)),
     ),
   );
 });
 
-test("captureTool works seamlessly on portable DesktopHost windows from Testing.desktop()", async () => {
+void test("captureTool works seamlessly on portable DesktopHost windows from Testing.desktop()", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const desktop = Testing.desktop();
+        const desktop = testingDesktop();
         yield* Effect.gen(function* () {
           const win = yield* DesktopBrowserWindow.make({
             title: "Portable",
             width: 320,
             height: 240,
           });
-          const client = yield* Mcp.testClient(McpMain.captureTool(win.webContents));
+          const client = yield* testClient(captureTool(win.webContents));
           const result = yield* client.callTool({ name: "capture_window", arguments: {} });
           assert.equal(result.isError, false);
           assert.equal(result.content[0]?.type, "image");

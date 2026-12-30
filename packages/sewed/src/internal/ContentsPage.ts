@@ -13,7 +13,7 @@ import {
 import type { Source as ImageSource } from "../Image.ts";
 import type { Activity, DevToolsState, PageEvent } from "../WebContents.ts";
 import { SewedError } from "../SewedError.ts";
-import * as Observation from "./Observation.ts";
+import { fromEmitter } from "./Observation.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
 import type { Control } from "./WebContentsCore.ts";
 
@@ -58,7 +58,9 @@ const contextMenu = (params: Electron.ContextMenuParams): PageEvent => ({
 /** A frame Electron hands over whole; `null` once it navigated away or was destroyed. */
 const createdFrame = (details: Electron.FrameCreatedDetails): PageEvent | undefined => {
   const frame = details.frame;
-  if (frame === null) return undefined;
+  if (frame === null) {
+    return undefined;
+  }
   try {
     return {
       kind: "frame",
@@ -94,7 +96,7 @@ export const make = (
      * changes, the theme color, HTML fullscreen, DOM readiness, preload failures, frames coming
      * and going, and DevTools opening, closing and taking focus.
      */
-    events: Observation.fromEmitter<PageEvent>("Page", () => native, [
+    events: fromEmitter<PageEvent>("Page", () => native, [
       [
         "context-menu",
         (_event: unknown, params: Electron.ContextMenuParams) => contextMenu(params),
@@ -250,8 +252,11 @@ export const make = (
         decoded("Invalid worker kind", () => decodeWorker(kind)),
         (value) =>
           operation(() => {
-            if (value === "service") native.inspectServiceWorker();
-            else native.inspectSharedWorker();
+            if (value === "service") {
+              native.inspectServiceWorker();
+            } else {
+              native.inspectSharedWorker();
+            }
           }),
       ),
     enableDeviceEmulation: (parameters: DeviceEmulation) =>
@@ -356,8 +361,11 @@ export const make = (
       Effect.andThen(
         decoded("Invalid drag", () => {
           const value = decodeDrag(drag);
-          for (const file of value.files)
-            if (!isAbsolute(file)) throw protocolError("Dragged file paths must be absolute");
+          for (const file of value.files) {
+            if (!isAbsolute(file)) {
+              throw protocolError("Dragged file paths must be absolute");
+            }
+          }
           return { files: value.files, icon: imageOf(value.icon, "Drag icon") };
         }),
         ({ files, icon }) =>
@@ -367,19 +375,21 @@ export const make = (
       ),
     /** Shows the dictionary popover for the selected word, on macOS. */
     showDefinitionForSelection: operation(() => {
-      if (process.platform !== "darwin")
+      if (process.platform !== "darwin") {
         throw new SewedError({
           code: "Native",
           message: "Definitions for a selection are available only on macOS",
         });
+      }
       native.showDefinitionForSelection();
     }),
     /** Writes a V8 heap snapshot of the page to an absolute path. */
     takeHeapSnapshot: (path: string) =>
       Effect.andThen(
         decoded("Invalid heap snapshot path", () => {
-          if (!isAbsolute(decodeString(path)))
+          if (!isAbsolute(decodeString(path))) {
             throw protocolError("Heap snapshot path must be absolute");
+          }
           return path;
         }),
         (target) =>

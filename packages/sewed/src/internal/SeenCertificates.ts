@@ -10,9 +10,13 @@ const seen = new Map<string, Electron.Certificate>();
 export const remember = (certificate: Electron.Certificate): void => {
   seen.delete(certificate.fingerprint);
   seen.set(certificate.fingerprint, certificate);
-  if (seen.size <= limit) return;
+  if (seen.size <= limit) {
+    return;
+  }
   const [oldest] = seen.keys();
-  if (oldest !== undefined) seen.delete(oldest);
+  if (oldest !== undefined) {
+    seen.delete(oldest);
+  }
 };
 
 export const find = (fingerprint: string): Electron.Certificate | undefined =>

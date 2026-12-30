@@ -7,7 +7,9 @@ const group =
   /^```sh title="npm"\n((?:(?!^```)[\s\S])+)\n```\n\n```sh title="pnpm"\n((?:(?!^```)[\s\S])+)\n```\n\n```sh title="bun"\n((?:(?!^```)[\s\S])+)\n```$/gm;
 
 export function commandGroups(source: string, render: (commands: Commands) => string) {
-  const result = source.replace(group, (_, npm, pnpm, bun) => render({ npm, pnpm, bun }));
+  const result = source.replaceAll(group, (_, npm: string, pnpm: string, bun: string) =>
+    render({ npm, pnpm, bun }),
+  );
   if (/^```sh title="(?:npm|pnpm|bun)"/m.test(result)) {
     throw new Error("Keep command examples together in npm, pnpm, Bun order.");
   }
@@ -20,7 +22,7 @@ const escape = (text: string) =>
 // Keep the npm separator, flag and value together without changing the copied command.
 const renderCommand = (command: string) =>
   escape(command)
-    .replace(/(?:-- )?--[\w-]+(?: [\w-]+)?/g, '<span class="cmd-flag">$&</span>')
+    .replaceAll(/(?:-- )?--[\w-]+(?: [\w-]+)?/g, '<span class="cmd-flag">$&</span>')
     .replaceAll("\n", "&#10;");
 
 export function commandPanel(commands: Commands) {

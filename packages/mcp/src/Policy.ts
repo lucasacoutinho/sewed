@@ -1,4 +1,5 @@
-import { Context, Effect, Layer, Schema } from "effect";
+import type { Layer } from "effect";
+import { Context, Effect, Schema } from "effect";
 import { McpSchema, McpServer, Tool } from "effect/ai";
 
 /** Access mode for external MCP agents calling tools on a desktop application. */
@@ -42,7 +43,7 @@ export interface PolicyController {
 class PolicyDenied extends Schema.Error<PolicyDenied>("SewedMcpPolicyDenied")({
   ...McpSchema.McpErrorBase.fields,
   _tag: Schema.tag("SewedMcpPolicyDenied"),
-  code: Schema.tag(-32003),
+  code: Schema.tag(-32_003),
 }) {}
 
 const accessOfTool = (
@@ -50,11 +51,16 @@ const accessOfTool = (
   toolName: string,
 ): ToolAccess | undefined => {
   const entry = server.tools.find(({ tool }) => tool.name === toolName);
-  if (entry === undefined) return undefined;
+  if (entry === undefined) {
+    return undefined;
+  }
   return Context.get(entry.annotations, Tool.Readonly) || entry.tool.annotations?.readOnlyHint
     ? "read"
     : "write";
 };
+
+const notifyToolsChanged = (server: McpServer.McpServer["Service"]) =>
+  server.notifications["notifications/tools/list_changed"]({}).pipe(Effect.ignore);
 
 /**
  * Creates a live access-control policy for an MCP server.
@@ -68,14 +74,17 @@ export const policy = (options: PolicyOptions = {}): PolicyController => {
   let mode: PolicyMode = options.initial ?? "read-only";
   let attachedServer: McpServer.McpServer["Service"] | undefined;
 
-  const notifyToolsChanged = (server: McpServer.McpServer["Service"]) =>
-    server.notifications["notifications/tools/list_changed"]({}).pipe(Effect.ignore);
-
   const visible = McpServer.visibility(
     Effect.map(McpServer.McpServer, (server) => (req: McpServer.MiddlewareOptions) => {
-      if (req.method !== "tools/list" && req.method !== "tools/call") return Effect.succeed(true);
-      if (mode === "off") return Effect.succeed(false);
-      if (mode === "allow-writes" || mode === "ask-writes") return Effect.succeed(true);
+      if (req.method !== "tools/list" && req.method !== "tools/call") {
+        return Effect.succeed(true);
+      }
+      if (mode === "off") {
+        return Effect.succeed(false);
+      }
+      if (mode === "allow-writes" || mode === "ask-writes") {
+        return Effect.succeed(true);
+      }
       const access = accessOfTool(server, req.target);
       return Effect.succeed(access === "read");
     }),
@@ -88,12 +97,16 @@ export const policy = (options: PolicyOptions = {}): PolicyController => {
         effect: Effect.Effect<McpServer.MiddlewareSuccess, McpSchema.McpErrorBase, never>,
         req: McpServer.MiddlewareOptions,
       ) => {
-        if (req.method !== "tools/call") return effect;
+        if (req.method !== "tools/call") {
+          return effect;
+        }
         if (mode === "off") {
           return Effect.fail(new PolicyDenied({ message: "MCP tool execution is disabled" }));
         }
         const access = accessOfTool(server, req.target) ?? "write";
-        if (access === "read" || mode === "allow-writes") return effect;
+        if (access === "read" || mode === "allow-writes") {
+          return effect;
+        }
         if (mode === "read-only") {
           return Effect.fail(
             new PolicyDenied({

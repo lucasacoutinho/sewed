@@ -1,15 +1,16 @@
 import type { WebContents } from "electron";
 import { Effect, Scope } from "effect";
-import * as Decidables from "../Decidables.ts";
+import { WebContents as DecidablesWebContents } from "../Decidables.ts";
 import { generateInstanceId } from "../InstanceId.ts";
 import type { Blocked } from "../WebContents.ts";
-import * as ContentsDownloads from "./ContentsDownloads.ts";
-import * as ContentsInput from "./ContentsInput.ts";
-import * as ContentsPosture from "./ContentsPosture.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as Registry from "./DecisionRegistry.ts";
-import * as Observers from "./Observers.ts";
-import { core, type Owner } from "./WebContentsCore.ts";
+import { install } from "./ContentsDownloads.ts";
+import { install as contentsInputInstall } from "./ContentsInput.ts";
+import { guestFallbacks } from "./ContentsPosture.ts";
+import { register as contentsRegistryRegister } from "./ContentsRegistry.ts";
+import { make as registryMake } from "./DecisionRegistry.ts";
+import { make as observersMake } from "./Observers.ts";
+import { core } from "./WebContentsCore.ts";
+import type { Owner } from "./WebContentsCore.ts";
 
 /** Popups and attached webviews share guest policy. Each owner controls when the scope closes. */
 export const acquire = (
@@ -18,10 +19,10 @@ export const acquire = (
 ) =>
   Effect.gen(function* () {
     const lifetime = yield* Scope.make();
-    const blocked = Observers.make<Blocked>("Blocked");
-    const registry = Registry.make({
+    const blocked = observersMake<Blocked>("Blocked");
+    const registry = registryMake({
       owner: "contents",
-      fallbacks: ContentsPosture.guestFallbacks(undefined),
+      fallbacks: guestFallbacks(undefined),
     });
     const { contents, control } = yield* core(guest, {
       ...owner,
@@ -29,13 +30,13 @@ export const acquire = (
       blocked: (kind, url) => blocked.publish({ kind, url }),
     }).pipe(Scope.provide(lifetime));
     const id = yield* generateInstanceId();
-    const unregister = ContentsRegistry.register(guest.id, id);
-    const uninstallDownloads = ContentsDownloads.install(guest.session, guest.id, {
+    const unregister = contentsRegistryRegister(guest.id, id);
+    const uninstallDownloads = install(guest.session, guest.id, {
       sourceId: id,
       onBlocked: (url) => blocked.publish({ kind: "download", url }),
-      decide: (offer) => registry.resolveSync(Decidables.WebContents.Download, offer),
+      decide: (offer) => registry.resolveSync(DecidablesWebContents.Download, offer),
     });
-    const input = ContentsInput.install(guest, registry);
+    const input = contentsInputInstall(guest, registry);
     const release = (unpublish?: () => void) => {
       uninstallDownloads();
       unregister();

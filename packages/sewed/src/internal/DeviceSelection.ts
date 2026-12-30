@@ -1,46 +1,55 @@
 import type { Session } from "electron";
 import type { Effect } from "effect";
-import * as Decidables from "../Decidables.ts";
-import type * as Device from "../Device.ts";
-import * as Registry from "./DecisionRegistry.ts";
-import * as NativeAnswer from "./NativeAnswer.ts";
+import { Session as DecidablesSession } from "../Decidables.ts";
+import type {
+  Hid,
+  Usb,
+  SerialPort,
+  WebAuthnAccount,
+  Selection,
+  Pairing,
+  PairingAnswer,
+} from "../Device.ts";
+import { hook } from "./DecisionRegistry.ts";
+import type { Resolver, Hook } from "./DecisionRegistry.ts";
+import { run as nativeAnswerRun } from "./NativeAnswer.ts";
 import { requesterOfContents, requesterOfFrame } from "./Origin.ts";
 
-export const hid = (device: Electron.HIDDevice): Device.Hid => ({
+export const hid = (device: Electron.HIDDevice): Hid => ({
   deviceId: device.deviceId,
   name: device.name,
   vendorId: device.vendorId,
   productId: device.productId,
-  ...(device.serialNumber === undefined ? {} : { serialNumber: device.serialNumber }),
-  ...(device.guid === undefined ? {} : { guid: device.guid }),
+  ...(device.serialNumber === undefined ? null : { serialNumber: device.serialNumber }),
+  ...(device.guid === undefined ? null : { guid: device.guid }),
 });
 
-export const usb = (device: Electron.USBDevice): Device.Usb => ({
+export const usb = (device: Electron.USBDevice): Usb => ({
   deviceId: device.deviceId,
   vendorId: device.vendorId,
   productId: device.productId,
   deviceClass: device.deviceClass,
   deviceSubclass: device.deviceSubclass,
   deviceProtocol: device.deviceProtocol,
-  ...(device.productName === undefined ? {} : { productName: device.productName }),
-  ...(device.manufacturerName === undefined ? {} : { manufacturerName: device.manufacturerName }),
-  ...(device.serialNumber === undefined ? {} : { serialNumber: device.serialNumber }),
+  ...(device.productName === undefined ? null : { productName: device.productName }),
+  ...(device.manufacturerName === undefined ? null : { manufacturerName: device.manufacturerName }),
+  ...(device.serialNumber === undefined ? null : { serialNumber: device.serialNumber }),
 });
 
-export const serialPort = (port: Electron.SerialPort): Device.SerialPort => ({
+export const serialPort = (port: Electron.SerialPort): SerialPort => ({
   portId: port.portId,
   portName: port.portName,
-  ...(port.displayName === undefined ? {} : { displayName: port.displayName }),
-  ...(port.vendorId === undefined ? {} : { vendorId: port.vendorId }),
-  ...(port.productId === undefined ? {} : { productId: port.productId }),
-  ...(port.serialNumber === undefined ? {} : { serialNumber: port.serialNumber }),
+  ...(port.displayName === undefined ? null : { displayName: port.displayName }),
+  ...(port.vendorId === undefined ? null : { vendorId: port.vendorId }),
+  ...(port.productId === undefined ? null : { productId: port.productId }),
+  ...(port.serialNumber === undefined ? null : { serialNumber: port.serialNumber }),
 });
 
-const account = (value: Electron.WebAuthnAccount): Device.WebAuthnAccount => ({
+const account = (value: Electron.WebAuthnAccount): WebAuthnAccount => ({
   credentialId: value.credentialId,
-  ...(value.name === undefined ? {} : { name: value.name }),
-  ...(value.displayName === undefined ? {} : { displayName: value.displayName }),
-  ...(value.userHandle === undefined ? {} : { userHandle: value.userHandle }),
+  ...(value.name === undefined ? null : { name: value.name }),
+  ...(value.displayName === undefined ? null : { displayName: value.displayName }),
+  ...(value.userHandle === undefined ? null : { userHandle: value.userHandle }),
 });
 
 /**
@@ -52,19 +61,21 @@ const account = (value: Electron.WebAuthnAccount): Device.WebAuthnAccount => ({
 const choose = (options: {
   readonly label: string;
   readonly event: Electron.Event;
-  readonly resolution: Effect.Effect<Device.Selection>;
+  readonly resolution: Effect.Effect<Selection>;
   readonly offered: ReadonlyArray<string>;
   readonly select: (id: string) => void;
   readonly cancel: () => void;
 }): void => {
   options.event.preventDefault();
-  NativeAnswer.run({
+  nativeAnswerRun({
     label: options.label,
     resolution: options.resolution,
     reply: (answer) => {
-      if (answer.kind === "select" && options.offered.includes(answer.id))
+      if (answer.kind === "select" && options.offered.includes(answer.id)) {
         options.select(answer.id);
-      else options.cancel();
+      } else {
+        options.cancel();
+      }
     },
     failed: options.cancel,
   });
@@ -72,11 +83,15 @@ const choose = (options: {
 
 /** What a pairing answer means to Electron; an answer of the wrong kind for its prompt cancels. */
 export const pairingResponse = (
-  kind: Device.Pairing["kind"],
-  answer: Device.PairingAnswer,
+  kind: Pairing["kind"],
+  answer: PairingAnswer,
 ): Electron.Response => {
-  if (answer.kind === "pin" && kind === "providePin") return { confirmed: true, pin: answer.pin };
-  if (answer.kind === "confirm" && kind !== "providePin") return { confirmed: true };
+  if (answer.kind === "pin" && kind === "providePin") {
+    return { confirmed: true, pin: answer.pin };
+  }
+  if (answer.kind === "confirm" && kind !== "providePin") {
+    return { confirmed: true };
+  }
   return { confirmed: false };
 };
 
@@ -88,8 +103,8 @@ export const pairingResponse = (
  */
 export const hooks = (
   session: Session,
-  registry: () => Registry.Resolver<"session">,
-): ReadonlyArray<Registry.Hook> => {
+  registry: () => Resolver<"session">,
+): ReadonlyArray<Hook> => {
   const onHid = (
     event: Electron.Event,
     details: Electron.SelectHidDeviceDetails,
@@ -97,9 +112,9 @@ export const hooks = (
   ): void => {
     const devices = details.deviceList.map(hid);
     choose({
-      label: Decidables.Session.HidDevice.key,
+      label: DecidablesSession.HidDevice.key,
       event,
-      resolution: registry().resolveAsync(Decidables.Session.HidDevice, {
+      resolution: registry().resolveAsync(DecidablesSession.HidDevice, {
         ...requesterOfFrame(details.frame),
         devices,
       }),
@@ -115,9 +130,9 @@ export const hooks = (
   ): void => {
     const devices = details.deviceList.map(usb);
     choose({
-      label: Decidables.Session.UsbDevice.key,
+      label: DecidablesSession.UsbDevice.key,
       event,
-      resolution: registry().resolveAsync(Decidables.Session.UsbDevice, {
+      resolution: registry().resolveAsync(DecidablesSession.UsbDevice, {
         ...requesterOfFrame(details.frame),
         devices,
       }),
@@ -134,9 +149,9 @@ export const hooks = (
   ): void => {
     const ports = portList.map(serialPort);
     choose({
-      label: Decidables.Session.SerialPort.key,
+      label: DecidablesSession.SerialPort.key,
       event,
-      resolution: registry().resolveAsync(Decidables.Session.SerialPort, {
+      resolution: registry().resolveAsync(DecidablesSession.SerialPort, {
         ...requesterOfContents(contents),
         ports,
       }),
@@ -152,9 +167,9 @@ export const hooks = (
   ): void => {
     const accounts = details.accounts.map(account);
     choose({
-      label: Decidables.Session.WebAuthnAccount.key,
+      label: DecidablesSession.WebAuthnAccount.key,
       event,
-      resolution: registry().resolveAsync(Decidables.Session.WebAuthnAccount, {
+      resolution: registry().resolveAsync(DecidablesSession.WebAuthnAccount, {
         ...requesterOfFrame(details.frame),
         relyingPartyId: details.relyingPartyId,
         accounts,
@@ -168,13 +183,13 @@ export const hooks = (
     details: Electron.BluetoothPairingHandlerHandlerDetails,
     callback: (response: Electron.Response) => void,
   ): void => {
-    NativeAnswer.run({
-      label: Decidables.Session.BluetoothPairing.key,
-      resolution: registry().resolveAsync(Decidables.Session.BluetoothPairing, {
+    nativeAnswerRun({
+      label: DecidablesSession.BluetoothPairing.key,
+      resolution: registry().resolveAsync(DecidablesSession.BluetoothPairing, {
         ...requesterOfFrame(details.frame),
         deviceId: details.deviceId,
         kind: details.pairingKind,
-        ...(details.pin === undefined ? {} : { pin: details.pin }),
+        ...(details.pin === undefined ? null : { pin: details.pin }),
       }),
       reply: (answer) => callback(pairingResponse(details.pairingKind, answer)),
       failed: () => callback({ confirmed: false }),
@@ -186,9 +201,9 @@ export const hooks = (
     callback: (action: "allow" | "deny" | "tryAgain") => void,
   ): void => {
     event.preventDefault();
-    NativeAnswer.run({
-      label: Decidables.Session.FileSystemAccess.key,
-      resolution: registry().resolveAsync(Decidables.Session.FileSystemAccess, {
+    nativeAnswerRun({
+      label: DecidablesSession.FileSystemAccess.key,
+      resolution: registry().resolveAsync(DecidablesSession.FileSystemAccess, {
         ...requesterOfFrame(details.frame),
         path: details.path,
         isDirectory: details.isDirectory,
@@ -198,34 +213,38 @@ export const hooks = (
     });
   };
   return [
-    Registry.hook(Decidables.Session.FileSystemAccess, {
+    hook(DecidablesSession.FileSystemAccess, {
       attach: () => session.on("file-system-access-restricted", onFileSystemAccess),
       detach: () => session.off("file-system-access-restricted", onFileSystemAccess),
     }),
-    Registry.hook(Decidables.Session.HidDevice, {
+    hook(DecidablesSession.HidDevice, {
       attach: () => session.on("select-hid-device", onHid),
       detach: () => session.off("select-hid-device", onHid),
     }),
-    Registry.hook(Decidables.Session.UsbDevice, {
+    hook(DecidablesSession.UsbDevice, {
       attach: () => session.on("select-usb-device", onUsb),
       detach: () => session.off("select-usb-device", onUsb),
     }),
-    Registry.hook(Decidables.Session.SerialPort, {
+    hook(DecidablesSession.SerialPort, {
       attach: () => session.on("select-serial-port", onSerial),
       detach: () => session.off("select-serial-port", onSerial),
     }),
-    Registry.hook(Decidables.Session.WebAuthnAccount, {
+    hook(DecidablesSession.WebAuthnAccount, {
       attach: () => session.on("select-webauthn-account", onWebAuthn),
       detach: () => session.off("select-webauthn-account", onWebAuthn),
     }),
     // macOS pairs by itself and Electron has no handler to set there; a decider installed on
     // macOS is simply never asked.
-    Registry.hook(Decidables.Session.BluetoothPairing, {
+    hook(DecidablesSession.BluetoothPairing, {
       attach: () => {
-        if (process.platform !== "darwin") session.setBluetoothPairingHandler(onPairing);
+        if (process.platform !== "darwin") {
+          session.setBluetoothPairingHandler(onPairing);
+        }
       },
       detach: () => {
-        if (process.platform !== "darwin") session.setBluetoothPairingHandler(null);
+        if (process.platform !== "darwin") {
+          session.setBluetoothPairingHandler(null);
+        }
       },
     }),
   ];

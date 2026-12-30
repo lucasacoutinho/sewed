@@ -1,9 +1,10 @@
 import { Effect, Schema, Stream } from "effect";
-import * as Notification from "../Notification.ts";
+import { Options } from "../Notification.ts";
+import type { Event } from "../Notification.ts";
 import { SewedError } from "../SewedError.ts";
 import { protocolError } from "./ProtocolError.ts";
 
-const decodeOptions = Schema.decodeUnknownSync(Notification.Options);
+const decodeOptions = Schema.decodeUnknownSync(Options);
 
 /**
  * The platform call a notification capability makes once its options have been checked. `native`
@@ -11,9 +12,7 @@ const decodeOptions = Schema.decodeUnknownSync(Notification.Options);
  * requires, so the rules above it stay free of any runtime requirement of their own.
  */
 export interface Core<R> {
-  readonly show: (
-    options: Notification.Options,
-  ) => Stream.Stream<Notification.Event, SewedError, R>;
+  readonly show: (options: Options) => Stream.Stream<Event, SewedError, R>;
 }
 
 /**

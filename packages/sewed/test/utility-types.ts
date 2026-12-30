@@ -1,14 +1,9 @@
-import { Context, Effect, Layer, Schema, Scope } from "effect";
+import type { Scope } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
-import {
-  Binding,
-  ClientContext,
-  MainContext,
-  SewedError,
-  UtilityContext,
-  WorkerContext,
-} from "@sewed/core";
-import * as Utility from "@sewed/core/utility";
+import type { ClientContext, SewedError } from "@sewed/core";
+import { Binding, MainContext, UtilityContext, WorkerContext } from "@sewed/core";
+import { define as utilityDefine, processId, entry as utilityEntry } from "@sewed/core/utility";
 import { Utility as UtilityHost } from "@sewed/core/main";
 
 const Protocol = RpcGroup.make(
@@ -16,16 +11,16 @@ const Protocol = RpcGroup.make(
   Rpc.make("echo", { payload: { value: Schema.String }, success: Schema.String }),
 );
 
-const basic = Utility.define(Protocol, (implement) =>
+const basic = utilityDefine(Protocol, (implement) =>
   implement({
-    value: () => Utility.processId,
+    value: () => processId,
     echo: ({ value }) => Effect.succeed(value),
   }),
 );
 void basic;
 
 const Dependency = Binding.slot("utility-dependency", Protocol);
-const dependent = Utility.define(
+const dependent = utilityDefine(
   Protocol,
   (implement) =>
     implement(
@@ -43,7 +38,7 @@ const dependent = Utility.define(
 void dependent;
 
 // @ts-expect-error Main services are unavailable inside a utility process.
-Utility.define(Protocol, (implement) =>
+utilityDefine(Protocol, (implement) =>
   implement({
     value: () => Effect.as(MainContext, 1),
     echo: ({ value }) => Effect.succeed(value),
@@ -51,7 +46,7 @@ Utility.define(Protocol, (implement) =>
 );
 
 // @ts-expect-error Worker services are unavailable inside a utility process.
-Utility.define(Protocol, (implement) =>
+utilityDefine(Protocol, (implement) =>
   implement({
     value: () => Effect.as(WorkerContext, 1),
     echo: ({ value }) => Effect.succeed(value),
@@ -59,7 +54,7 @@ Utility.define(Protocol, (implement) =>
 );
 
 // @ts-expect-error A dependency-aware handler cannot erase its client requirement.
-Utility.define(Protocol, (implement) =>
+utilityDefine(Protocol, (implement) =>
   implement(
     Effect.gen(function* () {
       const dependency = yield* Dependency();
@@ -72,7 +67,7 @@ Utility.define(Protocol, (implement) =>
 );
 
 class Store extends Context.Service<Store, { readonly prefix: string }>()("utility/Store") {}
-const withStore = Utility.define(Protocol, (implement) =>
+const withStore = utilityDefine(Protocol, (implement) =>
   implement({
     value: () => Effect.map(Store, ({ prefix }) => prefix.length),
     echo: ({ value }) => Effect.map(Store, ({ prefix }) => `${prefix}:${value}`),
@@ -81,7 +76,7 @@ const withStore = Utility.define(Protocol, (implement) =>
 void withStore;
 
 // @ts-expect-error Business services must be supplied by the handler layer.
-Utility.define(Protocol, (implement) =>
+utilityDefine(Protocol, (implement) =>
   implement({
     value: () => Effect.map(Store, ({ prefix }) => prefix.length),
     echo: ({ value }) => Effect.map(Store, ({ prefix }) => `${prefix}:${value}`),
@@ -91,16 +86,16 @@ Utility.define(Protocol, (implement) =>
 class Auth extends RpcMiddleware.Service<Auth>()("utility/Auth", { requiredForClient: true }) {}
 const Authorized = RpcGroup.make(Rpc.make("secure", { success: Schema.String }).middleware(Auth));
 // @ts-expect-error Required middleware remains in the utility definition requirements.
-Utility.define(Authorized, (implement) => implement({ secure: () => Effect.succeed("ok") }));
+utilityDefine(Authorized, (implement) => implement({ secure: () => Effect.succeed("ok") }));
 
 const middleware = Layer.succeed(Auth, (effect) => effect);
-const authorized = Utility.define(
+const authorized = utilityDefine(
   Authorized,
   Layer.mergeAll(Authorized.toLayer({ secure: () => Effect.succeed("ok") }), middleware),
 );
 void authorized;
 
-const entry = Utility.entry(new URL("file:///utility-entry.js"), Protocol);
+const entry = utilityEntry(new URL("file:///utility-entry.js"), Protocol);
 const spawned: Effect.Effect<
   UtilityHost.Handle<RpcGroup.Rpcs<typeof Protocol>>,
   SewedError,
@@ -108,7 +103,7 @@ const spawned: Effect.Effect<
 > = UtilityHost.spawn(entry);
 void spawned;
 
-const process: Effect.Effect<number, never, UtilityContext> = Utility.processId;
+const process: Effect.Effect<number, never, UtilityContext> = processId;
 void process;
 
 const clientRequirement: Effect.Effect<unknown, unknown, ClientContext | Scope.Scope> =

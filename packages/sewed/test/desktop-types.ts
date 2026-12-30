@@ -1,11 +1,7 @@
-import { Effect, Scope, Stream } from "effect";
-import {
-  GlobalShortcut as GlobalShortcutData,
-  MainContext,
-  Renderer,
-  SewedError,
-  Tray as TrayData,
-} from "@sewed/core";
+import type { Scope, Stream } from "effect";
+import { Effect } from "effect";
+import type { GlobalShortcut as GlobalShortcutData, MainContext, SewedError } from "@sewed/core";
+import { Renderer, Tray as TrayData } from "@sewed/core";
 import { GlobalShortcut, Tray } from "@sewed/core/main";
 
 const trayOptions: TrayData.Options = {

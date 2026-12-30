@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const workspace = fileURLToPath(new URL("../../", import.meta.url));
 
-test("reference aliases preserve dollar and Unicode identifiers literally", () => {
+void test("reference aliases preserve dollar and Unicode identifiers literally", () => {
   fixture(
     {
       "index.d.ts":
@@ -37,15 +37,16 @@ test("reference aliases preserve dollar and Unicode identifiers literally", () =
         "export type { Original as $1 };",
         "type Café = string;",
         "type 值 = number;",
-      ])
+      ]) {
         assert.ok(output.includes(declaration), declaration);
+      }
       assert.match(output, /### `Café`/);
       assert.match(output, /#### `\$Values.值`/);
     },
   );
 });
 
-test("star barrels include declarations and namespaces, excluding the default export", () => {
+void test("star barrels include declarations and namespaces, excluding the default export", () => {
   fixture(
     {
       "index.d.ts": "export * from './value.js';\nexport type * from \"./types.js\";\n",
@@ -64,7 +65,7 @@ test("star barrels include declarations and namespaces, excluding the default ex
   );
 });
 
-test("imported namespace aliases expose their original members", () => {
+void test("imported namespace aliases expose their original members", () => {
   fixture(
     {
       "index.d.ts": 'import * as Values from "./value.js";\nexport { Values as Alias };\n',
@@ -77,7 +78,7 @@ test("imported namespace aliases expose their original members", () => {
   );
 });
 
-test("cyclic star barrels resolve declarations through either branch", () => {
+void test("cyclic star barrels resolve declarations through either branch", () => {
   fixture(
     {
       "index.d.ts": 'export * from "./other.js";\nexport type Value = string;\n',
@@ -92,7 +93,7 @@ test("cyclic star barrels resolve declarations through either branch", () => {
   );
 });
 
-test("explicit exports shadow conflicting stars regardless of statement order", () => {
+void test("explicit exports shadow conflicting stars regardless of statement order", () => {
   fixture(
     {
       "index.d.ts":
@@ -110,7 +111,7 @@ test("explicit exports shadow conflicting stars regardless of statement order", 
   );
 });
 
-test("diamond stars recognize the same declaration through imported aliases", () => {
+void test("diamond stars recognize the same declaration through imported aliases", () => {
   fixture(
     {
       "index.d.ts": 'export * from "./left.js";\nexport * from "./right.js";\n',
@@ -130,7 +131,7 @@ test("diamond stars recognize the same declaration through imported aliases", ()
   );
 });
 
-test("merged type and value exports retain both declarations and function overloads", () => {
+void test("merged type and value exports retain both declarations and function overloads", () => {
   fixture(
     {
       "index.d.ts":
@@ -148,7 +149,7 @@ test("merged type and value exports retain both declarations and function overlo
   );
 });
 
-test("self-referencing namespaces link back to the package instead of recursing", () => {
+void test("self-referencing namespaces link back to the package instead of recursing", () => {
   fixture(
     { "index.d.ts": 'export * as Self from "./index.js";\nexport type Value = string;\n' },
     ({ validate, render }) => {
@@ -161,7 +162,7 @@ test("self-referencing namespaces link back to the package instead of recursing"
   );
 });
 
-test("namespace cycles link to their ancestor while shared modules render in each branch", () => {
+void test("namespace cycles link to their ancestor while shared modules render in each branch", () => {
   fixture(
     {
       "index.d.ts": 'export * as Left from "./other.js";\nexport * as Right from "./other.js";\n',
@@ -181,7 +182,7 @@ test("namespace cycles link to their ancestor while shared modules render in eac
   );
 });
 
-test("an unresolved named-export cycle fails promptly and preserves the guide", () => {
+void test("an unresolved named-export cycle fails promptly and preserves the guide", () => {
   fixture(
     {
       "index.d.ts": 'export { Value } from "./other.js";\n',
@@ -194,7 +195,7 @@ test("an unresolved named-export cycle fails promptly and preserves the guide", 
   );
 });
 
-test("an unterminated comment fails promptly in generation and check modes", () => {
+void test("an unterminated comment fails promptly in generation and check modes", () => {
   fixture(
     { "index.d.ts": "export type Value = string;\n/* unterminated" },
     ({ validate, reject }) => {
@@ -205,7 +206,7 @@ test("an unterminated comment fails promptly in generation and check modes", () 
   );
 });
 
-test("nested template literal types keep the next declaration separate", () => {
+void test("nested template literal types keep the next declaration separate", () => {
   fixture(
     {
       "index.d.ts":
@@ -220,7 +221,7 @@ test("nested template literal types keep the next declaration separate", () => {
   );
 });
 
-test("leading line comments do not hide declarations or their JSDoc", () => {
+void test("leading line comments do not hide declarations or their JSDoc", () => {
   fixture(
     {
       "index.d.ts":
@@ -236,7 +237,7 @@ test("leading line comments do not hide declarations or their JSDoc", () => {
   );
 });
 
-test("carriage-return line endings terminate comments and preserve block declarations", () => {
+void test("carriage-return line endings terminate comments and preserve block declarations", () => {
   fixture(
     {
       "index.d.ts":
@@ -251,7 +252,7 @@ test("carriage-return line endings terminate comments and preserve block declara
   );
 });
 
-test("quoted braces and backticks inside nested templates keep the next export separate", () => {
+void test("quoted braces and backticks inside nested templates keep the next export separate", () => {
   fixture(
     {
       "index.d.ts":
@@ -268,7 +269,7 @@ test("quoted braces and backticks inside nested templates keep the next export s
   );
 });
 
-test("comments inside template substitutions do not become structural delimiters", () => {
+void test("comments inside template substitutions do not become structural delimiters", () => {
   fixture(
     {
       "index.d.ts": 'export type Template = `${/* } ` */ "value"}`;\nexport type Next = string;\n',
@@ -282,11 +283,11 @@ test("comments inside template substitutions do not become structural delimiters
   );
 });
 
-test("escaped literal contents stay intact across declaration boundaries", () => {
+void test("escaped literal contents stay intact across declaration boundaries", () => {
   fixture(
     {
       "index.d.ts":
-        'export type Quoted = "a\\\";[}";\nexport type Template = `escaped\\${text}\\`end`;\nexport type Next = string;\n',
+        'export type Quoted = "a\\";[}";\nexport type Template = `escaped\\${text}\\`end`;\nexport type Next = string;\n',
     },
     ({ validate, render }) => {
       validate();
@@ -300,7 +301,7 @@ test("escaped literal contents stay intact across declaration boundaries", () =>
   );
 });
 
-test("unfinished strings and templates preserve the guide in generation and check modes", () => {
+void test("unfinished strings and templates preserve the guide in generation and check modes", () => {
   /** @type {[string, RegExp][]} */
   const cases = [
     ['export type Value = "unterminated;\n', /Malformed declaration file/],
@@ -317,7 +318,7 @@ test("unfinished strings and templates preserve the guide in generation and chec
   }
 });
 
-test("unfinished or mismatched template substitutions preserve the guide", () => {
+void test("unfinished or mismatched template substitutions preserve the guide", () => {
   /** @type {[string, RegExp][]} */
   const cases = [
     ["export type Value = `${string", /Malformed declaration file/],
@@ -332,7 +333,7 @@ test("unfinished or mismatched template substitutions preserve the guide", () =>
   }
 });
 
-test("unclosed, mismatched, and unexpected groups preserve the guide", () => {
+void test("unclosed, mismatched, and unexpected groups preserve the guide", () => {
   /** @type {[string, RegExp][]} */
   const cases = [
     ["export interface Value { readonly name: string;\n", /Malformed declaration file/],
@@ -389,7 +390,7 @@ for (const { name, declaration, success } of [
     success: "string | number",
   },
 ]) {
-  test(`constructor-result aliases preserve compiler semantics for ${name}`, () => {
+  void test(`constructor-result aliases preserve compiler semantics for ${name}`, () => {
     fixture(
       {
         "index.d.ts": `import type { Effect } from "effect";
@@ -412,7 +413,7 @@ type Check = Assert<Equal<Handle, ${success}>>;
   });
 }
 
-test("inline import shortening preserves string, template, interpolation, and comment contents", () => {
+void test("inline import shortening preserves string, template, interpolation, and comment contents", () => {
   fixture(
     {
       "index.d.ts": `export type Quoted = 'import("effect/Schema").Schema';
@@ -431,7 +432,7 @@ export type Comment = /* import("effect/Schema").Schema */ string;
   );
 });
 
-test("actual inline imports shorten either quote style without consuming comments", () => {
+void test("actual inline imports shorten either quote style without consuming comments", () => {
   fixture(
     {
       "index.d.ts": `export type First = import("./value.js").Value;
@@ -452,7 +453,7 @@ export type Nested = \`\${import("./value.js").Value}\`;
   );
 });
 
-test("inline imports with punctuation or reserved basenames retain their paths", () => {
+void test("inline imports with punctuation or reserved basenames retain their paths", () => {
   fixture(
     {
       "index.d.ts":
@@ -470,7 +471,7 @@ test("inline imports with punctuation or reserved basenames retain their paths",
   );
 });
 
-test("default and reserved export aliases keep legal declaration identifiers", () => {
+void test("default and reserved export aliases keep legal declaration identifiers", () => {
   fixture(
     {
       "index.d.ts": "declare const Value: number;\nexport { Value as default, Value as class };\n",
@@ -486,7 +487,7 @@ test("default and reserved export aliases keep legal declaration identifiers", (
   );
 });
 
-test("recursive aliases preserve the declaration name used by self references", () => {
+void test("recursive aliases preserve the declaration name used by self references", () => {
   fixture(
     {
       "index.d.ts":
@@ -503,7 +504,7 @@ test("recursive aliases preserve the declaration name used by self references", 
   );
 });
 
-test("aliased overloads and merged declarations retain their original definitions", () => {
+void test("aliased overloads and merged declarations retain their original definitions", () => {
   fixture(
     {
       "index.d.ts": `interface Original { readonly value: number; }
@@ -525,7 +526,7 @@ export { Original as Public, choose as select };
   );
 });
 
-test("export lists ignore comments and distinguish a name called type from a type modifier", () => {
+void test("export lists ignore comments and distinguish a name called type from a type modifier", () => {
   fixture(
     {
       "index.d.ts": `import { /* } */ Value as /* alias */ Local } from "./value.js";
@@ -547,7 +548,7 @@ export { type Value as ValueType } from "./value.js";
   );
 });
 
-test("relative ESM and CommonJS module extensions resolve their declarations", () => {
+void test("relative ESM and CommonJS module extensions resolve their declarations", () => {
   fixture(
     {
       "index.d.ts":
@@ -560,13 +561,14 @@ test("relative ESM and CommonJS module extensions resolve their declarations", (
     ({ validate, render }) => {
       validate();
       const output = render();
-      for (const name of ["ESM", "Common", "Source", "CommonSource"])
+      for (const name of ["ESM", "Common", "Source", "CommonSource"]) {
         assert.ok(output.includes(`### \`${name}\``));
+      }
     },
   );
 });
 
-test("module specifiers may contain the other quote character", () => {
+void test("module specifiers may contain the other quote character", () => {
   fixture(
     {
       "index.d.ts": 'export * from "./value\'s.js";\n',
@@ -579,7 +581,7 @@ test("module specifiers may contain the other quote character", () => {
   );
 });
 
-test("type-only aliases retain global, binding, and imported qualifiers", () => {
+void test("type-only aliases retain global, binding, and imported qualifiers", () => {
   fixture(
     {
       "index.d.ts": `import type { Value as Imported } from "./value.js";
@@ -593,15 +595,16 @@ export { type Value as Binding, type Model } from "./value.js";
     ({ validate, render, checkPrinted }) => {
       validate();
       const output = render();
-      for (const name of ["ViaImport", "Global", "Binding"])
+      for (const name of ["ViaImport", "Global", "Binding"]) {
         assert.ok(output.includes(`export type { Value as ${name} };`));
+      }
       assert.match(output, /export type \{ Model as Model \};/);
       checkPrinted(output);
     },
   );
 });
 
-test("type-only stars preserve qualifiers through ordinary re-export barrels", () => {
+void test("type-only stars preserve qualifiers through ordinary re-export barrels", () => {
   fixture(
     {
       "index.d.ts":
@@ -619,7 +622,7 @@ test("type-only stars preserve qualifiers through ordinary re-export barrels", (
   );
 });
 
-test("mixed type and value star diamonds retain the available value export", () => {
+void test("mixed type and value star diamonds retain the available value export", () => {
   fixture(
     {
       "index.d.ts": 'export * from "./left.js";\nexport * from "./right.js";',
@@ -637,7 +640,7 @@ test("mixed type and value star diamonds retain the available value export", () 
   );
 });
 
-test("type-only namespace exports show their public restriction", () => {
+void test("type-only namespace exports show their public restriction", () => {
   fixture(
     {
       "index.d.ts":
@@ -647,13 +650,14 @@ test("type-only namespace exports show their public restriction", () => {
     ({ validate, render }) => {
       validate();
       const output = render();
-      for (const name of ["Imported", "Direct"])
+      for (const name of ["Imported", "Direct"]) {
         assert.ok(output.includes(`### \`${name}\`\n\nType-only export.`));
+      }
     },
   );
 });
 
-test("const enum modifiers retain the actual name and following exports", () => {
+void test("const enum modifiers retain the actual name and following exports", () => {
   fixture(
     {
       "index.d.ts": `export declare const enum Choice { First, Second }
@@ -665,7 +669,9 @@ export { Original as Alias };
     ({ validate, render, checkPrinted }) => {
       validate();
       const output = render();
-      for (const name of ["Choice", "Next", "Alias"]) assert.ok(output.includes(`### \`${name}\``));
+      for (const name of ["Choice", "Next", "Alias"]) {
+        assert.ok(output.includes(`### \`${name}\``));
+      }
       assert.doesNotMatch(output, /### `enum`/);
       assert.match(output, /const enum Choice \{/);
       assert.match(output, /export \{ Original as Alias \};/);
@@ -674,7 +680,7 @@ export { Original as Alias };
   );
 });
 
-test("single semicolonless declarations and generic commas remain supported", () => {
+void test("single semicolonless declarations and generic commas remain supported", () => {
   fixture(
     {
       "index.d.ts":
@@ -683,7 +689,9 @@ test("single semicolonless declarations and generic commas remain supported", ()
     ({ validate, render }) => {
       validate();
       const output = render();
-      for (const name of ["First", "make", "Last"]) assert.ok(output.includes(`### \`${name}\``));
+      for (const name of ["First", "make", "Last"]) {
+        assert.ok(output.includes(`### \`${name}\``));
+      }
     },
   );
 });
@@ -693,10 +701,12 @@ test("single semicolonless declarations and generic commas remain supported", ()
 function fixture(declarations, runTest) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sewed-reference-parser-")));
   try {
-    for (const directory of ["scripts/internal", "packages/fixture/lib", "docs", "node_modules"])
+    for (const directory of ["scripts/internal", "packages/fixture/lib", "docs", "node_modules"]) {
       mkdirSync(join(root, directory), { recursive: true });
-    for (const file of ["api-reference.mjs", "internal/package-manifest.mjs"])
+    }
+    for (const file of ["api-reference.mjs", "internal/package-manifest.mjs"]) {
       cpSync(join(workspace, "scripts", file), join(root, "scripts", file));
+    }
     writeFileSync(
       join(root, "scripts/internal/reference-notes.mjs"),
       "export const referenceNotes = new Map();\n",
@@ -715,8 +725,9 @@ function fixture(declarations, runTest) {
         exports: { ".": { types: "./lib/index.d.ts" } },
       }),
     );
-    for (const [file, source] of Object.entries(declarations))
+    for (const [file, source] of Object.entries(declarations)) {
       writeFileSync(join(root, "packages/fixture/lib", file), source);
+    }
     symlinkSync(
       join(workspace, "node_modules/oxfmt"),
       join(root, "node_modules/oxfmt"),
@@ -737,7 +748,7 @@ function fixture(declarations, runTest) {
       spawnSync(process.execPath, [join(root, "scripts/api-reference.mjs"), ...args], {
         cwd: root,
         encoding: "utf8",
-        timeout: 10000,
+        timeout: 10_000,
       });
     /** @param {string} file */
     const compile = (file) =>
@@ -764,8 +775,11 @@ function fixture(declarations, runTest) {
       validate: (accepted = true) => {
         const result = compile(join(root, "packages/fixture/lib/index.d.ts"));
         assert.equal(result.error, undefined);
-        if (accepted) assert.equal(result.status, 0, result.stdout + result.stderr);
-        else assert.notEqual(result.status, 0, "invalid fixture unexpectedly compiles");
+        if (accepted) {
+          assert.equal(result.status, 0, result.stdout + result.stderr);
+        } else {
+          assert.notEqual(result.status, 0, "invalid fixture unexpectedly compiles");
+        }
       },
       render: () => {
         const result = generate([]);
@@ -775,7 +789,7 @@ function fixture(declarations, runTest) {
       },
       checkPrinted: (output) => {
         for (const match of output.matchAll(/```ts\n([\s\S]*?)\n```/g)) {
-          const source = (match[1] ?? "").replace(
+          const source = (match[1] ?? "").replaceAll(
             /^(const|let|var|function|class|abstract class|enum|namespace|module) /gm,
             "declare $1 ",
           );

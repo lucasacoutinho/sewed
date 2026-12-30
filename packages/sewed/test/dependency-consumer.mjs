@@ -1,17 +1,17 @@
 import { Effect } from "effect";
 import { Binding } from "../lib/index.js";
-import * as Worker from "../lib/WorkerApi.js";
+import { define as workerDefine, threadId } from "../lib/WorkerApi.js";
 import { Protocol } from "./protocol.mjs";
 
 const Dependency = Binding.slot("dependency", Protocol);
 const Main = Binding.slot("main", Protocol);
 
-export default Worker.define(
+export default workerDefine(
   Protocol,
   (implement) =>
     implement(
       Effect.gen(function* () {
-        const thread = yield* Worker.threadId;
+        const thread = yield* threadId;
         const dependency = yield* Dependency();
         const main = yield* Main();
         const dependencyAtStartup = yield* dependency.info();

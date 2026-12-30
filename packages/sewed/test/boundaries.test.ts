@@ -3,26 +3,28 @@ import { test } from "node:test";
 import { Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding } from "../lib/index.js";
-import * as Worker from "../lib/WorkerHost.js";
+import { entry as workerEntry, spawn as workerSpawn } from "../lib/WorkerHost.js";
 import { host } from "../lib/Host.js";
 import { MainContext, mainIdentity } from "../lib/RuntimeContext.js";
 import { clientProtocol } from "../lib/internal/ClientProtocol.js";
 import { decodeClient, encode, maxMessageBytes } from "../lib/internal/Transport.js";
 import { Protocol, Rejected } from "./protocol.mjs";
 
+const ignore = () => {};
+
 const Tasks = Binding.slot("tasks", Protocol);
-const entry = Worker.entry(new URL("./worker.mjs", import.meta.url), Protocol);
+const entry = workerEntry(new URL("./worker.mjs", import.meta.url), Protocol);
 const run = <A, E>(program: Effect.Effect<A, E, MainContext | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(program).pipe(Effect.provideService(MainContext, mainIdentity)));
 
-test(
+void test(
   "bindings use distinct real worker owners and preserve streamed results",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const first = yield* Worker.spawn(entry);
-        const second = yield* Worker.spawn(entry);
+        const first = yield* workerSpawn(entry);
+        const second = yield* workerSpawn(entry);
         const Other = Binding.slot("other", Protocol);
         yield* Effect.gen(function* () {
           const firstClient = yield* Tasks();
@@ -39,7 +41,7 @@ test(
             "over the boundary",
           );
           const error = yield* firstClient.reject().pipe(Effect.flip);
-          assert.ok(error instanceof Rejected);
+          assert.ok(Schema.is(Rejected)(error));
           assert.equal(error.message, "typed failure");
           const values = yield* firstClient.events().pipe(Stream.take(3), Stream.runCollect);
           assert.deepEqual(values, [0, 1, 2]);
@@ -51,20 +53,22 @@ test(
   },
 );
 
-test(
+void test(
   "interruption reaches the worker and releases the handler without killing its owner",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const worker = yield* Worker.spawn(entry);
+        const worker = yield* workerSpawn(entry);
         yield* Effect.gen(function* () {
           const client = yield* Tasks();
-          const pending = yield* client.wait({ milliseconds: 10000 }).pipe(Effect.forkScoped);
+          const pending = yield* client.wait({ milliseconds: 10_000 }).pipe(Effect.forkScoped);
           let active = 0;
           for (let i = 0; i < 100 && active === 0; i++) {
             active = (yield* client.info()).active;
-            if (!active) yield* Effect.sleep(10);
+            if (!active) {
+              yield* Effect.sleep(10);
+            }
           }
           assert.equal(active, 1);
           yield* Fiber.interrupt(pending);
@@ -82,13 +86,13 @@ test(
   },
 );
 
-test(
+void test(
   "clients cannot escape their scope or move to another runtime",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const worker = yield* Worker.spawn(entry);
+        const worker = yield* workerSpawn(entry);
         yield* Effect.gen(function* () {
           const lease = yield* Scope.make();
           const client = yield* Tasks().pipe(Scope.provide(lease));
@@ -105,10 +109,10 @@ test(
   },
 );
 
-test("binding layers reject duplicate slot names", { timeout: 8000 }, async () => {
+void test("binding layers reject duplicate slot names", { timeout: 8000 }, async () => {
   await run(
     Effect.gen(function* () {
-      const worker = yield* Worker.spawn(entry);
+      const worker = yield* workerSpawn(entry);
       const duplicate = Binding.to(Tasks, worker);
       const error = yield* Layer.build(Binding.layer([duplicate, duplicate])).pipe(Effect.flip);
       assert.equal(error.code, "Protocol");
@@ -117,13 +121,13 @@ test("binding layers reject duplicate slot names", { timeout: 8000 }, async () =
   );
 });
 
-test(
+void test(
   "closing a binding layer rejects pending calls and leaves the worker and another layer usable",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const worker = yield* Worker.spawn(entry);
+        const worker = yield* workerSpawn(entry);
         const lifetime = yield* Effect.scope;
         const layerScope = yield* Scope.fork(lifetime);
         const callerScope = yield* Scope.fork(lifetime);
@@ -145,7 +149,7 @@ test(
         );
         const pending = yield* Effect.forkIn(
           client
-            .wait({ milliseconds: 10000 })
+            .wait({ milliseconds: 10_000 })
             .pipe(Effect.provideContext(context), Scope.provide(callerScope)),
           callerScope,
         );
@@ -154,7 +158,9 @@ test(
           active = (yield* otherClient
             .info()
             .pipe(Effect.provideContext(otherContext), Scope.provide(otherCallerScope))).active;
-          if (!active) yield* Effect.sleep(10);
+          if (!active) {
+            yield* Effect.sleep(10);
+          }
         }
         assert.equal(active, 1);
 
@@ -195,13 +201,13 @@ test(
   },
 );
 
-test(
+void test(
   "closing a caller scope releases its connection while the binding layer and worker remain usable",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const worker = yield* Worker.spawn(entry);
+        const worker = yield* workerSpawn(entry);
         const lifetime = yield* Effect.scope;
         const layerScope = yield* Scope.fork(lifetime);
         const context = yield* Layer.buildWithScope(
@@ -213,14 +219,16 @@ test(
           Tasks().pipe(Effect.provideContext(context)),
         );
         const pending = yield* client
-          .wait({ milliseconds: 10000 })
+          .wait({ milliseconds: 10_000 })
           .pipe(Effect.provideContext(context), Scope.provide(callerScope), Effect.forkScoped);
         let active = 0;
         for (let i = 0; i < 100 && active === 0; i++) {
           active = (yield* client
             .info()
             .pipe(Effect.provideContext(context), Scope.provide(callerScope))).active;
-          if (!active) yield* Effect.sleep(10);
+          if (!active) {
+            yield* Effect.sleep(10);
+          }
         }
         assert.equal(active, 1);
 
@@ -262,13 +270,13 @@ test(
   },
 );
 
-test(
+void test(
   "a failed invocation can close the scope that acquired its RPC client",
   { timeout: 8000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const worker = yield* Worker.spawn(entry);
+        const worker = yield* workerSpawn(entry);
         const lease = yield* Scope.make();
         const request = Effect.flatMap(Tasks(), (client) => client.reject()).pipe(
           Scope.provide(lease),
@@ -281,16 +289,16 @@ test(
   },
 );
 
-test(
+void test(
   "worker death rejects pending calls and does not rebind later calls",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const worker = yield* Worker.spawn(entry);
+        const worker = yield* workerSpawn(entry);
         yield* Effect.gen(function* () {
           const client = yield* Tasks();
-          const pending = yield* client.wait({ milliseconds: 10000 }).pipe(Effect.forkScoped);
+          const pending = yield* client.wait({ milliseconds: 10_000 }).pipe(Effect.forkScoped);
           yield* Effect.sleep(40);
           yield* worker.terminate;
           assert.equal((yield* Fiber.await(pending))._tag, "Failure");
@@ -302,14 +310,14 @@ test(
   },
 );
 
-test("transport rejects malformed envelopes and oversized messages", () => {
+void test("transport rejects malformed envelopes and oversized messages", () => {
   assert.throws(() => decodeClient(JSON.stringify({ _tag: "Request", id: 1, tag: "echo" })));
   assert.throws(() => decodeClient(JSON.stringify({ _tag: "surprise" })));
   assert.throws(() => encode("x".repeat(maxMessageBytes)));
   assert.equal(decodeClient('{"_tag":"Ping"}')._tag, "Ping");
 });
 
-test("JSON envelope limits count UTF-8 bytes across code unit widths and escaping", () => {
+void test("JSON envelope limits count UTF-8 bytes across code unit widths and escaping", () => {
   for (const text of [
     "x",
     "\u007f",
@@ -349,7 +357,7 @@ test("JSON envelope limits count UTF-8 bytes across code unit widths and escapin
   }
 });
 
-test(
+void test(
   "a response received before the client run loop registers is buffered",
   { timeout: 4000 },
   async () => {
@@ -358,7 +366,7 @@ test(
       Effect.scoped(
         Effect.gen(function* () {
           const received = yield* Deferred.make<unknown>();
-          let receive: (message: unknown) => void = () => {};
+          let receive: (message: unknown) => void = ignore;
           const transport = yield* clientProtocol({
             send() {
               receive(encode(response));
@@ -388,7 +396,7 @@ test(
   },
 );
 
-test(
+void test(
   "a request response cannot overtake a suspended connection-wide control",
   { timeout: 4000 },
   async () => {
@@ -398,8 +406,8 @@ test(
           const started = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
           const answered = yield* Deferred.make<void>();
-          const delivered: string[] = [];
-          let receive: (message: unknown) => void = () => {};
+          const delivered: Array<string> = [];
+          let receive: (message: unknown) => void = ignore;
           const transport = yield* clientProtocol({
             send() {},
             close() {},
@@ -416,7 +424,9 @@ test(
                   yield* Deferred.await(release);
                 }
                 delivered.push(packet._tag);
-                if (packet._tag === "Exit") yield* Deferred.succeed(answered, undefined);
+                if (packet._tag === "Exit") {
+                  yield* Deferred.succeed(answered, undefined);
+                }
               }),
             )
             .pipe(Effect.forkScoped);
@@ -444,7 +454,7 @@ test(
   },
 );
 
-test(
+void test(
   "connection failure outranks a sibling answer received during failure delivery",
   { timeout: 4000 },
   async () => {
@@ -453,7 +463,7 @@ test(
         Effect.gen(function* () {
           const answered = yield* Deferred.make<void>();
           const outcomes: Array<readonly [string | number, string]> = [];
-          let receive: (message: unknown) => void = () => {};
+          let receive: (message: unknown) => void = ignore;
           const transport = yield* clientProtocol({
             send() {},
             close() {},
@@ -465,7 +475,9 @@ test(
           yield* transport
             .run(99, (packet) =>
               Effect.gen(function* () {
-                if (packet._tag !== "Exit") return;
+                if (packet._tag !== "Exit") {
+                  return;
+                }
                 outcomes.push([packet.requestId, packet.exit._tag]);
                 if (packet.requestId === 7) {
                   receive(
@@ -476,12 +488,14 @@ test(
                     }),
                   );
                 }
-                if (outcomes.length === 2) yield* Deferred.succeed(answered, undefined);
+                if (outcomes.length === 2) {
+                  yield* Deferred.succeed(answered, undefined);
+                }
               }),
             )
             .pipe(Effect.forkScoped);
           yield* Effect.yieldNow;
-          for (const id of [7, 8])
+          for (const id of [7, 8]) {
             yield* transport.send(99, {
               _tag: "Request",
               id,
@@ -489,6 +503,7 @@ test(
               payload: null,
               headers: [],
             });
+          }
           receive("not JSON");
           yield* Deferred.await(answered);
           assert.deepEqual(outcomes, [
@@ -501,7 +516,7 @@ test(
   },
 );
 
-test("handler layers are retained for their owner's lifetime", async () => {
+void test("handler layers are retained for their owner's lifetime", async () => {
   let released = false;
   const protocol = RpcGroup.make(Rpc.make("alive", { success: Schema.Boolean }));
   const handlers = protocol.toLayer(

@@ -40,7 +40,9 @@ const isFiles = (value) => Array.isArray(value) && value.every((file) => typeof 
 export const readObject = (file) => {
   /** @type {unknown} */
   const value = JSON.parse(readFileSync(file, "utf8"));
-  if (!isRecord(value)) throw new Error(`${file} must contain an object`);
+  if (!isRecord(value)) {
+    throw new Error(`${file} must contain an object`);
+  }
   return value;
 };
 
@@ -51,8 +53,12 @@ export const readDependencies = (file) => {
   const dependencies = {};
   for (const field of dependencyFields) {
     const value = pkg[field];
-    if (value === undefined) continue;
-    if (!isStrings(value)) throw new Error(`${file} ${field} must map names to strings`);
+    if (value === undefined) {
+      continue;
+    }
+    if (!isStrings(value)) {
+      throw new Error(`${file} ${field} must map names to strings`);
+    }
     dependencies[field] = value;
   }
   return { ...pkg, ...dependencies };
@@ -62,29 +68,37 @@ export const readDependencies = (file) => {
 export const readManifest = (file) => {
   const pkg = readDependencies(file);
   const { name, version, exports, bin, files } = pkg;
-  if (typeof name !== "string" || name === "" || typeof version !== "string" || version === "")
+  if (typeof name !== "string" || name === "" || typeof version !== "string" || version === "") {
     throw new Error(`${file} requires a package name and version`);
-  if (exports !== undefined && exports !== null && !isExports(exports))
+  }
+  if (exports !== undefined && exports !== null && !isExports(exports)) {
     throw new Error(`${file} has invalid exports`);
-  if (bin !== undefined && bin !== null && typeof bin !== "string" && !isStrings(bin))
+  }
+  if (bin !== undefined && bin !== null && typeof bin !== "string" && !isStrings(bin)) {
     throw new Error(`${file} has invalid bin targets`);
-  if (files !== undefined && !isFiles(files))
+  }
+  if (files !== undefined && !isFiles(files)) {
     throw new Error(`${file} files must be an array of strings`);
+  }
   return {
     ...pkg,
     name,
     version,
-    ...(exports === undefined ? {} : { exports }),
-    ...(bin === undefined ? {} : { bin }),
-    ...(files === undefined ? {} : { files }),
+    ...(exports === undefined ? null : { exports }),
+    ...(bin === undefined ? null : { bin }),
+    ...(files === undefined ? null : { files }),
   };
 };
 
 /** Every file an `exports` or `bin` value names, through its conditions. @param {unknown} value @returns {Generator<string>} */
 export const targets = function* (value) {
-  if (typeof value === "string") yield value;
-  else if (value !== null && typeof value === "object")
-    for (const target of Object.values(value)) yield* targets(target);
+  if (typeof value === "string") {
+    yield value;
+  } else if (value !== null && typeof value === "object") {
+    for (const target of Object.values(value)) {
+      yield* targets(target);
+    }
+  }
 };
 
 /** @param {PackageManifest} pkg @returns {[string, string][]} */

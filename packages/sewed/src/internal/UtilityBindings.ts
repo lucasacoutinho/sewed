@@ -1,5 +1,6 @@
 import { Context, Deferred, Effect, Exit, Schema } from "effect";
-import { makeBound, type Bound } from "../Binding.ts";
+import { makeBound } from "../Binding.ts";
+import type { Bound } from "../Binding.ts";
 import { Event } from "../Diagnostics.ts";
 import { SewedError } from "../SewedError.ts";
 import { electronPort, isElectronPort } from "./ElectronPort.ts";
@@ -68,9 +69,11 @@ const isCloseable = (value: unknown): value is { readonly close: () => void } =>
   "close" in value &&
   typeof value.close === "function";
 
-const closeTransferred = (ports: readonly unknown[]) => {
+const closeTransferred = (ports: ReadonlyArray<unknown>) => {
   for (const port of ports) {
-    if (!isCloseable(port)) continue;
+    if (!isCloseable(port)) {
+      continue;
+    }
     try {
       port.close();
     } catch {
@@ -82,8 +85,8 @@ const closeTransferred = (ports: readonly unknown[]) => {
 const closedError = (message: string) => new SewedError({ code: "Closed", message });
 
 export interface RemoteBindings {
-  readonly bindings: readonly Bound[];
-  readonly receive: (message: typeof ToUtility.Type, ports: readonly unknown[]) => void;
+  readonly bindings: ReadonlyArray<Bound>;
+  readonly receive: (message: typeof ToUtility.Type, ports: ReadonlyArray<unknown>) => void;
   readonly close: (reason?: SewedError) => void;
 }
 
@@ -100,13 +103,15 @@ export const remoteBindings = (
     connection?: Connection,
   ) => {
     const request = pending.get(requestId);
-    if (!request || request.completed) return false;
+    if (!request || request.completed) {
+      return false;
+    }
     request.completed = true;
     request.connection = connection;
     Deferred.doneUnsafe(request.deferred, result);
     return true;
   };
-  const receive = (message: typeof ToUtility.Type, ports: readonly unknown[]) => {
+  const receive = (message: typeof ToUtility.Type, ports: ReadonlyArray<unknown>) => {
     if (message._tag !== "Opened" && message._tag !== "Rejected") {
       closeTransferred(ports);
       return;
@@ -133,10 +138,14 @@ export const remoteBindings = (
       return;
     }
     const port = electronPort(ports[0]);
-    if (!finish(message.requestId, Effect.succeed(port), port)) port.close();
+    if (!finish(message.requestId, Effect.succeed(port), port)) {
+      port.close();
+    }
   };
   const close = (reason = closedError("Utility process disconnected")) => {
-    if (closed) return;
+    if (closed) {
+      return;
+    }
     closed = true;
     for (const request of pending.values()) {
       request.connection?.close();
@@ -149,12 +158,15 @@ export const remoteBindings = (
       connect: Effect.acquireRelease(
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
-            if (closed) return yield* closedError("Utility process is closed");
-            if (pending.size >= 128)
+            if (closed) {
+              return yield* closedError("Utility process is closed");
+            }
+            if (pending.size >= 128) {
               return yield* new SewedError({
                 code: "Limit",
                 message: "Utility binding request limit reached",
               });
+            }
             const requestId = String(nextRequestId++);
             const request = yield* Deferred.make<Connection, SewedError>();
             pending.set(requestId, { deferred: request, completed: false, connection: undefined });
@@ -166,19 +178,21 @@ export const remoteBindings = (
                 key,
                 requestId,
               } satisfies typeof FromUtility.Type);
-            } catch (cause) {
+            } catch (error) {
               pending.delete(requestId);
               return yield* new SewedError({
                 code: "Closed",
                 message: "Could not request a utility binding",
-                cause,
+                cause: error,
               });
             }
             return yield* restore(Deferred.await(request)).pipe(
               Effect.onExit((exit) =>
                 Effect.sync(() => {
                   const current = pending.get(requestId);
-                  if (!current) return;
+                  if (!current) {
+                    return;
+                  }
                   pending.delete(requestId);
                   if (Exit.isFailure(exit)) {
                     current.connection?.close();

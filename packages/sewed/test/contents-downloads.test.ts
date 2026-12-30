@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
-import type * as Dialog from "../src/Dialog.ts";
-import * as ContentsDownloads from "../src/internal/ContentsDownloads.ts";
-import * as ContentsPosture from "../src/internal/ContentsPosture.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
+import { WebContents } from "../src/Decidables.ts";
+import { sync } from "../src/Decision.ts";
+import type { SaveOptions } from "../src/Dialog.ts";
+import { install, observe, hook } from "../src/internal/ContentsDownloads.ts";
+import type { Governor, Observer, SessionLike } from "../src/internal/ContentsDownloads.ts";
+import { rendererFallbacks, guestFallbacks } from "../src/internal/ContentsPosture.ts";
+import { make as registryMake } from "../src/internal/DecisionRegistry.ts";
+import type { Resolver, Registry } from "../src/internal/DecisionRegistry.ts";
 
 class FakeItem extends EventEmitter {
   savePath = "";
@@ -59,25 +61,21 @@ const fire = (session: EventEmitter, contentsId: number, item: FakeItem) => {
   return prevented;
 };
 
-type Entry = ContentsDownloads.Governor & { readonly onAccepted: ContentsDownloads.Observer };
+type Entry = Governor & { readonly onAccepted: Observer };
 
 /** Governs and receives in one registration, as a window's `downloads` subscription does. */
-const register = (
-  session: ContentsDownloads.SessionLike,
-  contentsId: number,
-  entry: Entry,
-): (() => void) => {
-  const ungovern = ContentsDownloads.install(session, contentsId, entry);
-  const unobserve = ContentsDownloads.observe(session, contentsId, entry.onAccepted);
+const register = (session: SessionLike, contentsId: number, entry: Entry): (() => void) => {
+  const ungovern = install(session, contentsId, entry);
+  const unobserve = observe(session, contentsId, entry.onAccepted);
   return () => {
     unobserve();
     ungovern();
   };
 };
 
-test("a guest without a decider denies and reports the download", () => {
+void test("a guest without a decider denies and reports the download", () => {
   const session = new EventEmitter();
-  const blocked: string[] = [];
+  const blocked: Array<string> = [];
   const release = register(session, 5, {
     sourceId: "g1",
     onBlocked: (url) => blocked.push(url),
@@ -91,9 +89,9 @@ test("a guest without a decider denies and reports the download", () => {
   assert.equal(session.listenerCount("will-download"), 0);
 });
 
-test("a save decision sets the path and offers an adopted handle", () => {
+void test("a save decision sets the path and offers an adopted handle", () => {
   const session = new EventEmitter();
-  const accepted: unknown[] = [];
+  const accepted: Array<unknown> = [];
   const entry: Entry = {
     sourceId: "g1",
     onBlocked: () => assert.fail("blocked"),
@@ -101,7 +99,7 @@ test("a save decision sets the path and offers an adopted handle", () => {
     onAccepted: (handle) => accepted.push(handle),
   };
   const release = register(session, 5, entry);
-  const offers: unknown[] = [];
+  const offers: Array<unknown> = [];
   entry.decide = (offer) => {
     offers.push(offer);
     return { kind: "save", path: `/tmp/${offer.filename}` };
@@ -126,9 +124,9 @@ test("a save decision sets the path and offers an adopted handle", () => {
   release();
 });
 
-test("a deny decision prevents the download and reports it", () => {
+void test("a deny decision prevents the download and reports it", () => {
   const session = new EventEmitter();
-  const blocked: string[] = [];
+  const blocked: Array<string> = [];
   const entry: Entry = {
     sourceId: "g1",
     onBlocked: (url) => blocked.push(url),
@@ -141,9 +139,9 @@ test("a deny decision prevents the download and reports it", () => {
   release();
 });
 
-test("two guests on one session share one listener", () => {
+void test("two guests on one session share one listener", () => {
   const session = new EventEmitter();
-  const seen: string[] = [];
+  const seen: Array<string> = [];
   const entryFor = (sourceId: string): Entry => ({
     sourceId,
     onBlocked: () => seen.push(sourceId),
@@ -167,17 +165,17 @@ test("two guests on one session share one listener", () => {
 // alone meant the second replaced the first and its own end removed the native listener out from
 // under it: a download the decider denied then proceeded, with a subscriber still listening and
 // nothing reported to `blocked`.
-test("a second subscriber to one contents does not take governance away from the first when it ends", () => {
+void test("a second subscriber to one contents does not take governance away from the first when it ends", () => {
   const session = new EventEmitter();
-  const registry = Registry.make({
+  const registry = registryMake({
     owner: "contents",
-    fallbacks: ContentsPosture.rendererFallbacks(),
+    fallbacks: rendererFallbacks(),
   });
   registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => ({ kind: "deny" })),
+    WebContents.Download,
+    sync(() => ({ kind: "deny" })),
   );
-  const blocked: string[] = [];
+  const blocked: Array<string> = [];
   const subscribe = () =>
     register(session, 5, {
       sourceId: "w1",
@@ -203,9 +201,9 @@ test("a second subscriber to one contents does not take governance away from the
   assert.equal(blocked.length, 2);
 });
 
-test("an accepted download reaches every subscriber to the same contents, as one handle", () => {
+void test("an accepted download reaches every subscriber to the same contents, as one handle", () => {
   const session = new EventEmitter();
-  const accepted: unknown[] = [];
+  const accepted: Array<unknown> = [];
   const subscribe = () =>
     register(session, 5, {
       sourceId: "w1",
@@ -230,13 +228,13 @@ test("an accepted download reaches every subscriber to the same contents, as one
 // to keep a single `onAccepted` slot that each subscription overwrote and each ending subscription
 // reset, so after any overlap the survivor received nothing again, permanently, and an accepted
 // download ran with nobody holding its handle.
-test("a guest's own entry keeps governing while its subscriptions come and go", () => {
+void test("a guest's own entry keeps governing while its subscriptions come and go", () => {
   const session = new EventEmitter();
-  const registry = Registry.make({
+  const registry = registryMake({
     owner: "contents",
-    fallbacks: ContentsPosture.guestFallbacks(undefined),
+    fallbacks: guestFallbacks(undefined),
   });
-  const blocked: string[] = [];
+  const blocked: Array<string> = [];
   const governing: Entry = {
     sourceId: "g1",
     onBlocked: (url) => blocked.push(url),
@@ -244,7 +242,7 @@ test("a guest's own entry keeps governing while its subscriptions come and go", 
     onAccepted: () => {},
   };
   register(session, 5, governing);
-  const received: Record<"first" | "second", unknown[]> = { first: [], second: [] };
+  const received: Record<"first" | "second", Array<unknown>> = { first: [], second: [] };
   const subscribe = (who: "first" | "second") =>
     register(session, 5, {
       ...governing,
@@ -258,8 +256,8 @@ test("a guest's own entry keeps governing while its subscriptions come and go", 
   assert.deepEqual(blocked, ["https://example.com/report.pdf"], "one download, reported once");
 
   const removeDecider = registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => ({ kind: "save", path: "/tmp/report.pdf" })),
+    WebContents.Download,
+    sync(() => ({ kind: "save", path: "/tmp/report.pdf" })),
   );
   assert.equal(fire(session, 5, new FakeItem()), false);
   assert.equal(received.first.length, 1, "both subscribers receive while both are subscribed");
@@ -288,20 +286,20 @@ test("a guest's own entry keeps governing while its subscriptions come and go", 
 // `internal/WebContents.ts` and `internal/GuestView.ts` both wire into `Entry.decide`, proven here
 // against the real dispatch `ContentsDownloads.install` drives, without needing Electron.
 const resolvedDecide =
-  (registry: Registry.Resolver<"contents">): ContentsDownloads.Governor["decide"] =>
+  (registry: Resolver<"contents">): Governor["decide"] =>
   (offer) =>
-    registry.resolveSync(Decidables.WebContents.Download, offer);
+    registry.resolveSync(WebContents.Download, offer);
 
 const hookedRegistry = (
-  session: ContentsDownloads.SessionLike,
+  session: SessionLike,
   contentsId: number,
-  blocked: string[],
-): Registry.Registry<"contents"> => {
-  const registry: Registry.Registry<"contents"> = Registry.make({
+  blocked: Array<string>,
+): Registry<"contents"> => {
+  const registry: Registry<"contents"> = registryMake({
     owner: "contents",
-    fallbacks: ContentsPosture.rendererFallbacks(),
+    fallbacks: rendererFallbacks(),
     hooks: [
-      ContentsDownloads.hook(session, contentsId, () => ({
+      hook(session, contentsId, () => ({
         sourceId: `w${contentsId}`,
         onBlocked: (url) => blocked.push(url),
         decide: resolvedDecide(registry),
@@ -313,8 +311,8 @@ const hookedRegistry = (
 
 const trackedSession = () => {
   const events = new EventEmitter();
-  const removed: string[] = [];
-  const session: ContentsDownloads.SessionLike = {
+  const removed: Array<string> = [];
+  const session: SessionLike = {
     on: (event, listener) => {
       events.on(event, listener);
     },
@@ -326,14 +324,14 @@ const trackedSession = () => {
   return { session, events, removed };
 };
 
-test("a download decider governs with no observers and after the last observer ends", () => {
+void test("a download decider governs with no observers and after the last observer ends", () => {
   const { session, events, removed } = trackedSession();
-  const blocked: string[] = [];
+  const blocked: Array<string> = [];
   const registry = hookedRegistry(session, 5, blocked);
   let decisions = 0;
   const removeDecider = registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => {
+    WebContents.Download,
+    sync(() => {
       decisions += 1;
       return { kind: "deny" };
     }),
@@ -369,12 +367,12 @@ test("a download decider governs with no observers and after the last observer e
   assert.deepEqual(removed, ["will-download"], "the last removal detaches the listener once");
 });
 
-test("an accepted item is not adopted when only a download decider observes policy", () => {
+void test("an accepted item is not adopted when only a download decider observes policy", () => {
   const { session, events, removed } = trackedSession();
   const registry = hookedRegistry(session, 5, []);
   const removeDecider = registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => ({ kind: "prompt" })),
+    WebContents.Download,
+    sync(() => ({ kind: "prompt" })),
   );
   const item = new FakeItem();
   assert.equal(fire(events, 5, item), false);
@@ -384,11 +382,11 @@ test("an accepted item is not adopted when only a download decider observes poli
   assert.deepEqual(removed, ["will-download"]);
 });
 
-test("removing the last download decider leaves subscribers on the renderer prompt fallback", () => {
+void test("removing the last download decider leaves subscribers on the renderer prompt fallback", () => {
   const { session, events, removed } = trackedSession();
-  const blocked: string[] = [];
+  const blocked: Array<string> = [];
   const registry = hookedRegistry(session, 5, blocked);
-  const accepted: unknown[] = [];
+  const accepted: Array<unknown> = [];
   const removeObserver = register(session, 5, {
     sourceId: "w5",
     onBlocked: (url) => blocked.push(url),
@@ -396,8 +394,8 @@ test("removing the last download decider leaves subscribers on the renderer prom
     onAccepted: (handle) => accepted.push(handle),
   });
   const removeDecider = registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => ({ kind: "deny" })),
+    WebContents.Download,
+    sync(() => ({ kind: "deny" })),
   );
 
   assert.equal(fire(events, 5, new FakeItem()), true);
@@ -420,16 +418,16 @@ test("removing the last download decider leaves subscribers on the renderer prom
 // `internal/WebContents.ts` build their own: a bare `Registry.make({ owner: "contents" })` is a
 // posture no production contents has, and building these on one is how a broken download decider
 // came to reach a window's save dialog while every test still passed.
-test("a decider that throws denies a guest's download, and the denial reports as a download", () => {
+void test("a decider that throws denies a guest's download, and the denial reports as a download", () => {
   const session = new EventEmitter();
   const blocked: Array<{ readonly kind: "download"; readonly url: string }> = [];
-  const registry = Registry.make({
+  const registry = registryMake({
     owner: "contents",
-    fallbacks: ContentsPosture.guestFallbacks(undefined),
+    fallbacks: guestFallbacks(undefined),
   });
   registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => {
+    WebContents.Download,
+    sync(() => {
       throw new Error("a broken decider");
     }),
   );
@@ -449,16 +447,16 @@ test("a decider that throws denies a guest's download, and the denial reports as
 // registry overrides the download fallback to `prompt`, so nobody objecting hands the item to
 // Electron's save dialog — but a decider that threw decided nothing, and `Download`'s declared
 // failure denies on both owners. Without that declaration this download is accepted and saved.
-test("a decider that throws denies a window's download too, where nobody objecting would prompt", () => {
+void test("a decider that throws denies a window's download too, where nobody objecting would prompt", () => {
   const session = new EventEmitter();
-  const blocked: string[] = [];
-  const registry = Registry.make({
+  const blocked: Array<string> = [];
+  const registry = registryMake({
     owner: "contents",
-    fallbacks: ContentsPosture.rendererFallbacks(),
+    fallbacks: rendererFallbacks(),
   });
   registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => {
+    WebContents.Download,
+    sync(() => {
       throw new Error("a broken decider");
     }),
   );
@@ -475,22 +473,22 @@ test("a decider that throws denies a window's download too, where nobody objecti
   release();
 });
 
-test("two deciders installed on the registry compose restrictively through the same dispatch", () => {
+void test("two deciders installed on the registry compose restrictively through the same dispatch", () => {
   const session = new EventEmitter();
-  const accepted: unknown[] = [];
-  const registry = Registry.make({
+  const accepted: Array<unknown> = [];
+  const registry = registryMake({
     owner: "contents",
-    fallbacks: ContentsPosture.rendererFallbacks(),
+    fallbacks: rendererFallbacks(),
   });
   // Installed in the order the least restrictive answer would win under "the latest decider wins",
   // which restrictive composition never does: "prompt" outranks "save" regardless of install order.
   registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => ({ kind: "save", path: "/tmp/x" })),
+    WebContents.Download,
+    sync(() => ({ kind: "save", path: "/tmp/x" })),
   );
   registry.install(
-    Decidables.WebContents.Download,
-    Decision.sync(() => ({ kind: "prompt" })),
+    WebContents.Download,
+    sync(() => ({ kind: "prompt" })),
   );
   const entry: Entry = {
     sourceId: "w1",
@@ -507,15 +505,15 @@ test("two deciders installed on the registry compose restrictively through the s
   release();
 });
 
-const saveAs: Dialog.SaveOptions = {
+const saveAs: SaveOptions = {
   title: "Save As",
   defaultPath: "report.pdf",
   filters: [{ name: "PDF Document", extensions: ["pdf"] }],
 };
 
-test("a prompt decision applies its save dialog options and offers an adopted handle", () => {
+void test("a prompt decision applies its save dialog options and offers an adopted handle", () => {
   const session = new EventEmitter();
-  const accepted: unknown[] = [];
+  const accepted: Array<unknown> = [];
   const release = register(session, 5, {
     sourceId: "w1",
     onBlocked: () => assert.fail("blocked"),
@@ -530,10 +528,10 @@ test("a prompt decision applies its save dialog options and offers an adopted ha
   release();
 });
 
-test("a prompt decision's save dialog properties reach setSaveDialogOptions verbatim", () => {
+void test("a prompt decision's save dialog properties reach setSaveDialogOptions verbatim", () => {
   const session = new EventEmitter();
-  const accepted: unknown[] = [];
-  const withProperties: Dialog.SaveOptions = { ...saveAs, properties: ["dontAddToRecent"] };
+  const accepted: Array<unknown> = [];
+  const withProperties: SaveOptions = { ...saveAs, properties: ["dontAddToRecent"] };
   const release = register(session, 5, {
     sourceId: "w1",
     onBlocked: () => assert.fail("blocked"),
@@ -546,9 +544,9 @@ test("a prompt decision's save dialog properties reach setSaveDialogOptions verb
   release();
 });
 
-test("a prompt decision without options leaves Electron's own save dialog", () => {
+void test("a prompt decision without options leaves Electron's own save dialog", () => {
   const session = new EventEmitter();
-  const accepted: unknown[] = [];
+  const accepted: Array<unknown> = [];
   const release = register(session, 5, {
     sourceId: "w1",
     onBlocked: () => assert.fail("blocked"),
@@ -563,20 +561,20 @@ test("a prompt decision without options leaves Electron's own save dialog", () =
   release();
 });
 
-test("the registry denies rather than propagate a decider's off-schema dialog options", () => {
+void test("the registry denies rather than propagate a decider's off-schema dialog options", () => {
   const session = new EventEmitter();
-  const blocked: string[] = [];
-  const registry = Registry.make({
+  const blocked: Array<string> = [];
+  const registry = registryMake({
     owner: "contents",
-    fallbacks: ContentsPosture.rendererFallbacks(),
+    fallbacks: rendererFallbacks(),
   });
   registry.install(
-    Decidables.WebContents.Download,
+    WebContents.Download,
     // `filters` is a non-empty array in `Dialog.SaveOptions`; an empty one is off-schema, the same
     // way a decider that throws is — the registry's own resolution denies rather than let it reach
     // `ContentsDownloads`'s own dialog handling at all.
     // @ts-expect-error Deliberately invalid filters must also be rejected at runtime.
-    Decision.sync(() => ({ kind: "prompt", dialog: { filters: [] } })),
+    sync(() => ({ kind: "prompt", dialog: { filters: [] } })),
   );
   const release = register(session, 5, {
     sourceId: "w1",

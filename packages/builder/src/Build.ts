@@ -29,37 +29,37 @@ export interface BuildDesktopOptions {
 export const buildDesktop = async (
   config: DesktopBuildConfig,
   options: BuildDesktopOptions,
-): Promise<readonly DesktopBuildResult[]> => {
-  const targets: readonly DesktopTarget[] =
+): Promise<ReadonlyArray<DesktopBuildResult>> => {
+  const targets: ReadonlyArray<DesktopTarget> =
     options.target === "all" ? ["electron", "electrobun"] : [options.target];
-  const results: DesktopBuildResult[] = [];
+  const results: Array<DesktopBuildResult> = [];
   for (const target of targets) {
     if (target === "electron") {
       results.push(
         await buildElectron(config, {
-          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-          ...(options.platform === undefined ? {} : { platform: options.platform }),
-          ...(options.arch === undefined ? {} : { arch: options.arch }),
-          ...(options.version === undefined ? {} : { version: options.version }),
-          ...(options.channel === undefined ? {} : { channel: options.channel }),
-          ...(options.dirOnly === undefined ? {} : { dirOnly: options.dirOnly }),
-          ...(options.publish === undefined ? {} : { publish: options.publish }),
+          ...(options.cwd === undefined ? null : { cwd: options.cwd }),
+          ...(options.platform === undefined ? null : { platform: options.platform }),
+          ...(options.arch === undefined ? null : { arch: options.arch }),
+          ...(options.version === undefined ? null : { version: options.version }),
+          ...(options.channel === undefined ? null : { channel: options.channel }),
+          ...(options.dirOnly === undefined ? null : { dirOnly: options.dirOnly }),
+          ...(options.publish === undefined ? null : { publish: options.publish }),
           ...(options.signExecutable === undefined
-            ? {}
+            ? null
             : { signExecutable: options.signExecutable }),
         }),
       );
     } else {
       results.push(
         await buildElectrobun(config, {
-          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-          ...(options.platform === undefined ? {} : { platform: options.platform }),
-          ...(options.arch === undefined ? {} : { arch: options.arch }),
-          ...(options.version === undefined ? {} : { version: options.version }),
-          ...(options.channel === undefined ? {} : { channel: options.channel }),
-          ...(options.dirOnly === undefined ? {} : { dirOnly: options.dirOnly }),
+          ...(options.cwd === undefined ? null : { cwd: options.cwd }),
+          ...(options.platform === undefined ? null : { platform: options.platform }),
+          ...(options.arch === undefined ? null : { arch: options.arch }),
+          ...(options.version === undefined ? null : { version: options.version }),
+          ...(options.channel === undefined ? null : { channel: options.channel }),
+          ...(options.dirOnly === undefined ? null : { dirOnly: options.dirOnly }),
           ...(options.prebuiltElectrobunAppDir === undefined
-            ? {}
+            ? null
             : { prebuiltAppDir: options.prebuiltElectrobunAppDir }),
         }),
       );

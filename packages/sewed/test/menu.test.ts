@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import * as Menu from "../src/Menu.ts";
+import { ApplicationOptions } from "../src/Menu.ts";
 
 // `Menu.ts` is an inert schema with no Electron dependency, so its decode rules are provable
 // with no Electron running — the same schema `internal/ApplicationMenu.ts`'s `decodeOptions`
 // decodes before installing the native menu, wrapping a decode failure into `Protocol`.
-const decodeOptions = Schema.decodeUnknownSync(Menu.ApplicationOptions);
+const decodeOptions = Schema.decodeUnknownSync(ApplicationOptions);
 
 const roles = [
   "undo",
@@ -53,18 +53,20 @@ const roles = [
   "stopSpeaking",
 ] as const;
 
-test("every Electron role but shareMenu decodes as a leaf item", () => {
+void test("every Electron role but shareMenu decodes as a leaf item", () => {
   for (const role of roles) {
     const decoded = decodeOptions({
       items: [{ kind: "submenu", label: "Menu", items: [{ kind: "role", role }] }],
     });
     const [submenu] = decoded.items;
     assert.equal(submenu?.kind, "submenu");
-    if (submenu?.kind === "submenu") assert.deepEqual(submenu.items, [{ kind: "role", role }]);
+    if (submenu?.kind === "submenu") {
+      assert.deepEqual(submenu.items, [{ kind: "role", role }]);
+    }
   }
 });
 
-test("shareMenu is not a supported role, at decode", () => {
+void test("shareMenu is not a supported role, at decode", () => {
   assert.throws(() =>
     decodeOptions({
       items: [{ kind: "submenu", label: "Menu", items: [{ kind: "role", role: "shareMenu" }] }],
@@ -72,11 +74,11 @@ test("shareMenu is not a supported role, at decode", () => {
   );
 });
 
-test("a leaf role at the top level is refused at decode, as before", () => {
+void test("a leaf role at the top level is refused at decode, as before", () => {
   assert.throws(() => decodeOptions({ items: [{ kind: "role", role: "undo" }] }));
 });
 
-test("a help submenu keeps its custom items", () => {
+void test("a help submenu keeps its custom items", () => {
   const decoded = decodeOptions({
     items: [
       {
@@ -89,10 +91,12 @@ test("a help submenu keeps its custom items", () => {
   });
   const [submenu] = decoded.items;
   assert.equal(submenu?.kind, "submenu");
-  if (submenu?.kind === "submenu") assert.equal(submenu.items.length, 1);
+  if (submenu?.kind === "submenu") {
+    assert.equal(submenu.items.length, 1);
+  }
 });
 
-test("a window submenu role keeps its custom items too", () => {
+void test("a window submenu role keeps its custom items too", () => {
   const decoded = decodeOptions({
     items: [
       {
@@ -107,7 +111,7 @@ test("a window submenu role keeps its custom items too", () => {
   assert.equal(submenu?.kind, "submenu");
 });
 
-test("a services submenu accepts only an empty items list", () => {
+void test("a services submenu accepts only an empty items list", () => {
   const decoded = decodeOptions({
     items: [{ kind: "submenu", role: "services", label: "Services", items: [] }],
   });
@@ -128,7 +132,7 @@ test("a services submenu accepts only an empty items list", () => {
   );
 });
 
-test("a recentDocuments submenu with custom items is refused at decode", () => {
+void test("a recentDocuments submenu with custom items is refused at decode", () => {
   assert.throws(() =>
     decodeOptions({
       items: [
@@ -148,11 +152,11 @@ test("a recentDocuments submenu with custom items is refused at decode", () => {
   assert.equal(submenu?.kind, "submenu");
 });
 
-test("a submenu with no role still refuses an empty items list", () => {
+void test("a submenu with no role still refuses an empty items list", () => {
   assert.throws(() => decodeOptions({ items: [{ kind: "submenu", label: "Empty", items: [] }] }));
 });
 
-test("a role submenu may omit label; Electron supplies its own", () => {
+void test("a role submenu may omit label; Electron supplies its own", () => {
   const help = decodeOptions({
     items: [
       { kind: "submenu", role: "help", items: [{ kind: "command", id: "docs", label: "Docs" }] },
@@ -160,17 +164,21 @@ test("a role submenu may omit label; Electron supplies its own", () => {
   });
   const [helpSubmenu] = help.items;
   assert.equal(helpSubmenu?.kind, "submenu");
-  if (helpSubmenu?.kind === "submenu") assert.equal(helpSubmenu.label, undefined);
+  if (helpSubmenu?.kind === "submenu") {
+    assert.equal(helpSubmenu.label, undefined);
+  }
 
   const services = decodeOptions({
     items: [{ kind: "submenu", role: "services", items: [] }],
   });
   const [servicesSubmenu] = services.items;
   assert.equal(servicesSubmenu?.kind, "submenu");
-  if (servicesSubmenu?.kind === "submenu") assert.equal(servicesSubmenu.label, undefined);
+  if (servicesSubmenu?.kind === "submenu") {
+    assert.equal(servicesSubmenu.label, undefined);
+  }
 });
 
-test("a role-less submenu still needs a label of its own", () => {
+void test("a role-less submenu still needs a label of its own", () => {
   assert.throws(() =>
     decodeOptions({
       items: [{ kind: "submenu", items: [{ kind: "command", id: "docs", label: "Docs" }] }],
@@ -178,7 +186,7 @@ test("a role-less submenu still needs a label of its own", () => {
   );
 });
 
-test("a role Sewed does not recognize as a submenu role is refused, even beside a label and nonempty items that would otherwise pass as role-less", () => {
+void test("a role Sewed does not recognize as a submenu role is refused, even beside a label and nonempty items that would otherwise pass as role-less", () => {
   assert.throws(() =>
     decodeOptions({
       items: [

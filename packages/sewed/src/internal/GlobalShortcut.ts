@@ -1,13 +1,13 @@
 import { globalShortcut } from "electron";
 import { Cause, Effect, Queue, Schema, Stream } from "effect";
 import type { Scope } from "effect";
-import * as GlobalShortcut from "../GlobalShortcut.ts";
+import { Accelerator as GlobalShortcutAccelerator } from "../GlobalShortcut.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 export { Accelerator } from "../GlobalShortcut.ts";
 import { nativeError } from "./NativeOperation.ts";
 
-const decodeAccelerator = Schema.decodeUnknownSync(GlobalShortcut.Accelerator);
+const decodeAccelerator = Schema.decodeUnknownSync(GlobalShortcutAccelerator);
 type Observer = Queue.Queue<void, SewedError | Cause.Done>;
 
 const closedError = () => new SewedError({ code: "Closed", message: "Global shortcut is closed" });
@@ -31,7 +31,9 @@ export const register = (
       catch: (cause) => nativeError("Could not validate global shortcut accelerator", cause),
     });
     const onPress = () => {
-      if (closed) return;
+      if (closed) {
+        return;
+      }
       for (const queue of observers) {
         if (!Queue.offerUnsafe(queue, undefined)) {
           Queue.failCauseUnsafe(queue, Cause.fail(limitError()));

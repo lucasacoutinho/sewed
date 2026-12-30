@@ -5,9 +5,28 @@ import { assetUrl, electronRoots, isWithin, rendererOverride } from "./DesktopPa
 import { app, dialog, globalShortcut, shell } from "electron";
 import type { OpenDialogOptions, SaveDialogOptions } from "electron";
 import { Effect, Schema, Stream } from "effect";
-import * as App from "../App.ts";
-import * as BrowserWindow from "../BrowserWindow.ts";
-import * as Dialog from "../Dialog.ts";
+import {
+  info as appInfo,
+  path as appPath,
+  quit as appQuit,
+  exit as appExit,
+  terminate as appTerminate,
+  menu as appMenu,
+  dock as appDock,
+  launches as appLaunches,
+  activations as appActivations,
+  decide as appDecide,
+  windows as appWindows,
+  window as appWindow,
+  focusedWindow as appFocusedWindow,
+  windowsCreated as appWindowsCreated,
+  willQuit as appWillQuit,
+} from "../App.ts";
+import type { Bound } from "../Binding.ts";
+import { make as browserWindowMake } from "../BrowserWindow.ts";
+import type { Handle, Options } from "../BrowserWindow.ts";
+import { MessageOptions, OpenOptions, SaveOptions, OpenResult, SaveResult } from "../Dialog.ts";
+import type { FileFilter } from "../Dialog.ts";
 import type {
   DesktopDriver,
   DownloadEvent,
@@ -17,28 +36,48 @@ import type {
   WindowOptions,
 } from "../DesktopHost.ts";
 import { MainContext } from "../RuntimeContext.ts";
-import * as Session from "../Session.ts";
+import {
+  defaultSession as sessionDefaultSession,
+  fromPartition as sessionFromPartition,
+} from "../Session.ts";
+import type { Handle as SessionHandle2 } from "../Session.ts";
 import { SewedError } from "../SewedError.ts";
-import * as UtilityHost from "../UtilityHost.ts";
-import * as Clipboard from "./Clipboard.ts";
-import { makeElectronUpdater, type ElectronUpdaterLike } from "./ElectronUpdater.ts";
-import * as GlobalShortcut from "./GlobalShortcut.ts";
-import * as NativeTheme from "./NativeTheme.ts";
-import * as Notification from "./Notification.ts";
-import * as Screen from "./Screen.ts";
-import * as Tray from "./Tray.ts";
-import * as Window from "./Window.ts";
+import { spawn as utilityHostSpawn } from "../UtilityHost.ts";
+import {
+  read as clipboardRead,
+  write as clipboardWrite,
+  formats as clipboardFormats,
+  clear as clipboardClear,
+} from "./Clipboard.ts";
+import { makeElectronUpdater } from "./ElectronUpdater.ts";
+import type { ElectronUpdaterLike } from "./ElectronUpdater.ts";
+import { register as globalShortcutRegister } from "./GlobalShortcut.ts";
+import {
+  current as nativeThemeCurrent,
+  state as nativeThemeState,
+  setSource as nativeThemeSetSource,
+} from "./NativeTheme.ts";
+import { supported as notificationSupported, show as notificationShow } from "./Notification.ts";
+import {
+  primary as screenPrimary,
+  displays,
+  cursor as screenCursor,
+  changes as screenChanges,
+} from "./Screen.ts";
+import { make as trayMake } from "./Tray.ts";
+import type { Handle as TrayHandle2 } from "./Tray.ts";
+import { isOpen } from "./Window.ts";
 
-const decodeMessageOptions = Schema.decodeUnknownSync(Dialog.MessageOptions);
-const decodeOpenOptions = Schema.decodeUnknownSync(Dialog.OpenOptions);
-const decodeSaveOptions = Schema.decodeUnknownSync(Dialog.SaveOptions);
-const decodeOpenResult = Schema.decodeUnknownSync(Dialog.OpenResult);
-const decodeSaveResult = Schema.decodeUnknownSync(Dialog.SaveResult);
+const decodeMessageOptions = Schema.decodeUnknownSync(MessageOptions);
+const decodeOpenOptions = Schema.decodeUnknownSync(OpenOptions);
+const decodeSaveOptions = Schema.decodeUnknownSync(SaveOptions);
+const decodeOpenResult = Schema.decodeUnknownSync(OpenResult);
+const decodeSaveResult = Schema.decodeUnknownSync(SaveResult);
 
-const electronSessions = new WeakMap<SessionHandle, Session.Handle>();
-const desktopWindows = new WeakMap<BrowserWindow.Handle, WindowHandle>();
+const electronSessions = new WeakMap<SessionHandle, SessionHandle2>();
+const desktopWindows = new WeakMap<Handle, WindowHandle>();
 
-const wrapSession = (handle: Session.Handle, partition: string): SessionHandle => {
+const wrapSession = (handle: SessionHandle2, partition: string): SessionHandle => {
   const wrapped: SessionHandle = {
     partition,
     cookies: {
@@ -55,9 +94,11 @@ const wrapSession = (handle: Session.Handle, partition: string): SessionHandle =
   return wrapped;
 };
 
-const wrapWindow = (win: BrowserWindow.Handle): WindowHandle => {
+const wrapWindow = (win: Handle): WindowHandle => {
   const cached = desktopWindows.get(win);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    return cached;
+  }
   const wrapped: WindowHandle = {
     id: win.id,
     show: win.show,
@@ -81,24 +122,25 @@ const wrapWindow = (win: BrowserWindow.Handle): WindowHandle => {
     setBackgroundColor: win.setBackgroundColor,
     setTitleBarOverlay: (overlay) =>
       win.setTitleBarOverlay({
-        ...(overlay.color === undefined ? {} : { color: overlay.color }),
-        ...(overlay.symbolColor === undefined ? {} : { symbolColor: overlay.symbolColor }),
-        ...(overlay.height === undefined ? {} : { height: overlay.height }),
+        ...(overlay.color === undefined ? null : { color: overlay.color }),
+        ...(overlay.symbolColor === undefined ? null : { symbolColor: overlay.symbolColor }),
+        ...(overlay.height === undefined ? null : { height: overlay.height }),
       }),
     setMenuBarVisibility: win.setMenuBarVisibility,
     current: win.current,
     state: win.state,
     closed: Effect.andThen(
       MainContext,
-      Effect.sync(() => !Window.isOpen(win)),
+      Effect.sync(() => !isOpen(win)),
     ),
     awaitClosed: win.awaitClosed,
     decide: win.decide,
     webContents: {
-      load: (entry, options) =>
-        win.webContents.load(entry as never, {
-          bindings: (options?.bindings ?? []) as never,
-        }),
+      load: (entry, options) => {
+        // The portable signature has already checked the bindings against the entry's slots.
+        const bindings: ReadonlyArray<Bound> = options?.bindings ?? [];
+        return win.webContents.load<string, ReadonlyArray<Bound>>(entry, { bindings });
+      },
       reload: win.webContents.reload,
       url: Effect.map(win.webContents.current, (snapshot) =>
         "url" in snapshot.state
@@ -118,8 +160,8 @@ const wrapWindow = (win: BrowserWindow.Handle): WindowHandle => {
                       return {
                         kind: "started",
                         url,
-                        ...(details.savePath === "" ? {} : { filename: details.savePath }),
-                        ...(state.totalBytes > 0 ? { totalBytes: state.totalBytes } : {}),
+                        ...(details.savePath === "" ? null : { filename: details.savePath }),
+                        ...(state.totalBytes > 0 ? { totalBytes: state.totalBytes } : null),
                       };
                     }
                     if (state.status === "active") {
@@ -127,15 +169,15 @@ const wrapWindow = (win: BrowserWindow.Handle): WindowHandle => {
                         kind: "progress",
                         url,
                         receivedBytes: state.receivedBytes,
-                        ...(state.totalBytes > 0 ? { totalBytes: state.totalBytes } : {}),
+                        ...(state.totalBytes > 0 ? { totalBytes: state.totalBytes } : null),
                       };
                     }
                     if (state.outcome === "completed") {
                       return {
                         kind: "completed",
                         url,
-                        ...(details.savePath === "" ? {} : { path: details.savePath }),
-                        ...(state.totalBytes > 0 ? { totalBytes: state.totalBytes } : {}),
+                        ...(details.savePath === "" ? null : { path: details.savePath }),
+                        ...(state.totalBytes > 0 ? { totalBytes: state.totalBytes } : null),
                       };
                     }
                     return {
@@ -188,7 +230,7 @@ const wrapWindow = (win: BrowserWindow.Handle): WindowHandle => {
   return wrapped;
 };
 
-const wrapTray = (handle: Tray.Handle): TrayHandle => ({
+const wrapTray = (handle: TrayHandle2): TrayHandle => ({
   setTooltip: handle.setToolTip,
   setTitle: () =>
     Effect.andThen(
@@ -235,7 +277,7 @@ const wrapTray = (handle: Tray.Handle): TrayHandle => ({
   events: handle.events,
 });
 
-const filters = (values: readonly Dialog.FileFilter[] | undefined) =>
+const filters = (values: ReadonlyArray<FileFilter> | undefined) =>
   values?.map((value) => ({ name: value.name, extensions: [...value.extensions] })) ?? [];
 
 const standaloneDialog: DesktopDriver["dialog"] = {
@@ -251,8 +293,12 @@ const standaloneDialog: DesktopDriver["dialog"] = {
       const properties: OpenDialogOptions["properties"] = [
         mode === "file" ? "openFile" : "openDirectory",
       ];
-      if (multiple) properties.push("multiSelections");
-      if (given !== undefined) properties.push(...given);
+      if (multiple) {
+        properties.push("multiSelections");
+      }
+      if (given !== undefined) {
+        properties.push(...given);
+      }
       return yield* Effect.tryPromise({
         try: () =>
           dialog
@@ -321,7 +367,7 @@ const standaloneDialog: DesktopDriver["dialog"] = {
               ...rest,
               buttons: [...buttons],
               ...(checkbox === undefined
-                ? {}
+                ? null
                 : { checkboxLabel: checkbox.label, checkboxChecked: checkbox.checked ?? false }),
             })
             .then((result) => ({
@@ -341,36 +387,42 @@ const nativeShellError = (cause: unknown) =>
     ? cause
     : new SewedError({ code: "Native", message: "Shell operation failed", cause });
 
-const mapWindowOptions = (options: WindowOptions = {}): BrowserWindow.Options => {
+const mapWindowOptions = (options: WindowOptions = {}): Options => {
   const nativeSession =
     options.session === undefined ? undefined : electronSessions.get(options.session);
   return {
-    ...(options.title === undefined ? {} : { title: options.title }),
-    ...(options.x === undefined ? {} : { x: options.x }),
-    ...(options.y === undefined ? {} : { y: options.y }),
-    ...(options.width === undefined ? {} : { width: options.width }),
-    ...(options.height === undefined ? {} : { height: options.height }),
-    ...(options.minWidth === undefined ? {} : { minWidth: options.minWidth }),
-    ...(options.minHeight === undefined ? {} : { minHeight: options.minHeight }),
-    ...(options.show === undefined ? {} : { show: options.show }),
-    ...(options.resizable === undefined ? {} : { resizable: options.resizable }),
-    ...(options.movable === undefined ? {} : { movable: options.movable }),
-    ...(options.minimizable === undefined ? {} : { minimizable: options.minimizable }),
-    ...(options.maximizable === undefined ? {} : { maximizable: options.maximizable }),
-    ...(options.closable === undefined ? {} : { closable: options.closable }),
-    ...(options.fullScreenable === undefined ? {} : { fullScreenable: options.fullScreenable }),
-    ...(options.alwaysOnTop === undefined ? {} : { alwaysOnTop: options.alwaysOnTop }),
-    ...(options.fullScreen === undefined ? {} : { fullscreen: options.fullScreen }),
-    ...(options.transparent === undefined ? {} : { transparent: options.transparent }),
-    ...(options.frame === undefined ? {} : { frame: options.frame }),
-    ...(options.backgroundColor === undefined ? {} : { backgroundColor: options.backgroundColor }),
-    ...(options.autoHideMenuBar === undefined ? {} : { autoHideMenuBar: options.autoHideMenuBar }),
-    ...(options.titleBarStyle === undefined ? {} : { titleBarStyle: options.titleBarStyle }),
-    ...(options.titleBarOverlay === undefined ? {} : { titleBarOverlay: options.titleBarOverlay }),
+    ...(options.title === undefined ? null : { title: options.title }),
+    ...(options.x === undefined ? null : { x: options.x }),
+    ...(options.y === undefined ? null : { y: options.y }),
+    ...(options.width === undefined ? null : { width: options.width }),
+    ...(options.height === undefined ? null : { height: options.height }),
+    ...(options.minWidth === undefined ? null : { minWidth: options.minWidth }),
+    ...(options.minHeight === undefined ? null : { minHeight: options.minHeight }),
+    ...(options.show === undefined ? null : { show: options.show }),
+    ...(options.resizable === undefined ? null : { resizable: options.resizable }),
+    ...(options.movable === undefined ? null : { movable: options.movable }),
+    ...(options.minimizable === undefined ? null : { minimizable: options.minimizable }),
+    ...(options.maximizable === undefined ? null : { maximizable: options.maximizable }),
+    ...(options.closable === undefined ? null : { closable: options.closable }),
+    ...(options.fullScreenable === undefined ? null : { fullScreenable: options.fullScreenable }),
+    ...(options.alwaysOnTop === undefined ? null : { alwaysOnTop: options.alwaysOnTop }),
+    ...(options.fullScreen === undefined ? null : { fullscreen: options.fullScreen }),
+    ...(options.transparent === undefined ? null : { transparent: options.transparent }),
+    ...(options.frame === undefined ? null : { frame: options.frame }),
+    ...(options.backgroundColor === undefined
+      ? null
+      : { backgroundColor: options.backgroundColor }),
+    ...(options.autoHideMenuBar === undefined
+      ? null
+      : { autoHideMenuBar: options.autoHideMenuBar }),
+    ...(options.titleBarStyle === undefined ? null : { titleBarStyle: options.titleBarStyle }),
+    ...(options.titleBarOverlay === undefined
+      ? null
+      : { titleBarOverlay: options.titleBarOverlay }),
     ...(options.trafficLightPosition === undefined
-      ? {}
+      ? null
       : { trafficLightPosition: options.trafficLightPosition }),
-    ...(nativeSession === undefined ? {} : { session: nativeSession }),
+    ...(nativeSession === undefined ? null : { session: nativeSession }),
   };
 };
 
@@ -388,7 +440,9 @@ const resolveElectronRendererUrl = (
   overrides?: Readonly<Record<string, URL | string>>,
 ): URL => {
   const configured = rendererOverride(name, overrides);
-  if (configured !== undefined) return configured;
+  if (configured !== undefined) {
+    return configured;
+  }
   const appRoot = app.getAppPath();
   const bases = electronRoots(appRoot, process.argv[1]);
   const relCandidates =
@@ -405,8 +459,9 @@ const resolveElectronRendererUrl = (
   for (const base of bases) {
     for (const rel of relCandidates) {
       const candidate = resolve(base, rel);
-      if (isWithin(appRoot, candidate) && existsSync(candidate))
+      if (isWithin(appRoot, candidate) && existsSync(candidate)) {
         return new URL(pathToFileURL(candidate).href);
+      }
     }
   }
   return new URL(
@@ -427,8 +482,8 @@ let cachedDriver: DesktopDriver | undefined;
 export const makeDriver = (options?: ElectronDriverOptions): DesktopDriver => ({
   host: "electron",
   app: {
-    info: App.info,
-    path: App.path,
+    info: appInfo,
+    path: appPath,
     rendererUrl: (name = "main") =>
       Effect.andThen(
         MainContext,
@@ -461,12 +516,12 @@ export const makeDriver = (options?: ElectronDriverOptions): DesktopDriver => ({
               : new SewedError({ code: "Protocol", message: "Could not resolve asset URL", cause }),
         }),
       ),
-    quit: App.quit,
-    exit: App.exit,
-    terminate: App.terminate,
-    menu: App.menu,
+    quit: appQuit,
+    exit: appExit,
+    terminate: appTerminate,
+    menu: appMenu,
     dock: {
-      setBadge: App.dock.setBadge,
+      setBadge: appDock.setBadge,
       setProgress: () =>
         Effect.andThen(
           MainContext,
@@ -477,40 +532,40 @@ export const makeDriver = (options?: ElectronDriverOptions): DesktopDriver => ({
             }),
           ),
         ),
-      hide: App.dock.hide,
-      show: App.dock.show,
-      visible: App.dock.visible,
-      menu: App.dock.menu,
+      hide: appDock.hide,
+      show: appDock.show,
+      visible: appDock.visible,
+      menu: appDock.menu,
     },
-    launches: App.launches,
-    activations: App.activations,
-    decide: App.decide,
-    windows: App.windows,
+    launches: appLaunches,
+    activations: appActivations,
+    decide: appDecide,
+    windows: appWindows,
     window: (id) =>
-      Effect.map(App.window(id), (found) =>
+      Effect.map(appWindow(id), (found) =>
         found !== null && "webContents" in found ? wrapWindow(found) : null,
       ),
-    focusedWindow: App.focusedWindow,
-    windowsCreated: App.windowsCreated,
-    willQuit: App.willQuit,
+    focusedWindow: appFocusedWindow,
+    windowsCreated: appWindowsCreated,
+    willQuit: appWillQuit,
   },
   windows: {
     make: (windowOptions) =>
-      Effect.map(BrowserWindow.make(mapWindowOptions(windowOptions)), wrapWindow),
+      Effect.map(browserWindowMake(mapWindowOptions(windowOptions)), wrapWindow),
   },
   dialog: standaloneDialog,
   tray: {
-    make: (trayOptions) => Effect.map(Tray.make(trayOptions), wrapTray),
+    make: (trayOptions) => Effect.map(trayMake(trayOptions), wrapTray),
   },
   screen: {
-    primary: Screen.primary,
-    all: Screen.displays,
-    cursor: Screen.cursor,
-    changes: Screen.changes,
+    primary: screenPrimary,
+    all: displays,
+    cursor: screenCursor,
+    changes: screenChanges,
   },
   globalShortcut: {
     register: (accelerator) =>
-      Effect.map(GlobalShortcut.register(accelerator), (handle) => handle.presses),
+      Effect.map(globalShortcutRegister(accelerator), (handle) => handle.presses),
     isRegistered: (accelerator) =>
       Effect.andThen(
         MainContext,
@@ -522,10 +577,10 @@ export const makeDriver = (options?: ElectronDriverOptions): DesktopDriver => ({
       ),
   },
   clipboard: {
-    read: Clipboard.read,
-    write: Clipboard.write,
-    formats: Clipboard.formats,
-    clear: Clipboard.clear,
+    read: clipboardRead,
+    write: clipboardWrite,
+    formats: clipboardFormats,
+    clear: clipboardClear,
   },
   shell: {
     openExternal: (href) =>
@@ -570,20 +625,18 @@ export const makeDriver = (options?: ElectronDriverOptions): DesktopDriver => ({
     ),
   },
   notification: {
-    supported: Notification.supported,
+    supported: notificationSupported,
     show: (notificationOptions) =>
       Stream.scoped(
-        Stream.unwrap(
-          Effect.map(Notification.show(notificationOptions), (handle) => handle.events),
-        ),
+        Stream.unwrap(Effect.map(notificationShow(notificationOptions), (handle) => handle.events)),
       ),
   },
   session: {
-    defaultSession: Effect.map(Session.defaultSession, (handle) =>
+    defaultSession: Effect.map(sessionDefaultSession, (handle) =>
       wrapSession(handle, "persist:default"),
     ),
     fromPartition: (partition) =>
-      Effect.map(Session.fromPartition(partition), (handle) =>
+      Effect.map(sessionFromPartition(partition), (handle) =>
         wrapSession(
           handle,
           partition.kind === "persistent" ? `persist:${partition.name}` : partition.name,
@@ -591,21 +644,23 @@ export const makeDriver = (options?: ElectronDriverOptions): DesktopDriver => ({
       ),
   },
   nativeTheme: {
-    current: NativeTheme.current,
-    state: NativeTheme.state,
-    setSource: NativeTheme.setSource,
+    current: nativeThemeCurrent,
+    state: nativeThemeState,
+    setSource: nativeThemeSetSource,
   },
   updater: {
     make: (updaterOptions) => makeElectronUpdater(updaterOptions, options?.electronUpdater),
   },
   utility: {
-    spawn: UtilityHost.spawn,
+    spawn: utilityHostSpawn,
   },
 });
 
 /** Electron implementation of `DesktopDriver`. Lazily created once after ESM initialization so `App.ts` avoids circular TDZ; zero per-call indirection on acquired handles. */
 export const getDriver = (): DesktopDriver => {
-  if (cachedDriver !== undefined) return cachedDriver;
+  if (cachedDriver !== undefined) {
+    return cachedDriver;
+  }
   cachedDriver = makeDriver();
   return cachedDriver;
 };

@@ -2,16 +2,18 @@ import { isAbsolute } from "node:path";
 import { app, dialog, Menu } from "electron";
 import { Effect, Redacted, Schema } from "effect";
 import type { Scope, Stream } from "effect";
-import * as Application from "../Application.ts";
+import { Activity, JumpListItem, ActivationPolicy, CertificateImport } from "../Application.ts";
+import type { ActivityEvent, JumpListSettings, ProtocolApplication } from "../Application.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as Observation from "./Observation.ts";
-import { only, type Platform } from "./Platform.ts";
+import { fromEmitter, listen } from "./Observation.ts";
+import { only } from "./Platform.ts";
+import type { Platform } from "./Platform.ts";
 import { decoded } from "./ProtocolError.ts";
-import * as SeenCertificates from "./SeenCertificates.ts";
+import { find } from "./SeenCertificates.ts";
 
 const nativeError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Native", message, ...(cause === undefined ? {} : { cause }) });
+  new SewedError({ code: "Native", message, ...(cause === undefined ? null : { cause }) });
 
 /** An operation Electron implements on some platforms only; elsewhere it fails `Native`. */
 const on = <A>(
@@ -34,10 +36,10 @@ const on = <A>(
 const decodeBoolean = Schema.decodeUnknownSync(Schema.Boolean);
 const decodeText = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
 const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(Schema.String));
-const decodeActivity = Schema.decodeUnknownSync(Application.Activity);
+const decodeActivity = Schema.decodeUnknownSync(Activity);
 const decodeConflict = Schema.decodeUnknownSync(Schema.Literals(["keep", "replace"]));
-const decodeRemoved = Schema.decodeUnknownSync(Schema.Array(Application.JumpListItem));
-const decodePolicy = Schema.decodeUnknownSync(Application.ActivationPolicy);
+const decodeRemoved = Schema.decodeUnknownSync(Schema.Array(JumpListItem));
+const decodePolicy = Schema.decodeUnknownSync(ActivationPolicy);
 const isJson = Schema.is(Schema.Json);
 const jsonOrNull = (value: unknown): Schema.Json => (isJson(value) ? value : null);
 
@@ -46,8 +48,9 @@ export const recentDocuments = {
   add: (path: string): Effect.Effect<void, SewedError, MainContext> =>
     Effect.andThen(
       decoded("Invalid document path", () => {
-        if (!isAbsolute(decodeText(path)))
+        if (!isAbsolute(decodeText(path))) {
           throw new SewedError({ code: "Protocol", message: "Document path must be absolute" });
+        }
         return path;
       }),
       (value) =>
@@ -88,7 +91,7 @@ export const accessibility = {
           app.setAccessibilitySupportFeatures([...value]);
         }),
     ),
-  changes: Observation.fromEmitter<boolean>("Accessibility support", () => app, [
+  changes: fromEmitter<boolean>("Accessibility support", () => app, [
     ["accessibility-support-changed", (_event: unknown, enabled: boolean) => enabled],
   ]),
 };
@@ -96,22 +99,17 @@ export const accessibility = {
 type Details = { readonly webpageURL?: string };
 const continued =
   (kind: "continue" | "was-continued" | "update-state") =>
-  (
-    _event: unknown,
-    type: string,
-    userInfo: unknown,
-    details?: Details,
-  ): Application.ActivityEvent => ({
+  (_event: unknown, type: string, userInfo: unknown, details?: Details): ActivityEvent => ({
     kind,
     type,
     userInfo: jsonOrNull(userInfo),
-    ...(details?.webpageURL === undefined ? {} : { webpageUrl: details.webpageURL }),
+    ...(details?.webpageURL === undefined ? null : { webpageUrl: details.webpageURL }),
   });
 
 /** Handoff, on macOS: what the user is doing here, offered to their other devices. */
 export const activity = {
   current: on(["darwin"], "Handoff", () => app.getCurrentActivityType()),
-  set: (value: Application.Activity): Effect.Effect<void, SewedError, MainContext> =>
+  set: (value: Activity): Effect.Effect<void, SewedError, MainContext> =>
     Effect.andThen(
       decoded("Invalid activity", () => decodeActivity(value)),
       ({ type, userInfo, webpageUrl }) =>
@@ -120,7 +118,7 @@ export const activity = {
         }),
     ),
   /** Replaces the current activity's state when its type matches. */
-  update: (value: Application.Activity): Effect.Effect<void, SewedError, MainContext> =>
+  update: (value: Activity): Effect.Effect<void, SewedError, MainContext> =>
     Effect.andThen(
       decoded("Invalid activity", () => decodeActivity(value)),
       ({ type, userInfo }) =>
@@ -140,10 +138,10 @@ export const activity = {
    * `continue` and `update-state`: their defaults are prevented, which tells macOS the application
    * handles them.
    */
-  events: Observation.fromEmitter<Application.ActivityEvent>("Handoff", () => app, [
+  events: fromEmitter<ActivityEvent>("Handoff", () => app, [
     [
       "will-continue-activity",
-      (event: Electron.Event, type: string): Application.ActivityEvent => {
+      (event: Electron.Event, type: string): ActivityEvent => {
         event.preventDefault();
         return { kind: "will-continue", type };
       },
@@ -165,7 +163,7 @@ export const activity = {
     ],
     [
       "continue-activity-error",
-      (_event: unknown, type: string, error: string): Application.ActivityEvent => ({
+      (_event: unknown, type: string, error: string): ActivityEvent => ({
         kind: "continue-error",
         type,
         error,
@@ -189,23 +187,28 @@ export const hidden: Effect.Effect<boolean, SewedError, MainContext> = on(
 );
 
 /** Emits `true` when the application becomes the active one and `false` when it stops, on macOS. */
-export const activeChanges: Stream.Stream<boolean, SewedError, MainContext> =
-  Observation.fromEmitter<boolean>("Application activity", () => app, [
+export const activeChanges: Stream.Stream<boolean, SewedError, MainContext> = fromEmitter<boolean>(
+  "Application activity",
+  () => app,
+  [
     ["did-become-active", () => true],
     ["did-resign-active", () => false],
-  ]);
+  ],
+);
 
 /** Emits when the user asks for a new tab with no window to take it, on macOS. */
-export const newWindowForTab: Stream.Stream<void, SewedError, MainContext> =
-  Observation.listen<void>("New tab request", (offer) =>
-    Effect.sync(() => {
-      const listener = () => offer();
+export const newWindowForTab: Stream.Stream<void, SewedError, MainContext> = listen<void>(
+  "New tab request",
+  (offer) => {
+    const listener = () => offer();
+    return Effect.sync(() => {
       app.on("new-window-for-tab", listener);
       return () => {
         app.off("new-window-for-tab", listener);
       };
-    }),
-  );
+    });
+  },
+);
 
 /** The macOS Applications folder. */
 export const applicationsFolder = {
@@ -227,7 +230,7 @@ export const applicationsFolder = {
 
 /** Whether the application shows in the Dock (`regular`), only as windows, or not at all. */
 export const setActivationPolicy = (
-  policy: Application.ActivationPolicy,
+  policy: ActivationPolicy,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid activation policy", () => decodePolicy(policy)),
@@ -275,18 +278,18 @@ export const runningUnderArm64Translation: Effect.Effect<boolean, SewedError, Ma
 );
 
 /** What the user removed from the Windows jump list, and its minimum size. */
-export const jumpListSettings: Effect.Effect<
-  Application.JumpListSettings,
-  SewedError,
-  MainContext
-> = on(["win32"], "Jump list settings", () => {
-  const settings = app.getJumpListSettings();
-  return {
-    minItems: settings.minItems,
-    // Electron's own objects, checked like any other input before they are handed out.
-    removedItems: decodeRemoved(settings.removedItems.map((item): unknown => ({ ...item }))),
-  };
-});
+export const jumpListSettings: Effect.Effect<JumpListSettings, SewedError, MainContext> = on(
+  ["win32"],
+  "Jump list settings",
+  () => {
+    const settings = app.getJumpListSettings();
+    return {
+      minItems: settings.minItems,
+      // Electron's own objects, checked like any other input before they are handed out.
+      removedItems: decodeRemoved(settings.removedItems.map((item) => ({ ...item }))),
+    };
+  },
+);
 
 /**
  * Lets the macOS Touch ID authenticator answer WebAuthn requests, storing credentials in a
@@ -318,7 +321,11 @@ export const securityScopedResource = (
           on(["mas"], "Security-scoped resources", () =>
             app.startAccessingSecurityScopedResource(value),
           ),
-          (stop) => Effect.sync(() => stop()),
+          // Electron types the release as a bare `Function`.
+          (stop) =>
+            Effect.sync(() => {
+              stop.call(undefined);
+            }),
         ),
       ),
   );
@@ -350,12 +357,13 @@ export const showCertificateTrustDialog = (
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid certificate trust request", () => {
-      const certificate = SeenCertificates.find(decodeText(fingerprint));
-      if (certificate === undefined)
+      const certificate = find(decodeText(fingerprint));
+      if (certificate === undefined) {
         throw new SewedError({
           code: "Protocol",
           message: "No certificate with this fingerprint was presented recently",
         });
+      }
       return [certificate, decodeText(message)] as const;
     }),
     ([certificate, text]) =>
@@ -374,7 +382,7 @@ export const showCertificateTrustDialog = (
  */
 export const applicationInfoForProtocol = (
   url: string,
-): Effect.Effect<Application.ProtocolApplication, SewedError, MainContext> =>
+): Effect.Effect<ProtocolApplication, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid protocol URL", () => new URL(decodeText(url)).href),
     (value) =>
@@ -390,17 +398,18 @@ export const applicationInfoForProtocol = (
       ),
   );
 
-const decodeImport = Schema.decodeUnknownSync(Application.CertificateImport);
+const decodeImport = Schema.decodeUnknownSync(CertificateImport);
 
 /** Imports a PKCS#12 file, by absolute path, into the platform certificate store, on Linux. */
 export const importCertificate = (
-  options: Application.CertificateImport,
+  options: CertificateImport,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid certificate import", () => {
       const value = decodeImport(options);
-      if (!isAbsolute(value.certificate))
+      if (!isAbsolute(value.certificate)) {
         throw new SewedError({ code: "Protocol", message: "Certificate path must be absolute" });
+      }
       return value;
     }),
     (value) =>
@@ -417,8 +426,8 @@ export const importCertificate = (
                     : Effect.fail(nativeError(`Certificate import failed with code ${result}`)),
                 ),
             );
-          } catch (cause) {
-            resume(Effect.fail(nativeError("Could not import the certificate", cause)));
+          } catch (error) {
+            resume(Effect.fail(nativeError("Could not import the certificate", error)));
           }
         }),
       ),

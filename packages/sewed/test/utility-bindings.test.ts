@@ -16,9 +16,9 @@ class Port extends EventEmitter {
 }
 
 for (const delay of [0, 5] as const) {
-  test(`utility open cancellation after ${delay}ms sends Cancel, closes late transfers, and permits reuse`, async () => {
+  void test(`utility open cancellation after ${delay}ms sends Cancel, closes late transfers, and permits reuse`, async () => {
     const started = Deferred.makeUnsafe<void>();
-    const messages: (typeof FromUtility.Type)[] = [];
+    const messages: Array<typeof FromUtility.Type> = [];
     const successful = new Port();
     let respond = false;
     const remote = remoteBindings(
@@ -26,10 +26,14 @@ for (const delay of [0, 5] as const) {
         postMessage: (message) => {
           const request = Schema.decodeUnknownSync(FromUtility)(message);
           messages.push(request);
-          if (request._tag !== "Open") return;
-          if (respond)
+          if (request._tag !== "Open") {
+            return;
+          }
+          if (respond) {
             remote.receive({ _tag: "Opened", requestId: request.requestId }, [successful]);
-          else Deferred.doneUnsafe(started, Effect.void);
+          } else {
+            Deferred.doneUnsafe(started, Effect.void);
+          }
         },
       },
       [{ key: "dependency", ownerId: "owner" }],
@@ -41,7 +45,9 @@ for (const delay of [0, 5] as const) {
         Effect.gen(function* () {
           const opening = yield* Effect.forkScoped(factoryOf(bound).connect);
           yield* Deferred.await(started);
-          if (delay > 0) yield* Effect.sleep(delay);
+          if (delay > 0) {
+            yield* Effect.sleep(delay);
+          }
           yield* Fiber.interrupt(opening);
           assert.deepEqual(
             messages.map((message) => message._tag),
@@ -62,7 +68,7 @@ for (const delay of [0, 5] as const) {
   });
 }
 
-test("repeated cancelled utility opens do not exhaust pending connection capacity", async () => {
+void test("repeated cancelled utility opens do not exhaust pending connection capacity", async () => {
   let started = Deferred.makeUnsafe<void>();
   let opens = 0;
   let cancels = 0;
@@ -73,7 +79,9 @@ test("repeated cancelled utility opens do not exhaust pending connection capacit
         if (request._tag === "Open") {
           opens += 1;
           Deferred.doneUnsafe(started, Effect.void);
-        } else if (request._tag === "Cancel") cancels += 1;
+        } else if (request._tag === "Cancel") {
+          cancels += 1;
+        }
       },
     },
     [{ key: "dependency", ownerId: "owner" }],
@@ -96,14 +104,16 @@ test("repeated cancelled utility opens do not exhaust pending connection capacit
   );
 });
 
-test("duplicate utility Opened replies close the extra port without replacing the first reply", async () => {
+void test("duplicate utility Opened replies close the extra port without replacing the first reply", async () => {
   const first = new Port();
   const duplicate = new Port();
   const remote = remoteBindings(
     {
       postMessage: (message) => {
         const request = Schema.decodeUnknownSync(FromUtility)(message);
-        if (request._tag !== "Open") return;
+        if (request._tag !== "Open") {
+          return;
+        }
         remote.receive({ _tag: "Opened", requestId: request.requestId }, [first]);
         remote.receive({ _tag: "Opened", requestId: request.requestId }, [duplicate]);
       },
@@ -127,13 +137,15 @@ test("duplicate utility Opened replies close the extra port without replacing th
 });
 
 for (const duplicate of ["Rejected", "Opened"] as const) {
-  test(`a duplicate ${duplicate} reply cannot erase the port pending utility shutdown`, async () => {
+  void test(`a duplicate ${duplicate} reply cannot erase the port pending utility shutdown`, async () => {
     const first = new Port();
     const remote = remoteBindings(
       {
         postMessage: (message) => {
           const request = Schema.decodeUnknownSync(FromUtility)(message);
-          if (request._tag !== "Open") return;
+          if (request._tag !== "Open") {
+            return;
+          }
           remote.receive({ _tag: "Opened", requestId: request.requestId }, [first]);
           remote.receive(
             duplicate === "Opened"

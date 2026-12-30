@@ -1,15 +1,34 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Exit, Fiber, Layer, Logger, Schema, Scope, Stream } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
-import * as Navigation from "../src/Navigation.ts";
-import * as Testing from "../src/Testing.ts";
-import * as WebRequestData from "../src/WebRequest.ts";
+import { WebContents, Session, Window } from "../src/Decidables.ts";
+import { policy, sync, async as decisionAsync, pass, Pass, decidable } from "../src/Decision.ts";
+import type { Owner, Requests } from "../src/Decision.ts";
+import { Policy } from "../src/Navigation.ts";
+import {
+  main,
+  contents as testingContents,
+  owner as testingOwner,
+  requests as testingRequests,
+} from "../src/Testing.ts";
+import type { RequestEvent, Event, Body } from "../src/WebRequest.ts";
 import { guestFallbacks, rendererFallbacks } from "../src/internal/ContentsPosture.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
+import { make as registryMake } from "../src/internal/DecisionRegistry.ts";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import { SewedError } from "../src/SewedError.ts";
+
+const allowDocs = (contents: Owner<"contents">) =>
+  contents.decide(
+    WebContents.Navigation,
+    policy(Policy, [{ kind: "origin", origin: "https://docs.example" }]),
+  );
+
+const blockDeletes = (requests: Requests) =>
+  requests.intercept(
+    Session.Request,
+    { urls: ["https://api.example.com/*"], types: ["xhr"] },
+    sync((request) => (request.method === "POST" ? { kind: "block" } : Pass)),
+  );
 
 /**
  * `Testing.owner(kind)`, `Testing.contents(of)` and `Testing.requests()` each stand in for one
@@ -51,7 +70,7 @@ const requestEvent = {
   referrer: "",
   timestamp: 0,
   readBody: () => Effect.succeed({ parts: [], bytes: 0, truncated: false }),
-} as const satisfies WebRequestData.RequestEvent;
+} as const satisfies RequestEvent;
 
 /** The filter a test uses when it wants every request, which is what production spells too. */
 const everything = { urls: ["<all_urls>"] } as const;
@@ -91,19 +110,19 @@ const observationEvents = {
     statusLine: "HTTP/1.1 200 OK",
   },
   error: { ...observed, stage: "error" as const, error: "net::ERR_FAILED" },
-} satisfies Record<string, WebRequestData.Event>;
+} satisfies Record<string, Event>;
 
 /** Waits, bounded, for a condition a later `emit`/fiber effect is expected to make true. */
 const awaitCondition = (check: () => boolean) =>
   Effect.gen(function* () {
-    for (let attempt = 0; attempt < 200 && !check(); attempt++) yield* Effect.sleep(5);
+    for (let attempt = 0; attempt < 200 && !check(); attempt++) {
+      yield* Effect.sleep(5);
+    }
     assert.ok(check(), "condition did not become true in time");
   });
 
 const run = <A, E>(program: Effect.Effect<A, E, MainContext | Scope.Scope>) =>
-  Effect.runPromise(
-    Effect.scoped(program).pipe(Effect.provide(Layer.provideMerge(Testing.main, quietly))),
-  );
+  Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(Layer.provideMerge(main, quietly))));
 
 /** The error a refused install failed with, or `undefined` if it was not refused at all. */
 const refusal = <A>(install: Effect.Effect<A, SewedError, MainContext | Scope.Scope>) =>
@@ -114,19 +133,15 @@ const refusal = <A>(install: Effect.Effect<A, SewedError, MainContext | Scope.Sc
     ),
   );
 
-test("a feature installed on a stand-in decides, and its decidable's fallback answers without it", async () => {
+void test("a feature installed on a stand-in decides, and its decidable's fallback answers without it", async () => {
   // Written against the interface a real web contents publishes, so this same function takes
   // `window.webContents` in production and the stand-in here.
-  const allowDocs = (contents: Decision.Owner<"contents">) =>
-    contents.decide(
-      Decidables.WebContents.Navigation,
-      Decision.policy(Navigation.Policy, [{ kind: "origin", origin: "https://docs.example" }]),
-    );
+
   await run(
     Effect.gen(function* () {
-      const contents = Testing.contents({ of: "window" });
+      const contents = testingContents({ of: "window" });
       assert.equal(
-        yield* contents.resolve(Decidables.WebContents.Navigation, {
+        yield* contents.resolve(WebContents.Navigation, {
           url: "https://docs.example/start",
           kind: "navigation",
         }),
@@ -135,7 +150,7 @@ test("a feature installed on a stand-in decides, and its decidable's fallback an
       );
       yield* allowDocs(contents);
       assert.equal(
-        yield* contents.resolve(Decidables.WebContents.Navigation, {
+        yield* contents.resolve(WebContents.Navigation, {
           url: "https://docs.example/start",
           kind: "navigation",
         }),
@@ -143,7 +158,7 @@ test("a feature installed on a stand-in decides, and its decidable's fallback an
         "the policy granted this origin",
       );
       assert.equal(
-        yield* contents.resolve(Decidables.WebContents.Navigation, {
+        yield* contents.resolve(WebContents.Navigation, {
           url: "https://evil.test/",
           kind: "navigation",
         }),
@@ -154,24 +169,24 @@ test("a feature installed on a stand-in decides, and its decidable's fallback an
   );
 });
 
-test("closing a feature's scope removes its decider from the stand-in", async () => {
+void test("closing a feature's scope removes its decider from the stand-in", async () => {
   await run(
     Effect.gen(function* () {
-      const session = Testing.owner("session");
+      const session = testingOwner("session");
       const feature = yield* Scope.make();
       yield* session
         .decide(
-          Decidables.Session.Preconnect,
-          Decision.sync(() => "deny"),
+          Session.Preconnect,
+          sync(() => "deny"),
         )
         .pipe(Scope.provide(feature));
       assert.equal(
-        yield* session.resolve(Decidables.Session.Preconnect, { url: "https://x.example/" }),
+        yield* session.resolve(Session.Preconnect, { url: "https://x.example/" }),
         "deny",
       );
       yield* Scope.close(feature, Exit.void);
       assert.equal(
-        yield* session.resolve(Decidables.Session.Preconnect, { url: "https://x.example/" }),
+        yield* session.resolve(Session.Preconnect, { url: "https://x.example/" }),
         "allow",
         "the decider is gone, so the fallback answers again",
       );
@@ -179,16 +194,16 @@ test("closing a feature's scope removes its decider from the stand-in", async ()
   );
 });
 
-test("a crashing decider contributes its decidable's declared failure", async () => {
+void test("a crashing decider contributes its decidable's declared failure", async () => {
   await run(
     Effect.gen(function* () {
-      const window = Testing.owner("window");
+      const window = testingOwner("window");
       yield* window.decide(
-        Decidables.Window.Close,
-        Decision.async(() => Effect.die(new Error("unsaved-changes guard crashed"))),
+        Window.Close,
+        decisionAsync(() => Effect.die(new Error("unsaved-changes guard crashed"))),
       );
       assert.equal(
-        yield* window.resolve(Decidables.Window.Close, { windowId: "w1" }),
+        yield* window.resolve(Window.Close, { windowId: "w1" }),
         "deny",
         "Window.Close declares failure: deny, so a guard that crashed does not close the window",
       );
@@ -196,23 +211,23 @@ test("a crashing decider contributes its decidable's declared failure", async ()
   );
 });
 
-test("two deciders on a chain decidable each see what the previous one produced", async () => {
+void test("two deciders on a chain decidable each see what the previous one produced", async () => {
   await run(
     Effect.gen(function* () {
       // `intercept` is the only door a request stage has, in production and here, so a test that
       // wants every request says so with a filter rather than installing without one.
-      const requests = Testing.requests();
+      const requests = testingRequests();
       yield* requests.intercept(
-        Decidables.Session.RequestHeaders,
+        Session.RequestHeaders,
         everything,
-        Decision.sync(({ headers }) => ({ kind: "headers", headers: { ...headers, a: "1" } })),
+        sync(({ headers }) => ({ kind: "headers", headers: { ...headers, a: "1" } })),
       );
       yield* requests.intercept(
-        Decidables.Session.RequestHeaders,
+        Session.RequestHeaders,
         everything,
-        Decision.sync(({ headers }) => ({ kind: "headers", headers: { ...headers, b: "2" } })),
+        sync(({ headers }) => ({ kind: "headers", headers: { ...headers, b: "2" } })),
       );
-      const outcome = yield* requests.resolveChain(Decidables.Session.RequestHeaders, headerEvent);
+      const outcome = yield* requests.resolveChain(Session.RequestHeaders, headerEvent);
       assert.equal(outcome.kind, "completed");
       assert.deepEqual(
         outcome.kind === "completed" ? outcome.event.headers : undefined,
@@ -223,12 +238,12 @@ test("two deciders on a chain decidable each see what the previous one produced"
   );
 });
 
-test("a stand-in refuses a decidable another owner owns", async () => {
+void test("a stand-in refuses a decidable another owner owns", async () => {
   const error = await refusal(
     // A compile error against these types; this is the runtime half, for a fixture or a consumer
     // writing plain JavaScript.
     // @ts-expect-error A window's decidable does not install on a web contents.
-    Testing.contents({ of: "window" }).decide(Decidables.Window.Close, Decision.pass),
+    testingContents({ of: "window" }).decide(Window.Close, pass),
   );
   assert.ok(error !== undefined, "a wrong-owner install must be refused, not registered inert");
   assert.equal(error.code, "Protocol");
@@ -236,17 +251,17 @@ test("a stand-in refuses a decidable another owner owns", async () => {
   assert.match(error.message, /"contents"/);
 });
 
-test("a window's contents stand-in falls back the way a window's contents does", async () => {
+void test("a window's contents stand-in falls back the way a window's contents does", async () => {
   await run(
     Effect.gen(function* () {
-      const contents = Testing.contents({ of: "window" });
+      const contents = testingContents({ of: "window" });
       assert.deepEqual(
-        yield* contents.resolve(Decidables.WebContents.Download, offer),
+        yield* contents.resolve(WebContents.Download, offer),
         { kind: "prompt" },
         "a plain web contents overrides the catalog's deny to prompt at its construction site",
       );
       assert.equal(
-        yield* contents.resolve(Decidables.WebContents.Input, { kind: "key" }),
+        yield* contents.resolve(WebContents.Input, { kind: "key" }),
         "allow",
         "and leaves input alone",
       );
@@ -254,17 +269,17 @@ test("a window's contents stand-in falls back the way a window's contents does",
   );
 });
 
-test("a guest's contents stand-in falls back the way a guest's does", async () => {
+void test("a guest's contents stand-in falls back the way a guest's does", async () => {
   await run(
     Effect.gen(function* () {
-      const contents = Testing.contents({ of: "guest" });
+      const contents = testingContents({ of: "guest" });
       assert.deepEqual(
-        yield* contents.resolve(Decidables.WebContents.Download, offer),
+        yield* contents.resolve(WebContents.Download, offer),
         { kind: "deny" },
         "a guest denies a download until a decider accepts one",
       );
       assert.equal(
-        yield* contents.resolve(Decidables.WebContents.Input, { kind: "key" }),
+        yield* contents.resolve(WebContents.Input, { kind: "key" }),
         "allow",
         "a guest built with no input posture leaves the decidable's own fallback",
       );
@@ -272,82 +287,79 @@ test("a guest's contents stand-in falls back the way a guest's does", async () =
   );
 });
 
-test("a guest built to block input falls back to block", async () => {
+void test("a guest built to block input falls back to block", async () => {
   await run(
     Effect.gen(function* () {
-      const contents = Testing.contents({ of: "guest", input: "block" });
+      const contents = testingContents({ of: "guest", input: "block" });
       assert.equal(
-        yield* contents.resolve(Decidables.WebContents.Input, { kind: "key" }),
+        yield* contents.resolve(WebContents.Input, { kind: "key" }),
         "block",
         "the guest's own creation-time input posture, not the decidable's allow",
       );
       // And a decider still composes over it, which is what `guest-views.md` tells a reader.
       yield* contents.decide(
-        Decidables.WebContents.Input,
-        Decision.sync(() => "allow"),
+        WebContents.Input,
+        sync(() => "allow"),
       );
-      assert.equal(yield* contents.resolve(Decidables.WebContents.Input, { kind: "key" }), "allow");
+      assert.equal(yield* contents.resolve(WebContents.Input, { kind: "key" }), "allow");
     }),
   );
 });
 
-test("a contents stand-in answers what the production posture answers, not a copy of it", async () => {
+void test("a contents stand-in answers what the production posture answers, not a copy of it", async () => {
   // The three tests above would all still pass if `contents` restated the two postures inline, and
   // a change to either production function would then leave the stand-in behind. This binds them:
   // every answer is compared against a registry built from `ContentsPosture`'s own exports — the
   // same two functions `internal/WebContents.ts` and `internal/GuestView.ts` call.
   const postures = [
-    { label: "a window's", standIn: Testing.contents({ of: "window" }), from: rendererFallbacks() },
+    { label: "a window's", standIn: testingContents({ of: "window" }), from: rendererFallbacks() },
     {
       label: "a guest's",
-      standIn: Testing.contents({ of: "guest" }),
+      standIn: testingContents({ of: "guest" }),
       from: guestFallbacks(undefined),
     },
     {
       label: "a guest's, built to block input",
-      standIn: Testing.contents({ of: "guest", input: "block" }),
+      standIn: testingContents({ of: "guest", input: "block" }),
       from: guestFallbacks("block"),
     },
   ] as const;
   await run(
     Effect.gen(function* () {
       for (const { label, standIn, from } of postures) {
-        const production = Registry.make({ owner: "contents", fallbacks: from });
+        const production = registryMake({ owner: "contents", fallbacks: from });
         assert.deepEqual(
-          yield* standIn.resolve(Decidables.WebContents.Download, offer),
-          yield* production.resolveAsync(Decidables.WebContents.Download, offer),
+          yield* standIn.resolve(WebContents.Download, offer),
+          yield* production.resolveAsync(WebContents.Download, offer),
           `${label} download fallback must be the production one`,
         );
         assert.equal(
-          yield* standIn.resolve(Decidables.WebContents.Input, { kind: "key" }),
-          yield* production.resolveAsync(Decidables.WebContents.Input, { kind: "key" }),
+          yield* standIn.resolve(WebContents.Input, { kind: "key" }),
+          yield* production.resolveAsync(WebContents.Input, { kind: "key" }),
           `${label} input fallback must be the production one`,
         );
       }
       // And the two postures really differ, so the comparison above is not vacuous.
       assert.notDeepEqual(
-        yield* Testing.contents({ of: "window" }).resolve(Decidables.WebContents.Download, offer),
-        yield* Testing.contents({ of: "guest" }).resolve(Decidables.WebContents.Download, offer),
+        yield* testingContents({ of: "window" }).resolve(WebContents.Download, offer),
+        yield* testingContents({ of: "guest" }).resolve(WebContents.Download, offer),
       );
     }),
   );
 });
 
-test("each stand-in owns its registry, so one test's deciders cannot reach another's", async () => {
+void test("each stand-in owns its registry, so one test's deciders cannot reach another's", async () => {
   await run(
     Effect.gen(function* () {
-      const first = Testing.contents({ of: "window" });
-      const second = Testing.contents({ of: "window" });
+      const first = testingContents({ of: "window" });
+      const second = testingContents({ of: "window" });
       yield* first.decide(
-        Decidables.WebContents.Popup,
-        Decision.sync(() => "allow"),
+        WebContents.Popup,
+        sync(() => "allow"),
       );
+      assert.equal(yield* first.resolve(WebContents.Popup, { url: "https://x.example/" }), "allow");
       assert.equal(
-        yield* first.resolve(Decidables.WebContents.Popup, { url: "https://x.example/" }),
-        "allow",
-      );
-      assert.equal(
-        yield* second.resolve(Decidables.WebContents.Popup, { url: "https://x.example/" }),
+        yield* second.resolve(WebContents.Popup, { url: "https://x.example/" }),
         "deny",
         "a fresh stand-in starts with nothing installed",
       );
@@ -355,26 +367,21 @@ test("each stand-in owns its registry, so one test's deciders cannot reach anoth
   );
 });
 
-test("an intercepted decider is asked only about the requests its own filter selects", async () => {
+void test("an intercepted decider is asked only about the requests its own filter selects", async () => {
   // The feature under test names the door it needs and nothing else, so the real session's own
   // `intercept` and the stand-in's are interchangeable here.
-  const blockDeletes = (requests: Decision.Requests) =>
-    requests.intercept(
-      Decidables.Session.Request,
-      { urls: ["https://api.example.com/*"], types: ["xhr"] },
-      Decision.sync((request) => (request.method === "POST" ? { kind: "block" } : Decision.Pass)),
-    );
+
   await run(
     Effect.gen(function* () {
-      const requests = Testing.requests();
+      const requests = testingRequests();
       yield* blockDeletes(requests);
       assert.deepEqual(
-        yield* requests.resolve(Decidables.Session.Request, requestEvent),
+        yield* requests.resolve(Session.Request, requestEvent),
         { kind: "block" },
         "the filter selects this URL and type, and the decider had an opinion",
       );
       assert.deepEqual(
-        yield* requests.resolve(Decidables.Session.Request, {
+        yield* requests.resolve(Session.Request, {
           ...requestEvent,
           url: "https://other.example/v1",
         }),
@@ -382,7 +389,7 @@ test("an intercepted decider is asked only about the requests its own filter sel
         "a URL the filter does not select never reaches the decider",
       );
       assert.deepEqual(
-        yield* requests.resolve(Decidables.Session.Request, {
+        yield* requests.resolve(Session.Request, {
           ...requestEvent,
           resourceType: "mainFrame",
         }),
@@ -393,24 +400,22 @@ test("an intercepted decider is asked only about the requests its own filter sel
   );
 });
 
-test("a test event carries the body its decider reads, and a header stage still refuses one", async () => {
+void test("a test event carries the body its decider reads, and a header stage still refuses one", async () => {
   await run(
     Effect.gen(function* () {
-      const requests = Testing.requests();
-      const body: WebRequestData.Body = {
+      const requests = testingRequests();
+      const body: Body = {
         parts: [{ kind: "blob", id: "b1" }],
         bytes: 0,
         truncated: false,
       };
       yield* requests.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         { urls: ["<all_urls>"], body: { maxBytes: 64, blobs: "reference" } },
-        Decision.sync((request) =>
-          (request.body?.parts.length ?? 0) > 0 ? { kind: "block" } : Decision.Pass,
-        ),
+        sync((request) => ((request.body?.parts.length ?? 0) > 0 ? { kind: "block" } : Pass)),
       );
       assert.deepEqual(
-        yield* requests.resolve(Decidables.Session.Request, {
+        yield* requests.resolve(Session.Request, {
           ...requestEvent,
           body,
           readBody: () => Effect.succeed(body),
@@ -421,10 +426,10 @@ test("a test event carries the body its decider reads, and a header stage still 
     }),
   );
   const error = await refusal(
-    Testing.requests().intercept(
-      Decidables.Session.RequestHeaders,
+    testingRequests().intercept(
+      Session.RequestHeaders,
       { urls: ["<all_urls>"], body: { maxBytes: 64, blobs: "resolve" } },
-      Decision.pass,
+      pass,
     ),
   );
   assert.ok(error !== undefined, "a body a stage cannot carry is a refusal, not a no-op");
@@ -432,10 +437,10 @@ test("a test event carries the body its decider reads, and a header stage still 
   assert.match(error.message, /session\/request-headers/);
 });
 
-test("a decidable no request listener resolves is refused by the stand-in's intercept too", async () => {
+void test("a decidable no request listener resolves is refused by the stand-in's intercept too", async () => {
   // `owner: "requests"` and a `session/` key are all the type and the declaration check ask for,
   // so a fourth request decidable declares cleanly and nothing would ever resolve it.
-  const Invented = Decision.decidable({
+  const Invented = decidable({
     key: "session/invented-stage",
     owner: "requests",
     event: Schema.Struct({ url: Schema.String }),
@@ -447,10 +452,10 @@ test("a decidable no request listener resolves is refused by the stand-in's inte
     order: ["block", "allow"],
   });
   const error = await refusal(
-    Testing.requests().intercept(
+    testingRequests().intercept(
       Invented,
       { urls: ["<all_urls>"] },
-      Decision.sync(() => "block"),
+      sync(() => "block"),
     ),
   );
   assert.ok(error !== undefined, "an inert install is the failure this door exists to refuse");
@@ -458,10 +463,10 @@ test("a decidable no request listener resolves is refused by the stand-in's inte
   assert.match(error.message, /session\/invented-stage/);
 });
 
-test("observe's own Effect has subscribed by the time it succeeds: no sleep is needed before the first emit lands", async () => {
+void test("observe's own Effect has subscribed by the time it succeeds: no sleep is needed before the first emit lands", async () => {
   await run(
     Effect.gen(function* () {
-      const requestsOwner = Testing.requests();
+      const requestsOwner = testingRequests();
       const stream = yield* requestsOwner.observe(everything);
       const target = observationEvents.completed;
       // No `Effect.sleep`, no retry loop: `observe`'s Effect only succeeds once its tap is
@@ -474,11 +479,11 @@ test("observe's own Effect has subscribed by the time it succeeds: no sleep is n
   );
 });
 
-test("observe receives an emitted event its filter selects, and not one it does not", async () => {
+void test("observe receives an emitted event its filter selects, and not one it does not", async () => {
   await run(
     Effect.gen(function* () {
-      const requestsOwner = Testing.requests();
-      const seen: WebRequestData.Event[] = [];
+      const requestsOwner = testingRequests();
+      const seen: Array<Event> = [];
       const stream = yield* requestsOwner.observe({ urls: ["https://api.example.com/*"] });
       // Subscribed already, above: no warmup loop before the real emit. `awaitCondition` below
       // waits only for the forked reader fiber to run, an ordinary scheduling gap `observe` no
@@ -503,19 +508,19 @@ test("observe receives an emitted event its filter selects, and not one it does 
   );
 });
 
-test("emit throws Protocol for a url it cannot parse, rather than dropping the event silently", () => {
-  const requestsOwner = Testing.requests();
+void test("emit throws Protocol for a url it cannot parse, rather than dropping the event silently", () => {
+  const requestsOwner = testingRequests();
   assert.throws(
     () => requestsOwner.emit({ ...observationEvents.completed, url: "not a url" }),
     (error: unknown) => error instanceof SewedError && error.code === "Protocol",
   );
 });
 
-test("each of the five request stages round-trips through observe and emit", async () => {
+void test("each of the five request stages round-trips through observe and emit", async () => {
   await run(
     Effect.gen(function* () {
-      const requestsOwner = Testing.requests();
-      const seen: WebRequestData.Event[] = [];
+      const requestsOwner = testingRequests();
+      const seen: Array<Event> = [];
       const stream = yield* requestsOwner.observe(everything);
       yield* stream.pipe(
         Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
@@ -528,19 +533,21 @@ test("each of the five request stages round-trips through observe and emit", asy
         observationEvents.completed,
         observationEvents.error,
       ];
-      for (const event of stages) requestsOwner.emit(event);
+      for (const event of stages) {
+        requestsOwner.emit(event);
+      }
       yield* awaitCondition(() => seen.length === stages.length);
       assert.deepEqual(seen, stages);
     }),
   );
 });
 
-test("two observers both receive the same emitted event", async () => {
+void test("two observers both receive the same emitted event", async () => {
   await run(
     Effect.gen(function* () {
-      const requestsOwner = Testing.requests();
-      const seenA: WebRequestData.Event[] = [];
-      const seenB: WebRequestData.Event[] = [];
+      const requestsOwner = testingRequests();
+      const seenA: Array<Event> = [];
+      const seenB: Array<Event> = [];
       const streamA = yield* requestsOwner.observe(everything);
       const streamB = yield* requestsOwner.observe(everything);
       // Both subscribed already, above: no warmup emit needed before the real one.
@@ -561,16 +568,16 @@ test("two observers both receive the same emitted event", async () => {
   );
 });
 
-test("closing an observer's own scope removes its tap and ends its queue: a later emit reaches nothing, and a still-running reader completes", async () => {
+void test("closing an observer's own scope removes its tap and ends its queue: a later emit reaches nothing, and a still-running reader completes", async () => {
   await run(
     Effect.gen(function* () {
-      const requestsOwner = Testing.requests();
+      const requestsOwner = testingRequests();
       const outerScope = yield* Effect.scope;
       // A scope of the observer's own, distinct from the outer test scope and from the forked
       // reader fiber below, so closing it proves the subscription's own lifetime rather than
       // either of those.
       const observerScope = yield* Scope.fork(outerScope, "sequential");
-      const seen: WebRequestData.Event[] = [];
+      const seen: Array<Event> = [];
       const stream = yield* requestsOwner.observe(everything).pipe(Scope.provide(observerScope));
       const reader = yield* stream.pipe(
         Stream.runForEach((event) => Effect.sync(() => seen.push(event))),

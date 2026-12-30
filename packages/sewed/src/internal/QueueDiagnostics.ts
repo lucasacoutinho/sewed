@@ -13,7 +13,9 @@ export const observe = (
 ) =>
   Effect.gen(function* () {
     const observer = yield* sink;
-    if (!observer?.tracing) return;
+    if (!observer?.tracing) {
+      return;
+    }
     const placement = yield* location;
     const queueId = yield* generateInstanceId();
     const sample = Effect.sync(() =>
@@ -21,9 +23,9 @@ export const observe = (
         _tag: "QueueSample",
         queueId,
         kind: options.kind,
-        ...(options.ownerId === undefined ? {} : { ownerId: options.ownerId }),
+        ...(options.ownerId === undefined ? null : { ownerId: options.ownerId }),
         ...(options.activeRequests === undefined
-          ? {}
+          ? null
           : { activeRequests: options.activeRequests() }),
         size: size(),
         capacity,

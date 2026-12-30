@@ -1,9 +1,12 @@
-import { Effect, Layer, Schema } from "effect";
-import { McpServer } from "effect/ai";
+import type { Effect, Layer, Scope } from "effect";
+import { Schema } from "effect";
+import type { McpServer } from "effect/ai";
 import { Rpc, RpcGroup, RpcSchema } from "effect/rpc";
-import { Binary, type Binding, Capability, MainContext, type WebContents } from "@sewed/core";
-import * as Mcp from "../src/index.ts";
-import * as McpMain from "../src/main.ts";
+import { Binary, Capability } from "@sewed/core";
+import type { MainContext, Binding, SewedError, WebContents } from "@sewed/core";
+import { fromCapability } from "../src/index.ts";
+import { serve, fromOwner, captureTool } from "../src/main.ts";
+import type { ServerHandle } from "../src/main.ts";
 
 const SampleProtocol = RpcGroup.make(
   Rpc.make("inspect", {
@@ -23,7 +26,7 @@ const SampleProtocol = RpcGroup.make(
 const SampleCapability = Capability.define("test/sample", SampleProtocol);
 
 // 1. UnaryTags excludes stream RPCs; content receives exact decoded UnarySuccess type.
-export const validProjection = Mcp.fromCapability(SampleCapability, {
+export const validProjection = fromCapability(SampleCapability, {
   prefix: "doc_",
   include: ["inspect", "rename", "render"],
   access: { inspect: "read", render: "read" },
@@ -36,17 +39,17 @@ export const validProjection = Mcp.fromCapability(SampleCapability, {
   },
 });
 
-export const invalidInclude = Mcp.fromCapability(SampleCapability, {
+export const invalidInclude = fromCapability(SampleCapability, {
   // @ts-expect-error stream RPCs cannot be included as MCP tools
   include: ["events"],
 });
 
-export const invalidAccess = Mcp.fromCapability(SampleCapability, {
+export const invalidAccess = fromCapability(SampleCapability, {
   // @ts-expect-error unknown RPC tag
   access: { nonexistent: "read" },
 });
 
-export const invalidContent = Mcp.fromCapability(SampleCapability, {
+export const invalidContent = fromCapability(SampleCapability, {
   content: {
     render: (bytes) => {
       // @ts-expect-error render returns Uint8Array, not string
@@ -68,20 +71,15 @@ export const missingCapability: Layer.Layer<never, never, McpServer.McpServer> =
 
 // 3. @sewed/mcp/main exports require MainContext at compile time.
 export const checkMainServe = () => {
-  const running = McpMain.serve({ name: "app", version: "1.0.0" });
-  const ok: Effect.Effect<
-    McpMain.ServerHandle,
-    unknown,
-    MainContext | import("effect").Scope.Scope
-  > = running;
+  const running = serve({ name: "app", version: "1.0.0" });
+  const ok: Effect.Effect<ServerHandle, unknown, MainContext | Scope.Scope> = running;
   // @ts-expect-error serve requires MainContext
-  const missingMain: Effect.Effect<McpMain.ServerHandle, unknown, import("effect").Scope.Scope> =
-    running;
+  const missingMain: Effect.Effect<ServerHandle, unknown, Scope.Scope> = running;
   return { ok, missingMain };
 };
 
 export const checkFromOwner = (owner: Binding.Owner<RpcGroup.Rpcs<typeof SampleProtocol>>) => {
-  const layer = McpMain.fromOwner(owner, {
+  const layer = fromOwner(owner, {
     include: ["inspect"],
     access: { inspect: "read" },
   });
@@ -94,9 +92,9 @@ export const checkFromOwner = (owner: Binding.Owner<RpcGroup.Rpcs<typeof SampleP
 export const checkCaptureTool = (target: {
   readonly capture: (
     options?: WebContents.CaptureOptions,
-  ) => Effect.Effect<WebContents.Capture, import("@sewed/core").SewedError, MainContext>;
+  ) => Effect.Effect<WebContents.Capture, SewedError, MainContext>;
 }) => {
-  const layer = McpMain.captureTool(target);
+  const layer = captureTool(target);
   const ok: Layer.Layer<never, never, McpServer.McpServer | MainContext> = layer;
   // @ts-expect-error captureTool requires MainContext
   const missingMain: Layer.Layer<never, never, McpServer.McpServer> = layer;

@@ -6,7 +6,7 @@ import { base, site } from "./src/site.ts";
 const repository = "https://github.com/lucasacoutinho/sewed";
 
 export default defineConfig({
-  ...(site === undefined ? {} : { site }),
+  ...(site === undefined ? null : { site }),
   base,
   prefetch: true,
   trailingSlash: "ignore",

@@ -1,12 +1,18 @@
 import { powerMonitor } from "electron";
-import { Effect, Layer, Schema } from "effect";
-import type { Stream } from "effect";
-import * as Capability from "../Capability.ts";
-import * as PowerMonitor from "../PowerMonitor.ts";
+import { Effect, Schema } from "effect";
+import type { Stream, Layer } from "effect";
+import { fromHandlers } from "../Capability.ts";
+import {
+  IdleThreshold as PowerMonitorIdleThreshold,
+  ThermalState as PowerMonitorThermalState,
+  capability as powerMonitorCapability,
+} from "../PowerMonitor.ts";
+import type { State as PowerMonitorState, Event as PowerMonitorEvent } from "../PowerMonitor.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as Observation from "./Observation.ts";
-import * as PowerMonitorPolicy from "./PowerMonitorPolicy.ts";
+import { fromEmitter } from "./Observation.ts";
+import { operations as powerMonitorPolicyOperations } from "./PowerMonitorPolicy.ts";
+import type { Core } from "./PowerMonitorPolicy.ts";
 
 export {
   Event,
@@ -18,8 +24,8 @@ export {
   protocol,
 } from "../PowerMonitor.ts";
 
-const decodeThreshold = Schema.decodeUnknownSync(PowerMonitor.IdleThreshold);
-const decodeThermal = Schema.decodeUnknownSync(PowerMonitor.ThermalState);
+const decodeThreshold = Schema.decodeUnknownSync(PowerMonitorIdleThreshold);
+const decodeThermal = Schema.decodeUnknownSync(PowerMonitorThermalState);
 
 const operation = <A>(run: () => A): Effect.Effect<A, SewedError, MainContext> =>
   Effect.andThen(
@@ -35,7 +41,7 @@ const operation = <A>(run: () => A): Effect.Effect<A, SewedError, MainContext> =
 
 export const state = (
   idleThresholdSeconds: number,
-): Effect.Effect<PowerMonitor.State, SewedError, MainContext> =>
+): Effect.Effect<PowerMonitorState, SewedError, MainContext> =>
   Effect.andThen(
     Effect.try({
       try: () => decodeThreshold(idleThresholdSeconds),
@@ -52,8 +58,8 @@ export const state = (
   );
 
 /** Every observer owns its listeners and a bounded queue; overflow fails that observer with `Limit`. */
-export const events: Stream.Stream<PowerMonitor.Event, SewedError, MainContext> =
-  Observation.fromEmitter<PowerMonitor.Event>("Power monitor", () => powerMonitor, [
+export const events: Stream.Stream<PowerMonitorEvent, SewedError, MainContext> =
+  fromEmitter<PowerMonitorEvent>("Power monitor", () => powerMonitor, [
     ["suspend", () => ({ kind: "suspend" })],
     ["resume", () => ({ kind: "resume" })],
     ["on-ac", () => ({ kind: "power-source", onBattery: false })],
@@ -80,17 +86,17 @@ export const events: Stream.Stream<PowerMonitor.Event, SewedError, MainContext> 
   ]);
 
 // Electron only ever sees an idle threshold the schema accepted.
-const core: PowerMonitorPolicy.Core<MainContext> = { state, events };
+const core: Core<MainContext> = { state, events };
 
 /**
  * The power capability for main. The rules live in this Layer, not in a separate host, so
  * `Capability.serve(PowerMonitor.capability)` gives a document exactly the checks a main-side call
  * obeys.
  */
-export const native = (): Layer.Layer<typeof PowerMonitor.capability, SewedError, MainContext> =>
-  Capability.fromHandlers(PowerMonitor.capability, (implement) =>
+export const native = (): Layer.Layer<typeof powerMonitorCapability, SewedError, MainContext> =>
+  fromHandlers(powerMonitorCapability, (implement) =>
     implement(
-      Effect.map(PowerMonitorPolicy.operations(core), (operations) => ({
+      Effect.map(powerMonitorPolicyOperations(core), (operations) => ({
         state: ({ idleThresholdSeconds }) => operations.state(idleThresholdSeconds),
         events: () => operations.events,
       })),

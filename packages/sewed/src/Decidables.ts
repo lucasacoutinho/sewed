@@ -1,12 +1,36 @@
 import { Schema } from "effect";
-import * as Application from "./Application.ts";
-import * as Certificate from "./Certificate.ts";
-import * as Decision from "./Decision.ts";
-import * as DesktopCapturer from "./DesktopCapturer.ts";
-import * as Device from "./Device.ts";
-import * as Download from "./Download.ts";
-import * as SessionStorage from "./SessionStorage.ts";
-import * as WebRequest from "./WebRequest.ts";
+import {
+  LoginChallenge,
+  LoginResponse,
+  ClientCertificateRequest,
+  ClientCertificateChoice,
+  CertificatePasswordRequest,
+  CertificatePassword,
+} from "./Application.ts";
+import { Presented } from "./Certificate.ts";
+import { decidable } from "./Decision.ts";
+import { Request as DesktopCapturerRequest, Decision } from "./DesktopCapturer.ts";
+import {
+  BluetoothRequest,
+  BluetoothSelection,
+  HidRequest,
+  Selection,
+  UsbRequest,
+  SerialPortRequest,
+  WebAuthnRequest,
+  Pairing,
+  PairingAnswer,
+} from "./Device.ts";
+import { Offer, Decision as DownloadDecision } from "./Download.ts";
+import { FileSystemAccess as SessionStorageFileSystemAccess } from "./SessionStorage.ts";
+import {
+  RequestEvent,
+  RequestDecision,
+  RequestHeaders as WebRequestRequestHeaders,
+  RequestHeadersDecision,
+  Response,
+  ResponseDecision,
+} from "./WebRequest.ts";
 
 /**
  * The catalog: every decidable native event, declared once, grouped by the owner that resolves it —
@@ -30,7 +54,7 @@ export const App = {
    * quit, but a *broken* quit guard denies it: a decider that throws, dies, or answers off-schema
    * decided nothing, and quitting on the strength of that would lose whatever it was guarding.
    */
-  Quit: Decision.decidable({
+  Quit: decidable({
     key: "app/quit",
     owner: "app",
     event: Schema.Struct({}),
@@ -47,7 +71,7 @@ export const App = {
    * change macOS behavior, and a library-installed darwin decider would out-rank every consumer
    * decider under `first` composition, since it would install before any of them.
    */
-  LastWindowClosed: Decision.decidable({
+  LastWindowClosed: decidable({
     key: "app/last-window-closed",
     owner: "app",
     event: Schema.Struct({}),
@@ -63,11 +87,11 @@ export const App = {
     composition: "first",
   }),
   /** Asked for each HTTP authentication challenge; without an answer the challenge is cancelled. */
-  Login: Decision.decidable({
+  Login: decidable({
     key: "app/login",
     owner: "app",
-    event: Application.LoginChallenge,
-    answer: Application.LoginResponse,
+    event: LoginChallenge,
+    answer: LoginResponse,
     fallback: { kind: "cancel" },
     timing: "async",
     composition: "first",
@@ -78,13 +102,13 @@ export const App = {
    * — plus `hostname` (`URL.parse(url)?.hostname ?? ""` in `App.ts`'s builder), so `Certificate.Policy`
    * installs here the same way it installs on `Session.Certificate`.
    */
-  CertificateError: Decision.decidable({
+  CertificateError: decidable({
     key: "app/certificate-error",
     owner: "app",
     event: Schema.Struct({
       url: Schema.String,
       hostname: Schema.String,
-      certificate: Certificate.Presented,
+      certificate: Presented,
     }),
     answer: Schema.Literals(["trust", "reject"]),
     fallback: "reject",
@@ -99,11 +123,11 @@ export const App = {
    * `none` first, and a decider that fails sends none: a broken chooser must not present an
    * identity nobody chose. A fingerprint the request did not offer sends none.
    */
-  ClientCertificate: Decision.decidable({
+  ClientCertificate: decidable({
     key: "app/client-certificate",
     owner: "app",
-    event: Application.ClientCertificateRequest,
-    answer: Application.ClientCertificateChoice,
+    event: ClientCertificateRequest,
+    answer: ClientCertificateChoice,
     fallback: { kind: "default" },
     failure: { kind: "none" },
     timing: "async",
@@ -114,11 +138,11 @@ export const App = {
    * Asked when a client certificate store needs the password of a token to answer a request, on
    * Linux. Without an answer, and when a decider fails, the request goes on without a password.
    */
-  ClientCertificatePassword: Decision.decidable({
+  ClientCertificatePassword: decidable({
     key: "app/client-certificate-password",
     owner: "app",
-    event: Application.CertificatePasswordRequest,
-    answer: Application.CertificatePassword,
+    event: CertificatePasswordRequest,
+    answer: CertificatePassword,
     fallback: { kind: "cancel" },
     timing: "async",
     composition: "first",
@@ -131,7 +155,7 @@ export const Window = {
    * objecting closes the window, but a *broken* guard keeps it open: an unsaved-changes decider that
    * throws has not established that there is nothing to lose.
    */
-  Close: Decision.decidable({
+  Close: decidable({
     key: "window/close",
     owner: "window",
     event: Schema.Struct({ windowId: Schema.String }),
@@ -147,7 +171,7 @@ export const Window = {
    * the system asks each window whether it may. A denial asks the system to wait, which it shows
    * the user and may override. Nobody objecting allows it.
    */
-  SessionEnd: Decision.decidable({
+  SessionEnd: decidable({
     key: "window/session-end",
     owner: "window",
     event: Schema.Struct({
@@ -169,7 +193,7 @@ export const WebContents = {
    * dispatches that kind today: webview attach is denied unconditionally and never resolves this
    * decidable.
    */
-  Navigation: Decision.decidable({
+  Navigation: decidable({
     key: "contents/navigation",
     owner: "contents",
     event: Schema.Struct({
@@ -192,7 +216,7 @@ export const WebContents = {
    * handle with a guest's posture: its own navigations, popups and downloads are denied unless a
    * decider on that handle allows them.
    */
-  WebviewAttach: Decision.decidable({
+  WebviewAttach: decidable({
     key: "contents/webview-attach",
     owner: "contents",
     event: Schema.Struct({ src: Schema.String, partition: Schema.NullOr(Schema.String) }),
@@ -203,7 +227,7 @@ export const WebContents = {
     order: ["deny", "allow"],
   }),
   /** Asked when the page requests a new window; without an answer the popup is denied. */
-  Popup: Decision.decidable({
+  Popup: decidable({
     key: "contents/popup",
     owner: "contents",
     event: Schema.Struct({ url: Schema.String }),
@@ -214,7 +238,7 @@ export const WebContents = {
     order: ["deny", "allow"],
   }),
   /** Asked when the page sets its title; the fallback keeps whatever title main last set. */
-  TitleUpdate: Decision.decidable({
+  TitleUpdate: decidable({
     key: "contents/title-update",
     owner: "contents",
     event: Schema.Struct({ title: Schema.String }),
@@ -224,7 +248,7 @@ export const WebContents = {
     composition: "first",
   }),
   /** Asked when the page tries to prevent its own unload; the fallback honors the page's request. */
-  Unload: Decision.decidable({
+  Unload: decidable({
     key: "contents/unload",
     owner: "contents",
     event: Schema.Struct({ url: Schema.String }),
@@ -241,7 +265,7 @@ export const WebContents = {
    * input keeps reaching the page — the one place in this catalog where a broken decider is the
    * lesser hazard.
    */
-  Input: Decision.decidable({
+  Input: decidable({
     key: "contents/input",
     owner: "contents",
     event: Schema.Struct({ kind: Schema.Literals(["key", "mouse"]) }),
@@ -264,11 +288,11 @@ export const WebContents = {
    * `Window.Close` and `App.Quit` declare a failure for, on the one decidable whose fallback is not
    * the same answer for everyone who resolves it.
    */
-  Download: Decision.decidable({
+  Download: decidable({
     key: "contents/download",
     owner: "contents",
-    event: Download.Offer,
-    answer: Download.Decision,
+    event: Offer,
+    answer: DownloadDecision,
     fallback: { kind: "deny" },
     failure: { kind: "deny" },
     timing: "sync",
@@ -282,11 +306,11 @@ export const WebContents = {
    * an answer the request is cancelled, which is also what Electron does with no listener; the
    * native listener exists only while a decider is installed.
    */
-  BluetoothDevice: Decision.decidable({
+  BluetoothDevice: decidable({
     key: "contents/bluetooth-device",
     owner: "contents",
-    event: Device.BluetoothRequest,
-    answer: Device.BluetoothSelection,
+    event: BluetoothRequest,
+    answer: BluetoothSelection,
     fallback: { kind: "cancel" },
     timing: "async",
     composition: "first",
@@ -318,7 +342,7 @@ export const Session = {
    * distinguishes a media request from any other.
    * The fallback denies.
    */
-  Permission: Decision.decidable({
+  Permission: decidable({
     key: "session/permission",
     owner: "session",
     event: Schema.Struct({
@@ -338,7 +362,7 @@ export const Session = {
    * a session's previous default. A failing decider denies instead, which costs a preconnection's
    * latency and nothing else.
    */
-  Preconnect: Decision.decidable({
+  Preconnect: decidable({
     key: "session/preconnect",
     owner: "session",
     event: Schema.Struct({ url: Schema.String }),
@@ -355,10 +379,10 @@ export const Session = {
    * by deferring to the CA validity the pin exists to distrust. `trust`, `reject`, and `system` map
    * onto Electron's `setCertificateVerifyProc` return codes (`0`, `-2`, and `-3`).
    */
-  Certificate: Decision.decidable({
+  Certificate: decidable({
     key: "session/certificate",
     owner: "session",
-    event: Schema.Struct({ hostname: Schema.String, certificate: Certificate.Presented }),
+    event: Schema.Struct({ hostname: Schema.String, certificate: Presented }),
     answer: Schema.Literals(["reject", "system", "trust"]),
     fallback: "system",
     failure: "reject",
@@ -371,11 +395,11 @@ export const Session = {
    * `order`'s two entries are `DesktopCapturer.Decision`'s own discriminants — it has no `"grant"`
    * member.
    */
-  DisplayMedia: Decision.decidable({
+  DisplayMedia: decidable({
     key: "session/display-media",
     owner: "session",
-    event: DesktopCapturer.Request,
-    answer: DesktopCapturer.Decision,
+    event: DesktopCapturerRequest,
+    answer: Decision,
     fallback: { kind: "deny" },
     timing: "async",
     composition: "restrictive",
@@ -386,10 +410,10 @@ export const Session = {
    * sensitive, such as the home directory. `allow` gives the page the path, `tryAgain` reopens the
    * picker, and `deny` refuses. Without an answer, and when a decider fails, the path is denied.
    */
-  FileSystemAccess: Decision.decidable({
+  FileSystemAccess: decidable({
     key: "session/file-system-access",
     owner: "session",
-    event: SessionStorage.FileSystemAccess,
+    event: SessionStorageFileSystemAccess,
     answer: Schema.Literals(["deny", "tryAgain", "allow"]),
     fallback: "deny",
     timing: "async",
@@ -403,21 +427,21 @@ export const Session = {
    * decider is installed. Whether the page may then use the device is still
    * {@link Session.Permission}'s to say.
    */
-  HidDevice: Decision.decidable({
+  HidDevice: decidable({
     key: "session/hid-device",
     owner: "session",
-    event: Device.HidRequest,
-    answer: Device.Selection,
+    event: HidRequest,
+    answer: Selection,
     fallback: { kind: "cancel" },
     timing: "async",
     composition: "first",
   }),
   /** Asked when a page calls `navigator.usb.requestDevice`; behaves as {@link Session.HidDevice}. */
-  UsbDevice: Decision.decidable({
+  UsbDevice: decidable({
     key: "session/usb-device",
     owner: "session",
-    event: Device.UsbRequest,
-    answer: Device.Selection,
+    event: UsbRequest,
+    answer: Selection,
     fallback: { kind: "cancel" },
     timing: "async",
     composition: "first",
@@ -427,11 +451,11 @@ export const Session = {
    * Electron names the requesting web contents rather than a frame, so `origin` and `document` are
    * its top-level document's.
    */
-  SerialPort: Decision.decidable({
+  SerialPort: decidable({
     key: "session/serial-port",
     owner: "session",
-    event: Device.SerialPortRequest,
-    answer: Device.Selection,
+    event: SerialPortRequest,
+    answer: Selection,
     fallback: { kind: "cancel" },
     timing: "async",
     composition: "first",
@@ -441,11 +465,11 @@ export const Session = {
    * one must be chosen. Without an answer the request is cancelled and the page receives a
    * `NotAllowedError`; a credential id the request did not offer cancels it too.
    */
-  WebAuthnAccount: Decision.decidable({
+  WebAuthnAccount: decidable({
     key: "session/webauthn-account",
     owner: "session",
-    event: Device.WebAuthnRequest,
-    answer: Device.Selection,
+    event: WebAuthnRequest,
+    answer: Selection,
     fallback: { kind: "cancel" },
     timing: "async",
     composition: "first",
@@ -455,11 +479,11 @@ export const Session = {
    * macOS pairs by itself and never asks. Without an answer the pairing is cancelled, and so is an
    * answer of the wrong kind for its prompt.
    */
-  BluetoothPairing: Decision.decidable({
+  BluetoothPairing: decidable({
     key: "session/bluetooth-pairing",
     owner: "session",
-    event: Device.Pairing,
-    answer: Device.PairingAnswer,
+    event: Pairing,
+    answer: PairingAnswer,
     fallback: { kind: "cancel" },
     timing: "async",
     composition: "first",
@@ -482,11 +506,11 @@ export const Session = {
    * release a request already in flight: bound a decider that can wait on anything with
    * `Effect.timeout`, and let the timeout fail so it blocks.
    */
-  Request: Decision.decidable({
+  Request: decidable({
     key: "session/request",
     owner: "requests",
-    event: WebRequest.RequestEvent,
-    answer: WebRequest.RequestDecision,
+    event: RequestEvent,
+    answer: RequestDecision,
     fallback: { kind: "allow" },
     failure: { kind: "block" },
     timing: "async",
@@ -507,11 +531,11 @@ export const Session = {
    * release a request already in flight: bound a decider that can wait on anything with
    * `Effect.timeout`, and let the timeout fail so it blocks.
    */
-  RequestHeaders: Decision.decidable({
+  RequestHeaders: decidable({
     key: "session/request-headers",
     owner: "requests",
-    event: WebRequest.RequestHeaders,
-    answer: WebRequest.RequestHeadersDecision,
+    event: WebRequestRequestHeaders,
+    answer: RequestHeadersDecision,
     fallback: { kind: "allow" },
     failure: { kind: "block" },
     timing: "async",
@@ -533,11 +557,11 @@ export const Session = {
    * release a request already in flight: bound a decider that can wait on anything with
    * `Effect.timeout`, and let the timeout fail so it blocks.
    */
-  ResponseHeaders: Decision.decidable({
+  ResponseHeaders: decidable({
     key: "session/response-headers",
     owner: "requests",
-    event: WebRequest.Response,
-    answer: WebRequest.ResponseDecision,
+    event: Response,
+    answer: ResponseDecision,
     fallback: { kind: "allow" },
     failure: { kind: "block" },
     timing: "async",
@@ -549,7 +573,7 @@ export const Session = {
           ? {
               ...event,
               headers: answer.headers,
-              ...(answer.statusLine === undefined ? {} : { statusLine: answer.statusLine }),
+              ...(answer.statusLine === undefined ? null : { statusLine: answer.statusLine }),
             }
           : event,
     },

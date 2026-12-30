@@ -1,6 +1,6 @@
 import { Schema } from "effect";
-import * as Binary from "./Binary.ts";
-import * as Certificate from "./Certificate.ts";
+import { Bytes } from "./Binary.ts";
+import { Presented } from "./Certificate.ts";
 
 /** Inert schemas for the application surface that `App` in `@sewed/core/main` operates. */
 
@@ -267,7 +267,7 @@ export type FileIconSize = typeof FileIconSize.Type;
 export const ClientCertificateRequest = Schema.Struct({
   /** The server as Electron names it here: its host and port, such as `example.com:443`. */
   url: Schema.String,
-  certificates: Schema.Array(Certificate.Presented),
+  certificates: Schema.Array(Presented),
 });
 export type ClientCertificateRequest = typeof ClientCertificateRequest.Type;
 
@@ -328,7 +328,7 @@ export type JumpListSettings = typeof JumpListSettings.Type;
 export const ProtocolApplication = Schema.Struct({
   name: Schema.String,
   path: Schema.String,
-  icon: Binary.Bytes,
+  icon: Bytes,
 });
 export type ProtocolApplication = typeof ProtocolApplication.Type;
 

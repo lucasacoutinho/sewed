@@ -71,7 +71,9 @@ export const boundsOf = <Rpcs extends Rpc.Any>(
   const bounds = new Map<string, Bound>();
   for (const [tag, rpc] of protocol.requests) {
     const bound = Context.getOption(rpc.annotations, Declared);
-    if (Option.isSome(bound)) bounds.set(tag, bound.value);
+    if (Option.isSome(bound)) {
+      bounds.set(tag, bound.value);
+    }
   }
   return bounds;
 };
@@ -132,7 +134,9 @@ export const answerBoundsOf = <Rpcs extends Rpc.Any>(
   const bounds = new Map<string, AnswerBound>();
   for (const [tag, rpc] of protocol.requests) {
     const bound = Context.getOption(rpc.annotations, DeclaredAnswer);
-    if (Option.isSome(bound)) bounds.set(tag, bound.value);
+    if (Option.isSome(bound)) {
+      bounds.set(tag, bound.value);
+    }
   }
   return bounds;
 };

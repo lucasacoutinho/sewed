@@ -5,7 +5,7 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { Binary, Binding, Capability, SewedError } from "../lib/index.js";
 import { factoryOf, makeOwner } from "../lib/Binding.js";
 import { scopedConnection, server } from "../lib/Runtime.js";
-import * as Testing from "../lib/Testing.js";
+import { main } from "../lib/Testing.js";
 import { decodeServer, encode, pair } from "../lib/internal/Transport.js";
 import { waitUntil } from "./wait.ts";
 
@@ -34,7 +34,9 @@ const protocol = Binary.protocol(
 const Service = Capability.define("transport-boundaries", protocol);
 
 const failureOf = (exit: Exit.Exit<unknown, unknown>): SewedError | undefined => {
-  if (Exit.isSuccess(exit)) return undefined;
+  if (Exit.isSuccess(exit)) {
+    return undefined;
+  }
   const error: unknown = Cause.squash(exit.cause);
   return error instanceof SewedError ? error : undefined;
 };
@@ -42,7 +44,7 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>): SewedError | undefined =>
 const tapped = () =>
   Effect.gen(function* () {
     const tap = {
-      answer: (message: unknown): unknown => message,
+      answer: (message: unknown) => message,
       corrupt: () => {},
       pendingStarted: false,
       pendingFinalized: false,
@@ -115,7 +117,7 @@ const tapped = () =>
   });
 
 for (const response of ["Exit", "Chunk", "AnswerPart"] as const) {
-  test(`${response} with a string alias of a numeric request id fails that call without hanging`, async () => {
+  void test(`${response} with a string alias of a numeric request id fails that call without hanging`, async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -124,7 +126,7 @@ for (const response of ["Exit", "Chunk", "AnswerPart"] as const) {
             const service = yield* Service;
             tap.answer = (message) => {
               const reply = decodeServer(message, "binary");
-              if (response === "AnswerPart" && reply._tag === "Exit")
+              if (response === "AnswerPart" && reply._tag === "Exit") {
                 return encode(
                   {
                     _tag: "AnswerPart",
@@ -134,6 +136,7 @@ for (const response of ["Exit", "Chunk", "AnswerPart"] as const) {
                   },
                   "binary",
                 );
+              }
               return reply._tag === response
                 ? encode({ ...reply, requestId: String(reply.requestId) }, "binary")
                 : message;
@@ -151,10 +154,11 @@ for (const response of ["Exit", "Chunk", "AnswerPart"] as const) {
             const result = yield* Fiber.join(call);
             assert.equal(failureOf(result)?.code, "Protocol");
             assert.equal(failureOf(result)?.reason, "transport/undecodable-answer");
-            if (response === "Chunk")
+            if (response === "Chunk") {
               yield* Effect.promise(() =>
                 waitUntil(() => tap.streamFinalized, "the stream's finalizer"),
               );
+            }
             tap.answer = (message) => message;
             assert.equal(yield* service.echo({ value: "still usable" }), "still usable");
             assert.equal(tap.closed, 0);
@@ -165,7 +169,7 @@ for (const response of ["Exit", "Chunk", "AnswerPart"] as const) {
                   Capability.client(Service),
                   Binding.layer([Binding.to(Service.slot, owner)]),
                 ),
-                Testing.main,
+                main,
               ),
             ),
           );
@@ -175,7 +179,7 @@ for (const response of ["Exit", "Chunk", "AnswerPart"] as const) {
   });
 }
 
-test("a mistyped PartAck terminates a blocked bulk send with a typed failure", async () => {
+void test("a mistyped PartAck terminates a blocked bulk send with a typed failure", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -208,7 +212,7 @@ test("a mistyped PartAck terminates a blocked bulk send with a typed failure", a
                 Capability.client(Service),
                 Binding.layer([Binding.to(Service.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
@@ -218,7 +222,7 @@ test("a mistyped PartAck terminates a blocked bulk send with a typed failure", a
 });
 
 for (const control of ["Interrupt", "Ack"] as const) {
-  test(`the owner rejects a ${control} whose id type differs from its active request`, async () => {
+  void test(`the owner rejects a ${control} whose id type differs from its active request`, async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -242,7 +246,7 @@ for (const control of ["Interrupt", "Ack"] as const) {
   });
 }
 
-test("a bulk answer's assembled Exit must retain the original request id type", async () => {
+void test("a bulk answer's assembled Exit must retain the original request id type", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -272,7 +276,7 @@ test("a bulk answer's assembled Exit must retain the original request id type", 
           assert.equal(tap.unsubscribed, 1);
         }).pipe(
           Effect.provide(
-            Layer.provideMerge(Binding.layer([Binding.to(Service.slot, owner)]), Testing.main),
+            Layer.provideMerge(Binding.layer([Binding.to(Service.slot, owner)]), main),
           ),
         );
         assert.equal(tap.unsubscribed, 1);
@@ -281,7 +285,7 @@ test("a bulk answer's assembled Exit must retain the original request id type", 
   );
 });
 
-test("a direct client's terminal protocol failure closes its connection and finalizes the owner before its environment exits", async () => {
+void test("a direct client's terminal protocol failure closes its connection and finalizes the owner before its environment exits", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -306,7 +310,7 @@ test("a direct client's terminal protocol failure closes its connection and fina
           assert.equal(tap.unsubscribed, 1);
         }).pipe(
           Effect.provide(
-            Layer.provideMerge(Binding.layer([Binding.to(Service.slot, owner)]), Testing.main),
+            Layer.provideMerge(Binding.layer([Binding.to(Service.slot, owner)]), main),
           ),
         );
         assert.equal(tap.unsubscribed, 1);

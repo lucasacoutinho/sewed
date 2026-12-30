@@ -2,15 +2,9 @@ import { Deferred, Effect } from "effect";
 import type { FromClientEncoded } from "effect/rpc/RpcMessage";
 import type { AnswerBound, Bound } from "./Bulk.ts";
 import type { Encoding } from "./Encoding.ts";
-import {
-  dropAssembly,
-  type Client,
-  type Incoming,
-  type OpenRequest,
-  type RequestId,
-  type RequestMessage,
-} from "./OwnerClient.ts";
-import type * as PendingBytes from "./PendingBytes.ts";
+import { dropAssembly } from "./OwnerClient.ts";
+import type { Client, Incoming, OpenRequest, RequestId, RequestMessage } from "./OwnerClient.ts";
+import type { Reservation } from "./PendingBytes.ts";
 import {
   aliasOf,
   bulkField,
@@ -22,9 +16,8 @@ import {
   maxRequestsPerConnection,
   minPartBytes,
   sizeOf,
-  type RequestPart,
-  type Wire,
 } from "./Transport.ts";
+import type { RequestPart, Wire } from "./Transport.ts";
 
 /** What the receive path needs of the owner it belongs to. */
 export interface Owner {
@@ -32,7 +25,7 @@ export interface Owner {
   readonly bounds: ReadonlyMap<string, Bound>;
   readonly answerBounds: ReadonlyMap<string, AnswerBound>;
   readonly pendingBytes: {
-    readonly reserve: (bytes: number) => PendingBytes.Reservation | undefined;
+    readonly reserve: (bytes: number) => Reservation | undefined;
   };
   /** Queues a message for RpcServer; false when the inbox is full. */
   readonly offer: (incoming: Incoming) => boolean;
@@ -70,7 +63,9 @@ export const make = (owner: Owner) => {
       ? undefined
       : (tag: string, payload: unknown): boolean => {
           const bound = bounds.get(tag);
-          if (bound === undefined) return false;
+          if (bound === undefined) {
+            return false;
+          }
           const bytes = bulkField(payload, bound.field);
           return bytes === undefined || bytes.byteLength > bound.maxBytes;
         };
@@ -81,7 +76,9 @@ export const make = (owner: Owner) => {
    * says so, and an assembly the request was building is dropped with it.
    */
   const refuseUndecodable = (id: number, client: Client, requestId: RequestId) => {
-    if (client.assembly?.id === requestId) dropAssembly(client);
+    if (client.assembly?.id === requestId) {
+      dropAssembly(client);
+    }
     let refusal: Wire;
     try {
       refusal = encode(
@@ -103,7 +100,9 @@ export const make = (owner: Owner) => {
     client.send(refusal);
   };
   const refusePending = (client: Client, requestId: RequestId) => {
-    if (client.assembly?.id === requestId) dropAssembly(client);
+    if (client.assembly?.id === requestId) {
+      dropAssembly(client);
+    }
     client.send(
       encode(
         failExit(
@@ -117,7 +116,9 @@ export const make = (owner: Owner) => {
     );
   };
   const forward = (id: number, incoming: Incoming) => {
-    if (!owner.offer(incoming)) disconnect(id, "inbox-overflow");
+    if (!owner.offer(incoming)) {
+      disconnect(id, "inbox-overflow");
+    }
   };
   /**
    * One part of a bulk request: the owner buffers it against the operation's declared bound and
@@ -136,9 +137,7 @@ export const make = (owner: Owner) => {
     id: number,
     client: Client,
     part: RequestPart,
-  ):
-    | { readonly request: RequestMessage; readonly reservation: PendingBytes.Reservation }
-    | undefined => {
+  ): { readonly request: RequestMessage; readonly reservation: Reservation } | undefined => {
     const bound = bounds.get(part.tag);
     const size = part.bytes.byteLength;
     const building = client.assembly;
@@ -208,7 +207,7 @@ export const make = (owner: Owner) => {
     id: number,
     client: Client,
     request: RequestMessage,
-    reservation: PendingBytes.Reservation | undefined,
+    reservation: Reservation | undefined,
   ) => {
     const refusal = refusesBulk?.(request.tag, request.payload)
       ? "invalid-bulk-request"
@@ -230,7 +229,9 @@ export const make = (owner: Owner) => {
     const open: OpenRequest = { tag: request.tag, reservation, stage: "queued" };
     client.requests.set(request.id, open);
     owner.onStarted?.(id, request);
-    if (!owner.offerRequest(id, request, open)) disconnect(id, "inbox-overflow");
+    if (!owner.offerRequest(id, request, open)) {
+      disconnect(id, "inbox-overflow");
+    }
   };
   const onInterrupt = (
     id: number,
@@ -249,7 +250,9 @@ export const make = (owner: Owner) => {
     if (open !== undefined && open.stage !== "handling") {
       const stage = open.stage;
       endRequest(id, client, requestId, "interrupted");
-      if (typeof stage !== "string") stage.interruptUnsafe();
+      if (typeof stage !== "string") {
+        stage.interruptUnsafe();
+      }
       // RPC has no response codec registered yet, so answer this interruption here.
       client.send(
         encode(
@@ -267,7 +270,9 @@ export const make = (owner: Owner) => {
       // finished answer; a stream keeps RpcServer's interruption alone.
       client.abandoned.add(requestId);
       const acknowledgment = client.acknowledgments.get(requestId);
-      if (acknowledgment !== undefined) Deferred.doneUnsafe(acknowledgment, Effect.void);
+      if (acknowledgment !== undefined) {
+        Deferred.doneUnsafe(acknowledgment, Effect.void);
+      }
     }
     // Forwarded in every case: a writer that finished decoding hands the request to RpcServer
     // before this owner sees its stage change, and only RpcServer can interrupt that handler.
@@ -292,8 +297,9 @@ export const make = (owner: Owner) => {
         return;
       case "RequestPart": {
         const assembled = assemble(id, client, message);
-        if (assembled !== undefined)
+        if (assembled !== undefined) {
           onRequest(id, client, assembled.request, assembled.reservation);
+        }
         return;
       }
       case "Interrupt":
@@ -301,8 +307,11 @@ export const make = (owner: Owner) => {
         return;
       case "Ack": {
         const acknowledgment = client.acknowledgments.get(message.requestId);
-        if (acknowledgment !== undefined) Deferred.doneUnsafe(acknowledgment, Effect.void);
-        else forward(id, { _tag: "Control", clientId: id, message });
+        if (acknowledgment !== undefined) {
+          Deferred.doneUnsafe(acknowledgment, Effect.void);
+        } else {
+          forward(id, { _tag: "Control", clientId: id, message });
+        }
         return;
       }
       default:

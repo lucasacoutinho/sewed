@@ -1,6 +1,6 @@
 import { Context, Deferred, Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Worker from "@sewed/core/worker";
+import { define as workerDefine, threadId } from "@sewed/core/worker";
 
 const Counter = Context.Service("test/client-counter");
 export const Protocol = RpcGroup.make(
@@ -14,13 +14,13 @@ export const Protocol = RpcGroup.make(
   Rpc.make("released"),
 );
 
-export default Worker.define(Protocol, (implement) => {
+export default workerDefine(Protocol, (implement) => {
   let constructed = 0;
   let active = 0;
   const started = Deferred.makeUnsafe();
   const released = Deferred.makeUnsafe();
   return implement({
-    thread: () => Worker.threadId,
+    thread: () => threadId,
     hold: () =>
       Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Effect.never),

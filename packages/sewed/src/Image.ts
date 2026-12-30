@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import * as Binary from "./Binary.ts";
+import { Bytes } from "./Binary.ts";
 import { protocolError } from "./internal/ProtocolError.ts";
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
@@ -13,13 +13,13 @@ export const Scaled = Schema.Struct({
   representations: Schema.NonEmptyArray(
     Schema.Struct({
       scaleFactor: Schema.Finite.check(Schema.isGreaterThan(0)),
-      bytes: Binary.Bytes,
+      bytes: Bytes,
     }),
   ),
 });
 export type Scaled = typeof Scaled.Type;
 
-export const Source = Schema.Union([Schema.String, Binary.Bytes, Scaled]);
+export const Source = Schema.Union([Schema.String, Bytes, Scaled]);
 export type Source = typeof Source.Type;
 
 /**
@@ -35,7 +35,7 @@ export type Source = typeof Source.Type;
 export const Bitmap = Schema.Struct({
   width: PositiveInt,
   height: PositiveInt,
-  bytes: Binary.Bytes,
+  bytes: Bytes,
 }).check(
   Schema.makeFilter(
     (bitmap) =>
@@ -66,29 +66,33 @@ const decodeLayer = Schema.decodeUnknownSync(Layer);
  * fails `Protocol` naming it rather than reading past the end of a buffer. An empty layer list
  * still returns a copy of `base`, never the same object.
  */
-export const compose = (base: Bitmap, layers: readonly Layer[]): Bitmap => {
+export const compose = (base: Bitmap, layers: ReadonlyArray<Layer>): Bitmap => {
   let validBase: Bitmap;
   try {
     validBase = decodeBitmap(base);
-  } catch (cause) {
-    throw protocolError("Invalid base bitmap", cause);
+  } catch (error) {
+    throw protocolError("Invalid base bitmap", error);
   }
-  const validLayers: Layer[] = [];
+  const validLayers: Array<Layer> = [];
   layers.forEach((layer, index) => {
     try {
       validLayers.push(decodeLayer(layer));
-    } catch (cause) {
-      throw protocolError(`Invalid layer at index ${index}`, cause);
+    } catch (error) {
+      throw protocolError(`Invalid layer at index ${index}`, error);
     }
   });
   const bytes = new Uint8Array(validBase.bytes);
   for (const { bitmap, x, y } of validLayers) {
     for (let row = 0; row < bitmap.height; row++) {
       const targetY = y + row;
-      if (targetY < 0 || targetY >= validBase.height) continue;
+      if (targetY < 0 || targetY >= validBase.height) {
+        continue;
+      }
       const startX = Math.max(0, -x);
       const endX = Math.min(bitmap.width, validBase.width - x);
-      if (endX <= startX) continue;
+      if (endX <= startX) {
+        continue;
+      }
       const sourceStart = (row * bitmap.width + startX) * 4;
       const sourceEnd = (row * bitmap.width + endX) * 4;
       const targetStart = (targetY * validBase.width + (x + startX)) * 4;
@@ -121,11 +125,12 @@ export const crop = (
   try {
     source = decodeBitmap(bitmap);
     rect = decodeCrop(area);
-  } catch (cause) {
-    throw protocolError("Invalid crop", cause);
+  } catch (error) {
+    throw protocolError("Invalid crop", error);
   }
-  if (rect.x + rect.width > source.width || rect.y + rect.height > source.height)
+  if (rect.x + rect.width > source.width || rect.y + rect.height > source.height) {
     throw protocolError("Crop area reaches outside the bitmap");
+  }
   const bytes = new Uint8Array(rect.width * rect.height * 4);
   for (let row = 0; row < rect.height; row++) {
     const start = ((rect.y + row) * source.width + rect.x) * 4;

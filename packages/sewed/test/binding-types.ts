@@ -1,6 +1,8 @@
-import { Effect, Schema, Scope } from "effect";
+import type { Scope } from "effect";
+import { Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { Binding, ClientContext, SewedError } from "@sewed/core";
+import type { ClientContext, SewedError } from "@sewed/core";
+import { Binding } from "@sewed/core";
 
 const Protocol = RpcGroup.make(
   Rpc.make("echo", { payload: { value: Schema.String }, success: Schema.String }),

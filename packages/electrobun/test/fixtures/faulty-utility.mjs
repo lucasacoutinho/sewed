@@ -12,7 +12,7 @@ const faults = {
     process.send({ _tag: "Diagnostics", events: [{ _tag: "Injected" }], dropped: 0 }),
   // A blocked event loop never handles Shutdown, so only a kill can end this process.
   block: () => {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
   },
 };
 
@@ -27,7 +27,9 @@ export default define(
         Effect.gen(function* () {
           const span = yield* Effect.currentSpan;
           // Fill the child's queue in one turn, before it can receive a batch acknowledgement.
-          for (let i = 0; i < 1024; i++) span.event("checkpoint", BigInt(i));
+          for (let i = 0; i < 1024; i++) {
+            span.event("checkpoint", BigInt(i));
+          }
           return yield* Effect.never;
         }).pipe(Effect.withSpan("stall")),
       // The delay lets the reply leave before the fault.

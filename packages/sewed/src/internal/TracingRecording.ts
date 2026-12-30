@@ -22,19 +22,21 @@ export interface Handle {
   readonly stop: Effect.Effect<string, SewedError>;
 }
 
+const stopNative = (result: Promise<string>) =>
+  Effect.tryPromise({
+    try: () => result,
+    catch: (cause) => nativeError("Could not stop tracing", cause),
+  });
+
 /** Owns one native tracing recorder for the lifetime of a scoped recording. */
 export const make = (native: Native) => {
   let reservation: Reservation | undefined;
 
   const release = (lease: Reservation) => {
-    if (reservation === lease) reservation = undefined;
+    if (reservation === lease) {
+      reservation = undefined;
+    }
   };
-
-  const stopNative = (result: Promise<string>) =>
-    Effect.tryPromise({
-      try: () => result,
-      catch: (cause) => nativeError("Could not stop tracing", cause),
-    });
 
   const beginStop = (lease: Reservation): Promise<string> => {
     const result = Promise.resolve().then(() => native.stopRecording(lease.file));

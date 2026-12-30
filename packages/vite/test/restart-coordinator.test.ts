@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { launchManagedProcess, runCommand, stopManagedProcess } from "../src/internal/process.js";
-import { RestartCoordinator, type RestartEvent } from "../src/internal/restart-coordinator.js";
+import { RestartCoordinator } from "../src/internal/restart-coordinator.js";
+import type { RestartEvent } from "../src/internal/restart-coordinator.js";
 
 const processTreeFixture = fileURLToPath(new URL("./process-tree-fixture.mjs", import.meta.url));
 
-test(
+void test(
   "a command aborted before spawn stops as soon as it has a pid",
-  { timeout: 10000 },
+  { timeout: 10_000 },
   async () => {
     const controller = new AbortController();
     const result = runCommand(process.execPath, ["-e", "setTimeout(() => process.exit(0), 5000)"], {
@@ -25,7 +26,7 @@ test(
   },
 );
 
-test("managed shutdown requests application cleanup over its parent IPC channel", async () => {
+void test("managed shutdown requests application cleanup over its parent IPC channel", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-managed-shutdown-")));
   const finished = join(directory, "finalized");
   const program = join(directory, "app.cjs");
@@ -48,7 +49,7 @@ setInterval(() => {}, 1000);
     cwd: directory,
   });
   try {
-    const exit = await stopManagedProcess(processHandle, 2_000, 500);
+    const exit = await stopManagedProcess(processHandle, 2000, 500);
     assert.deepEqual(exit, { code: 0, signal: null });
     assert.equal(await readFile(finished, "utf8"), "finalized");
     assert.equal(processIsAlive(processHandle.pid), false);
@@ -58,7 +59,7 @@ setInterval(() => {}, 1000);
   }
 });
 
-test(
+void test(
   "signal shutdown mode stops without opening an IPC channel",
   { skip: process.platform === "win32" },
   async () => {
@@ -86,9 +87,9 @@ setInterval(() => {}, 1000);
     try {
       assert.equal(await waitForFile(ready), "ready");
       const started = Date.now();
-      const exit = await stopManagedProcess(processHandle, 2_000, 500);
+      const exit = await stopManagedProcess(processHandle, 2000, 500);
       assert.deepEqual(exit, { code: 0, signal: null });
-      assert.ok(Date.now() - started < 1_500);
+      assert.ok(Date.now() - started < 1500);
       assert.deepEqual(JSON.parse(await readFile(finished, "utf8")), { hasIpc: false });
       assert.equal(processIsAlive(processHandle.pid), false);
     } finally {
@@ -98,20 +99,24 @@ setInterval(() => {}, 1000);
   },
 );
 
-test("keeps watching after an initial build failure and recovers on a later request", async () => {
-  const events: RestartEvent[] = [];
-  const discarded: number[] = [];
+void test("keeps watching after an initial build failure and recovers on a later request", async () => {
+  const events: Array<RestartEvent> = [];
+  const discarded: Array<number> = [];
   let buildCount = 0;
   const coordinator = new RestartCoordinator({
     debounceMs: 10,
     build: async (generation) => {
       buildCount += 1;
-      if (generation === 1) throw new Error("initial compiler failure");
+      if (generation === 1) {
+        throw new Error("initial compiler failure");
+      }
       return generation;
     },
     start: async (_artifact, generation) => ({
       pid: generation,
-      exit: new Promise(() => undefined),
+      exit: new Promise(() => {
+        // Intentionally never settles.
+      }),
       requestShutdown: () => undefined,
     }),
     stop: async () => ({ code: 0, signal: null }),
@@ -140,7 +145,7 @@ test("keeps watching after an initial build failure and recovers on a later requ
   }
 });
 
-test("shutdown waits for artifact cleanup after a spontaneous process exit", async () => {
+void test("shutdown waits for artifact cleanup after a spontaneous process exit", async () => {
   const exit = deferred<{ code: number | null; signal: NodeJS.Signals | null }>();
   const cleanup = deferred<void>();
   const cleaning = deferred<void>();
@@ -161,7 +166,9 @@ test("shutdown waits for artifact cleanup after a spontaneous process exit", asy
     const shutdown = coordinator.shutdown().then(() => {
       closed = true;
     });
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
     assert.equal(closed, false);
     cleanup.resolve();
     await shutdown;
@@ -172,21 +179,25 @@ test("shutdown waits for artifact cleanup after a spontaneous process exit", asy
   }
 });
 
-test("failed old-generation cleanup still discards the unstarted replacement", async () => {
-  const discarded: number[] = [];
+void test("failed old-generation cleanup still discards the unstarted replacement", async () => {
+  const discarded: Array<number> = [];
   const failed = deferred<void>();
   const coordinator = new RestartCoordinator({
     debounceMs: 0,
     build: async (generation) => generation,
     start: async (_artifact, generation) => ({
       pid: generation,
-      exit: new Promise(() => undefined),
+      exit: new Promise(() => {
+        // Intentionally never settles.
+      }),
       requestShutdown: () => undefined,
     }),
     stop: async () => ({ code: 0, signal: null }),
     discard: async (artifact) => {
       discarded.push(artifact);
-      if (artifact === 1) throw new Error("cleanup failed");
+      if (artifact === 1) {
+        throw new Error("cleanup failed");
+      }
     },
     onError: () => failed.resolve(),
   });
@@ -201,7 +212,7 @@ test("failed old-generation cleanup still discards the unstarted replacement", a
   }
 });
 
-test("retains the running generation after a failed build and serializes restart", async () => {
+void test("retains the running generation after a failed build and serializes restart", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-coordinator-")));
   const marker = join(directory, "events.log");
   const worker = join(directory, "worker.mjs");
@@ -221,13 +232,15 @@ test("retains the running generation after a failed build and serializes restart
     "utf8",
   );
 
-  const events: RestartEvent[] = [];
+  const events: Array<RestartEvent> = [];
   let buildCount = 0;
   const coordinator = new RestartCoordinator({
     debounceMs: 10,
     build: async (generation) => {
       buildCount += 1;
-      if (generation === 2) throw new Error("intentional compiler failure");
+      if (generation === 2) {
+        throw new Error("intentional compiler failure");
+      }
       const artifact = join(directory, `generation-${generation}`);
       await writeFile(artifact, String(generation), "utf8");
       return artifact;
@@ -286,10 +299,10 @@ test("retains the running generation after a failed build and serializes restart
   }
 });
 
-test("discards a superseded build before it can start", async () => {
+void test("discards a superseded build before it can start", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-superseded-")));
-  const events: RestartEvent[] = [];
-  const startedGenerations: number[] = [];
+  const events: Array<RestartEvent> = [];
+  const startedGenerations: Array<number> = [];
   let buildCount = 0;
   const coordinator = new RestartCoordinator({
     debounceMs: 0,
@@ -351,13 +364,13 @@ test("discards a superseded build before it can start", async () => {
   }
 });
 
-test("force-stops an owned stubborn process tree before starting its replacement", async () => {
+void test("force-stops an owned stubborn process tree before starting its replacement", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-stubborn-")));
   const marker = join(directory, "child-pid");
 
-  const events: RestartEvent[] = [];
-  const childPids: number[] = [];
-  const childLivenessAtReplacement: boolean[] = [];
+  const events: Array<RestartEvent> = [];
+  const childPids: Array<number> = [];
+  const childLivenessAtReplacement: Array<boolean> = [];
   const coordinator = new RestartCoordinator({
     debounceMs: 10,
     build: async (generation) => {
@@ -375,7 +388,9 @@ test("force-stops an owned stubborn process tree before starting its replacement
     discard: (artifact) => rm(artifact, { force: true }),
     onEvent: (event) => {
       if (event.type === "started" && event.generation === 2) {
-        for (const pid of childPids) childLivenessAtReplacement.push(processIsAlive(pid));
+        for (const pid of childPids) {
+          childLivenessAtReplacement.push(processIsAlive(pid));
+        }
       }
       events.push(event);
     },
@@ -415,7 +430,7 @@ test("force-stops an owned stubborn process tree before starting its replacement
   }
 });
 
-test("managed shutdown waits for an owned child after its parent exits", async () => {
+void test("managed shutdown waits for an owned child after its parent exits", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-parent-exit-")));
   const marker = join(directory, "child-pid");
   const processHandle = await launchManagedProcess({
@@ -437,7 +452,7 @@ test("managed shutdown waits for an owned child after its parent exits", async (
   }
 });
 
-test("managed shutdown preserves a denied process-tree liveness query", async (context) => {
+void test("managed shutdown preserves a denied process-tree liveness query", async (context) => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "sewed-vite-liveness-denied-")));
   const marker = join(directory, "child-pid");
   const processHandle = await launchManagedProcess({
@@ -465,7 +480,9 @@ test("managed shutdown preserves a denied process-tree liveness query", async (c
       (error: unknown) => error === denied,
     );
     assert.ok(deniedQueries > 0);
-    if (process.platform !== "win32") assert.equal(processIsAlive(childPid), true);
+    if (process.platform !== "win32") {
+      assert.equal(processIsAlive(childPid), true);
+    }
   } finally {
     context.mock.restoreAll();
     // Cleanup checks the real tree independently of the rejected exit observation.
@@ -478,15 +495,15 @@ test("managed shutdown preserves a denied process-tree liveness query", async (c
   }
 });
 
-test("retains process ownership when its exit observation fails", async () => {
+void test("retains process ownership when its exit observation fails", async () => {
   const exit = deferred<{ code: number | null; signal: NodeJS.Signals | null }>();
   const observedError = deferred<unknown>();
   const failure = new Error("Process liveness could not be established");
-  const events: RestartEvent[] = [];
-  const started: number[] = [];
-  const discarded: number[] = [];
-  const stopped: number[] = [];
-  const reportedExits: number[] = [];
+  const events: Array<RestartEvent> = [];
+  const started: Array<number> = [];
+  const discarded: Array<number> = [];
+  const stopped: Array<number> = [];
+  const reportedExits: Array<number> = [];
   const coordinator = new RestartCoordinator({
     debounceMs: 0,
     build: async (generation) => generation,
@@ -526,14 +543,18 @@ test("retains process ownership when its exit observation fails", async () => {
 });
 
 async function waitForEvent<Event extends RestartEvent>(
-  events: readonly RestartEvent[],
+  events: ReadonlyArray<RestartEvent>,
   predicate: (event: RestartEvent) => event is Event,
 ): Promise<Event> {
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     const event = events.find(predicate);
-    if (event !== undefined) return event;
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (event !== undefined) {
+      return event;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
   }
   throw new Error("Timed out waiting for coordinator event");
 }
@@ -555,27 +576,35 @@ function processIsAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
+      return false;
+    }
     throw error;
   }
 }
 
 async function waitForDead(pid: number): Promise<boolean> {
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
-    if (!processIsAlive(pid)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (!processIsAlive(pid)) {
+      return true;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
   }
   return false;
 }
 
 async function waitForFile(path: string): Promise<string> {
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     try {
       return await readFile(path, "utf8");
     } catch {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 10);
+      });
     }
   }
   throw new Error(`Timed out waiting for ${path}`);

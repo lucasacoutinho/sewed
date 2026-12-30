@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
-import * as Root from "../src/WebRequest.ts";
-import * as WebRequest from "../src/internal/WebRequest.ts";
+import { Filter } from "../src/WebRequest.ts";
+import { assembleBody } from "../src/internal/WebRequest.ts";
 
 /**
  * Body assembly on its own. What a decider *receives* — a body only when its own filter asked for
@@ -13,8 +13,8 @@ import * as WebRequest from "../src/internal/WebRequest.ts";
 const bytes = (text: string) => ({ bytes: Buffer.from(text) });
 const unused = () => Promise.reject(new Error("unused"));
 
-test("bodies count bytes parts and stop at the first part that does not fit", async () => {
-  const body = await WebRequest.assembleBody(
+void test("bodies count bytes parts and stop at the first part that does not fit", async () => {
+  const body = await assembleBody(
     [bytes("12345"), bytes("6789"), bytes("0")],
     { maxBytes: 9, blobs: "reference" },
     unused,
@@ -29,8 +29,8 @@ test("bodies count bytes parts and stop at the first part that does not fit", as
   });
 });
 
-test("reference mode keeps blob ids and counts nothing for them", async () => {
-  const body = await WebRequest.assembleBody(
+void test("reference mode keeps blob ids and counts nothing for them", async () => {
+  const body = await assembleBody(
     [{ bytes: Buffer.alloc(0), blobUUID: "blob-1" }, bytes("ab")],
     { maxBytes: 100, blobs: "reference" },
     unused,
@@ -40,14 +40,14 @@ test("reference mode keeps blob ids and counts nothing for them", async () => {
   assert.equal(body.truncated, false);
 });
 
-test("resolve mode reads blobs through the session and caps them like bytes", async () => {
-  const capped = await WebRequest.assembleBody(
+void test("resolve mode reads blobs through the session and caps them like bytes", async () => {
+  const capped = await assembleBody(
     [{ bytes: Buffer.alloc(0), blobUUID: "blob-1" }, bytes("xyz")],
     { maxBytes: 4, blobs: "resolve" },
     (id) => Promise.resolve(new Uint8Array(Buffer.from(`data:${id}`))),
   );
   assert.deepEqual(capped, { parts: [], bytes: 0, truncated: true });
-  const small = await WebRequest.assembleBody(
+  const small = await assembleBody(
     [{ bytes: Buffer.alloc(0), blobUUID: "blob-1" }],
     { maxBytes: 64, blobs: "resolve" },
     () => Promise.resolve(new Uint8Array([1, 2, 3])),
@@ -61,8 +61,8 @@ test("resolve mode reads blobs through the session and caps them like bytes", as
   });
 });
 
-test("file parts are metadata and never read", async () => {
-  const body = await WebRequest.assembleBody(
+void test("file parts are metadata and never read", async () => {
+  const body = await assembleBody(
     [{ bytes: Buffer.alloc(0), file: "/home/u/secret.txt" }],
     { maxBytes: 1, blobs: "resolve" },
     unused,
@@ -74,8 +74,8 @@ test("file parts are metadata and never read", async () => {
   });
 });
 
-test("body filters validate at the boundary", () => {
-  const filter = Schema.decodeUnknownExit(Root.Filter);
+void test("body filters validate at the boundary", () => {
+  const filter = Schema.decodeUnknownExit(Filter);
   assert.equal(
     filter({ urls: ["<all_urls>"], body: { maxBytes: 10, blobs: "resolve" } })._tag,
     "Success",

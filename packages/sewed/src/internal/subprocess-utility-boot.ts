@@ -1,20 +1,28 @@
-import { isUtilityInit, isFromMain, type FromChildMessage } from "./SubprocessIpc.ts";
-import { subprocessBoot, unwrapDefault, type EntryModule } from "./OwnerEntry.ts";
+import { isUtilityInit, isFromMain } from "./SubprocessIpc.ts";
+import type { FromChildMessage } from "./SubprocessIpc.ts";
+import { subprocessBoot, unwrapDefault } from "./OwnerEntry.ts";
+import type { EntryModule } from "./OwnerEntry.ts";
 import { Cause, Context, Deferred, Effect } from "effect";
-import { makeBound, type Bound } from "../Binding.ts";
-import { UtilityContext, utilityIdentity, type ConnectionFactory } from "../RuntimeContext.ts";
+import { makeBound } from "../Binding.ts";
+import type { Bound } from "../Binding.ts";
+import { UtilityContext, utilityIdentity } from "../RuntimeContext.ts";
+import type { ConnectionFactory } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { start } from "../Utility.ts";
 import { OwnerContext, Sink } from "./Diagnostics.ts";
-import * as Tracing from "./Tracing.ts";
+import { instrument } from "./Tracing.ts";
 import { subprocessChannels } from "./SubprocessChannels.ts";
 import type { Connection } from "./Transport.ts";
 import { forwardDiagnostics } from "./WorkerBindings.ts";
 
 // Sending on a disconnected channel raises an uncaught process error, even during cleanup.
 const send = (message: FromChildMessage) => {
-  if (process.connected === false) return;
-  if (typeof process.send === "function") process.send(message);
+  if (process.connected === false) {
+    return;
+  }
+  if (typeof process.send === "function") {
+    process.send(message);
+  }
 };
 
 /**
@@ -30,7 +38,9 @@ export const registerSubprocessUtilityBoot = (): void => {
  * Runs inside a forked/spawned utility subprocess to host a `Utility.define(...)` entry.
  */
 export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => {
-  if (!isUtilityInit(data)) throw new Error("Invalid utility initialization message");
+  if (!isUtilityInit(data)) {
+    throw new Error("Invalid utility initialization message");
+  }
   const binaryIpc = data.binaryIpc === true;
   const pendingOpens = new Map<
     number,
@@ -66,8 +76,11 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
               return;
             case "Connect": {
               const conn = channels.open(message.chan);
-              if (runningHost !== undefined) runningHost.accept(conn);
-              else conn.close();
+              if (runningHost !== undefined) {
+                runningHost.accept(conn);
+              } else {
+                conn.close();
+              }
               return;
             }
             case "Opened": {
@@ -124,7 +137,7 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
           }),
         );
 
-        const remoteBindings: Bound[] = data.bindings.map(({ key, ownerId }) =>
+        const remoteBindings: Array<Bound> = data.bindings.map(({ key, ownerId }) =>
           makeBound(
             Context.Service<Context.Service.Identifier<Bound["slot"]>, ConnectionFactory>(key),
             ownerId,
@@ -161,7 +174,7 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
           return yield* Effect.never;
         }).pipe(
           Effect.raceFirst(Deferred.await(shutdown)),
-          Tracing.instrument,
+          instrument,
           Effect.provideService(OwnerContext, { id: data.ownerId }),
         );
         yield* data.diagnostics === true

@@ -1,20 +1,21 @@
 import type { Fiber } from "effect";
-import * as Decidables from "../Decidables.ts";
-import type * as Device from "../Device.ts";
-import * as Registry from "./DecisionRegistry.ts";
-import * as NativeAnswer from "./NativeAnswer.ts";
+import { WebContents } from "../Decidables.ts";
+import type { Bluetooth } from "../Device.ts";
+import { hook as registryHook } from "./DecisionRegistry.ts";
+import type { Resolver, Hook } from "./DecisionRegistry.ts";
+import { run as nativeAnswerRun } from "./NativeAnswer.ts";
 import { nobody, requesterOfContents } from "./Origin.ts";
 
 type Listener = (
   event: { preventDefault(): void },
-  devices: ReadonlyArray<Device.Bluetooth>,
+  devices: ReadonlyArray<Bluetooth>,
   callback: (deviceId: string) => void,
 ) => void;
 
 /** The structural subset of a web contents the Bluetooth chooser listens to. */
 export interface Contents {
-  on(event: "select-bluetooth-device", listener: Listener): unknown;
-  off(event: "select-bluetooth-device", listener: Listener): unknown;
+  on(event: "select-bluetooth-device", listener: Listener): void;
+  off(event: "select-bluetooth-device", listener: Listener): void;
   getURL(): string;
 }
 
@@ -31,10 +32,7 @@ export interface Contents {
  * and `registry` are thunks because a guest view's registry is built before its web contents
  * exists, and both exist by the time a decider can be installed.
  */
-export const hook = (
-  contents: () => Contents,
-  registry: () => Registry.Resolver<"contents">,
-): Registry.Hook => {
+export const hook = (contents: () => Contents, registry: () => Resolver<"contents">): Hook => {
   let attached: Contents | undefined;
   let inFlight: Fiber.Fiber<void> | undefined;
   const listener: Listener = (event, devices, callback) => {
@@ -42,14 +40,16 @@ export const hook = (
     inFlight?.interruptUnsafe();
     const offered = devices.map(({ deviceId, deviceName }) => ({ deviceId, deviceName }));
     const target = attached;
-    inFlight = NativeAnswer.run({
-      label: Decidables.WebContents.BluetoothDevice.key,
-      resolution: registry().resolveAsync(Decidables.WebContents.BluetoothDevice, {
+    inFlight = nativeAnswerRun({
+      label: WebContents.BluetoothDevice.key,
+      resolution: registry().resolveAsync(WebContents.BluetoothDevice, {
         ...(target === undefined ? nobody : requesterOfContents(target)),
         devices: offered,
       }),
       reply: (answer) => {
-        if (answer.kind === "wait") return;
+        if (answer.kind === "wait") {
+          return;
+        }
         callback(
           answer.kind === "select" && offered.some((device) => device.deviceId === answer.id)
             ? answer.id
@@ -59,7 +59,7 @@ export const hook = (
       failed: () => callback(""),
     });
   };
-  return Registry.hook(Decidables.WebContents.BluetoothDevice, {
+  return registryHook(WebContents.BluetoothDevice, {
     attach: () => {
       attached = contents();
       attached.on("select-bluetooth-device", listener);

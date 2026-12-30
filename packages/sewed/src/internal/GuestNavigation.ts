@@ -1,15 +1,15 @@
 import { Schema } from "effect";
-import * as Navigation from "../Navigation.ts";
+import { Rules, compile as navigationCompile } from "../Navigation.ts";
 import { protocolError } from "./ProtocolError.ts";
 
-const decodeRules = Schema.decodeUnknownSync(Navigation.Rules);
+const decodeRules = Schema.decodeUnknownSync(Rules);
 
 /** Validates and compiles a guest's navigation rules; `Protocol` on invalid input. */
-export const compile = (rules: Navigation.Rules): readonly ((url: URL) => boolean)[] => {
+export const compile = (rules: Rules): ReadonlyArray<(url: URL) => boolean> => {
   try {
-    return Navigation.compile(decodeRules(rules));
-  } catch (cause) {
-    throw protocolError("Invalid navigation policy", cause);
+    return navigationCompile(decodeRules(rules));
+  } catch (error) {
+    throw protocolError("Invalid navigation policy", error);
   }
 };
 
@@ -23,15 +23,19 @@ export interface Policy {
   readonly check: (raw: string) => URL;
 }
 
-export const make = (initial: Navigation.Rules): Policy => {
+export const make = (initial: Rules): Policy => {
   const rules = compile(initial);
   const allows = (url: URL) => rules.some((matches) => matches(url));
   return {
     allows,
     check: (raw) => {
       const url = URL.parse(raw);
-      if (url === null) throw protocolError("Invalid navigation URL");
-      if (!allows(url)) throw protocolError("Navigation target is outside the navigation policy");
+      if (url === null) {
+        throw protocolError("Invalid navigation URL");
+      }
+      if (!allows(url)) {
+        throw protocolError("Navigation target is outside the navigation policy");
+      }
       return url;
     },
   };

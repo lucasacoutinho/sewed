@@ -32,8 +32,9 @@ for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"]) {
     "forge",
     "builder",
     "mcp",
-  ])
+  ]) {
     await copyFile(join(root, file), join(root, "packages", name, file));
+  }
 }
 await copyFile(join(root, "docs/devtools.md"), join(root, "packages/devtools/README.md"));
 await copyFile(join(root, "docs/forge.md"), join(root, "packages/forge/README.md"));

@@ -1,10 +1,12 @@
+import type { Rpc } from "effect/rpc";
+import { Schema, Cause, Deferred, Effect, Exit, Fiber, Schedule, Scope, Stream } from "effect";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { threadId as mainThreadId } from "node:worker_threads";
-import { Cause, Deferred, Effect, Exit, Fiber, Schedule, Scope, Stream } from "effect";
 import { Binding, MainContext, SewedError } from "../lib/index.js";
 import { host } from "../lib/Host.js";
-import * as Worker from "../lib/WorkerHost.js";
+import { entry as workerEntry, spawn as workerSpawn } from "../lib/WorkerHost.js";
+import type { Entry } from "../lib/WorkerHost.js";
 import { mainIdentity } from "../lib/RuntimeContext.js";
 import { Protocol, Rejected } from "./protocol.mjs";
 
@@ -14,29 +16,19 @@ const Consumer = Binding.slot("consumer", Protocol);
 const Extra = Binding.slot("extra", Protocol);
 const Replacement = Binding.slot("replacement", Protocol);
 
-const dependencyEntry = Worker.entry(new URL("./worker.mjs", import.meta.url), Protocol);
-const consumerEntry = Worker.entry(
-  new URL("./dependency-consumer.mjs", import.meta.url),
-  Protocol,
-  {
-    bindings: [Dependency, Main],
-  },
-);
-const startingEntry = Worker.entry(
-  new URL("./dependency-starting.mjs", import.meta.url),
-  Protocol,
-  {
-    bindings: [Dependency],
-  },
-);
-const duplicateEntry = Worker.entry(
+const dependencyEntry = workerEntry(new URL("./worker.mjs", import.meta.url), Protocol);
+const consumerEntry = workerEntry(new URL("./dependency-consumer.mjs", import.meta.url), Protocol, {
+  bindings: [Dependency, Main],
+});
+const startingEntry = workerEntry(new URL("./dependency-starting.mjs", import.meta.url), Protocol, {
+  bindings: [Dependency],
+});
+const duplicateEntry = workerEntry(
   new URL("./dependency-duplicate.mjs", import.meta.url),
   Protocol,
   { bindings: [Dependency] },
 );
-const unchecked = <Rpcs extends import("effect/rpc").Rpc.Any>(
-  entry: Worker.Entry<Rpcs, string>,
-): Worker.Entry<Rpcs, string> => entry;
+const unchecked = <Rpcs extends Rpc.Any>(entry: Entry<Rpcs, string>): Entry<Rpcs, string> => entry;
 
 const run = <A, E>(program: Effect.Effect<A, E, MainContext | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(program).pipe(Effect.provideService(MainContext, mainIdentity)));
@@ -63,15 +55,15 @@ const assertStartupFailure = async (
     },
   );
 
-test(
+void test(
   "worker binding dependencies form a two-worker chain and retain main placement, errors, and streams",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const main = yield* host(Protocol, mainHandlers);
-        const consumer = yield* Worker.spawn(consumerEntry, {
+        const consumer = yield* workerSpawn(consumerEntry, {
           bindings: [Binding.to(Dependency, dependency), Binding.to(Main, main)],
         });
 
@@ -91,7 +83,7 @@ test(
           );
 
           const error = yield* consumerClient.reject().pipe(Effect.flip);
-          assert.ok(error instanceof Rejected);
+          assert.ok(Schema.is(Rejected)(error));
           assert.equal(error.message, "typed failure");
           const values = yield* consumerClient.events().pipe(Stream.take(3), Stream.runCollect);
           assert.deepEqual(values, [0, 1, 2]);
@@ -105,15 +97,15 @@ test(
   },
 );
 
-test(
+void test(
   "outer cancellation releases a dependency request while both owners remain usable",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const main = yield* host(Protocol, mainHandlers);
-        const consumer = yield* Worker.spawn(consumerEntry, {
+        const consumer = yield* workerSpawn(consumerEntry, {
           bindings: [Binding.to(Dependency, dependency), Binding.to(Main, main)],
         });
 
@@ -121,12 +113,14 @@ test(
           const dependencyClient = yield* Dependency();
           const consumerClient = yield* Consumer();
           const pending = yield* consumerClient
-            .wait({ milliseconds: 10000 })
+            .wait({ milliseconds: 10_000 })
             .pipe(Effect.forkScoped);
           let active = 0;
           for (let i = 0; i < 100 && active === 0; i++) {
             active = (yield* dependencyClient.info()).active;
-            if (active === 0) yield* Effect.sleep(10);
+            if (active === 0) {
+              yield* Effect.sleep(10);
+            }
           }
           assert.equal(active, 1);
 
@@ -154,15 +148,15 @@ test(
   },
 );
 
-test(
+void test(
   "consumer termination releases active downstream requests and leaves the dependency usable",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const main = yield* host(Protocol, mainHandlers);
-        const consumer = yield* Worker.spawn(consumerEntry, {
+        const consumer = yield* workerSpawn(consumerEntry, {
           bindings: [Binding.to(Dependency, dependency), Binding.to(Main, main)],
         });
 
@@ -170,12 +164,14 @@ test(
           const dependencyClient = yield* Dependency();
           const consumerClient = yield* Consumer();
           const pending = yield* consumerClient
-            .wait({ milliseconds: 10000 })
+            .wait({ milliseconds: 10_000 })
             .pipe(Effect.forkScoped);
           let active = 0;
           for (let i = 0; i < 100 && active === 0; i++) {
             active = (yield* dependencyClient.info()).active;
-            if (active === 0) yield* Effect.sleep(10);
+            if (active === 0) {
+              yield* Effect.sleep(10);
+            }
           }
           assert.equal(active, 1);
 
@@ -202,23 +198,25 @@ test(
   },
 );
 
-test(
+void test(
   "interrupting startup releases a downstream request before the worker becomes ready",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
 
         yield* Effect.gen(function* () {
           const dependencyClient = yield* Dependency();
-          const starting = yield* Worker.spawn(startingEntry, {
+          const starting = yield* workerSpawn(startingEntry, {
             bindings: [Binding.to(Dependency, dependency)],
           }).pipe(Effect.forkScoped);
           let active = 0;
           for (let i = 0; i < 100 && active === 0; i++) {
             active = (yield* dependencyClient.info()).active;
-            if (active === 0) yield* Effect.sleep(10);
+            if (active === 0) {
+              yield* Effect.sleep(10);
+            }
           }
           assert.equal(active, 1);
 
@@ -238,15 +236,15 @@ test(
   },
 );
 
-test(
+void test(
   "cooperative consumer shutdown can use its dependency before the bridge closes",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const main = yield* host(Protocol, mainHandlers);
-        const consumer = yield* Worker.spawn(consumerEntry, {
+        const consumer = yield* workerSpawn(consumerEntry, {
           bindings: [Binding.to(Dependency, dependency), Binding.to(Main, main)],
         });
 
@@ -277,15 +275,15 @@ test(
   },
 );
 
-test(
+void test(
   "dependency termination rejects active and later calls without replacing its owner",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const main = yield* host(Protocol, mainHandlers);
-        const consumer = yield* Worker.spawn(consumerEntry, {
+        const consumer = yield* workerSpawn(consumerEntry, {
           bindings: [Binding.to(Dependency, dependency), Binding.to(Main, main)],
         });
 
@@ -293,12 +291,14 @@ test(
           const dependencyClient = yield* Dependency();
           const consumerClient = yield* Consumer();
           const pending = yield* consumerClient
-            .wait({ milliseconds: 10000 })
+            .wait({ milliseconds: 10_000 })
             .pipe(Effect.forkScoped);
           let active = 0;
           for (let i = 0; i < 100 && active === 0; i++) {
             active = (yield* dependencyClient.info()).active;
-            if (active === 0) yield* Effect.sleep(10);
+            if (active === 0) {
+              yield* Effect.sleep(10);
+            }
           }
           assert.equal(active, 1);
 
@@ -306,7 +306,7 @@ test(
           assert.equal((yield* Fiber.await(pending))._tag, "Failure");
           assert.equal((yield* Effect.exit(dependencyClient.info()))._tag, "Failure");
 
-          const replacement = yield* Worker.spawn(dependencyEntry);
+          const replacement = yield* workerSpawn(dependencyEntry);
           yield* Effect.gen(function* () {
             const replacementClient = yield* Replacement();
             assert.equal(yield* replacementClient.echo({ value: "replacement" }), "replacement");
@@ -329,22 +329,22 @@ test(
   },
 );
 
-test(
+void test(
   "concurrent relay cancellation and owner loss settle every caller while the other owner remains usable",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const main = yield* host(Protocol, mainHandlers);
-        const consumer = yield* Worker.spawn(consumerEntry, {
+        const consumer = yield* workerSpawn(consumerEntry, {
           bindings: [Binding.to(Dependency, dependency), Binding.to(Main, main)],
         });
         yield* Effect.gen(function* () {
           const dependencyClient = yield* Dependency();
           const consumerClient = yield* Consumer();
           const callers = yield* Effect.forEach(Array.from({ length: 16 }), () =>
-            consumerClient.wait({ milliseconds: 10000 }).pipe(Effect.forkScoped),
+            consumerClient.wait({ milliseconds: 10_000 }).pipe(Effect.forkScoped),
           );
           const waitForActive = (expected: number) =>
             dependencyClient.info().pipe(
@@ -389,15 +389,15 @@ test(
   },
 );
 
-test(
+void test(
   "dependency loss preserves typed failures for active streams and later relay calls",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const main = yield* host(Protocol, mainHandlers);
-        const consumer = yield* Worker.spawn(consumerEntry, {
+        const consumer = yield* workerSpawn(consumerEntry, {
           bindings: [Binding.to(Dependency, dependency), Binding.to(Main, main)],
         });
         yield* Effect.gen(function* () {
@@ -432,16 +432,16 @@ test(
   },
 );
 
-test(
+void test(
   "closing a main dependency fails echo calls without replacing its owner",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
     await run(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const mainScope = yield* Scope.fork(yield* Effect.scope);
         const main = yield* host(Protocol, mainHandlers).pipe(Scope.provide(mainScope));
-        const consumer = yield* Worker.spawn(consumerEntry, {
+        const consumer = yield* workerSpawn(consumerEntry, {
           bindings: [Binding.to(Dependency, dependency), Binding.to(Main, main)],
         });
         yield* Effect.gen(function* () {
@@ -464,19 +464,19 @@ test(
   },
 );
 
-test(
+void test(
   "worker binding declarations reject bounded startup mismatches",
-  { timeout: 15000 },
+  { timeout: 15_000 },
   async () => {
-    await assertStartupFailure(Effect.asVoid(Worker.spawn(unchecked(consumerEntry))), {
+    await assertStartupFailure(Effect.asVoid(workerSpawn(unchecked(consumerEntry))), {
       code: "Startup",
       text: "Missing bindings: sewed/binding/dependency",
     });
 
     await assertStartupFailure(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
-        yield* Worker.spawn(unchecked(dependencyEntry), {
+        const dependency = yield* workerSpawn(dependencyEntry);
+        yield* workerSpawn(unchecked(dependencyEntry), {
           bindings: [Binding.to(Extra, dependency)],
         });
       }),
@@ -485,9 +485,9 @@ test(
 
     await assertStartupFailure(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
+        const dependency = yield* workerSpawn(dependencyEntry);
         const main = yield* host(Protocol, mainHandlers);
-        yield* Worker.spawn(unchecked(consumerEntry), {
+        yield* workerSpawn(unchecked(consumerEntry), {
           bindings: [
             Binding.to(Dependency, dependency),
             Binding.to(Dependency, dependency),
@@ -500,8 +500,8 @@ test(
 
     await assertStartupFailure(
       Effect.gen(function* () {
-        const dependency = yield* Worker.spawn(dependencyEntry);
-        yield* Worker.spawn(unchecked(duplicateEntry), {
+        const dependency = yield* workerSpawn(dependencyEntry);
+        yield* workerSpawn(unchecked(duplicateEntry), {
           bindings: [Binding.to(Dependency, dependency)],
         });
       }),

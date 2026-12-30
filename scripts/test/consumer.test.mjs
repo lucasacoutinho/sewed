@@ -19,7 +19,7 @@ import { test } from "node:test";
 
 const workspace = fileURLToPath(new URL("../../", import.meta.url));
 
-test("consumer checks reject arguments before packing or installing", () => {
+void test("consumer checks reject arguments before packing or installing", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sewed-consumer-arguments-")));
   try {
     mkdirSync(join(root, "scripts/internal"), { recursive: true });
@@ -33,8 +33,9 @@ test("consumer checks reject arguments before packing or installing", () => {
       "check-consumer.mjs",
       "internal/package-manifest.mjs",
       "internal/walkthrough.mjs",
-    ])
+    ]) {
       cpSync(join(workspace, "scripts", file), join(root, "scripts", file));
+    }
     const marker = join(root, "invoked");
     const fault = join(root, "fault.mjs");
     writeFileSync(
@@ -62,7 +63,7 @@ test("consumer checks reject arguments before packing or installing", () => {
   }
 });
 
-test("manifest boundaries validate targets and dependency maps and retain other fields", () => {
+void test("manifest boundaries validate targets and dependency maps and retain other fields", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sewed-manifest-")));
   const file = join(root, "package.json");
   const valid = {

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Binding from "../src/PublicBinding.ts";
-import * as Renderer from "../src/Renderer.ts";
+import { slot as bindingSlot, client as bindingClient } from "../src/PublicBinding.ts";
+import { run as rendererRun, entry as rendererEntry } from "../src/Renderer.ts";
 import { server } from "../src/Runtime.ts";
 import { SewedError } from "../src/SewedError.ts";
 import type { Bridge } from "../src/internal/Bridge.ts";
 
 const Protocol = RpcGroup.make(Rpc.make("ping", { success: Schema.Boolean }));
-const Slot = Binding.slot("renderer-port/ping", Protocol);
+const Slot = bindingSlot("renderer-port/ping", Protocol);
 
 interface Attempt {
   readonly id: string;
@@ -34,7 +34,9 @@ const fixture = Effect.gen(function* () {
   const attempts = new Map<string, Attempt>();
   const controls = new Map<string, Set<(packet: unknown) => void>>();
   const control = (id: string, value: unknown) => {
-    for (const receive of controls.get(id) ?? []) receive(value);
+    for (const receive of controls.get(id) ?? []) {
+      receive(value);
+    }
   };
   const bridge: Bridge = {
     hello: async () => ({
@@ -72,7 +74,9 @@ const fixture = Effect.gen(function* () {
       control(id, { connection: id, error: "Connection closed" });
     },
     disconnect: () => {
-      for (const attempt of attempts.values()) attempt.channel.port2.close();
+      for (const attempt of attempts.values()) {
+        attempt.channel.port2.close();
+      }
     },
     observe: async () => {},
     subscribe: (id, receive) => {
@@ -85,7 +89,9 @@ const fixture = Effect.gen(function* () {
       receivers.add(receive);
       return () => {
         receivers.delete(receive);
-        if (receivers.size === 0) controls.delete(id);
+        if (receivers.size === 0) {
+          controls.delete(id);
+        }
       };
     },
     pathOf: () => "",
@@ -95,8 +101,11 @@ const fixture = Effect.gen(function* () {
   Object.defineProperty(globalThis, "window", { value: page, configurable: true, writable: true });
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
-      if (previous === undefined) Reflect.deleteProperty(globalThis, "window");
-      else Object.defineProperty(globalThis, "window", previous);
+      if (previous === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", previous);
+      }
       for (const attempt of attempts.values()) {
         attempt.channel.port1.close();
         attempt.channel.port2.close();
@@ -105,11 +114,11 @@ const fixture = Effect.gen(function* () {
   );
   const result = yield* Deferred.make<Exit.Exit<boolean, SewedError>>();
   const calling = yield* Deferred.make<Fiber.Fiber<void>>();
-  const renderer = Renderer.run(
-    Renderer.entry(new URL("file:///renderer-port.html"), { bindings: [Slot] }),
+  const renderer = rendererRun(
+    rendererEntry(new URL("file:///renderer-port.html"), { bindings: [Slot] }),
     Effect.gen(function* () {
       const call = yield* Effect.scoped(
-        Effect.flatMap(Binding.client(Slot), (client) => client.ping()),
+        Effect.flatMap(bindingClient(Slot), (client) => client.ping()),
       ).pipe(
         Effect.exit,
         Effect.flatMap((exit) => Deferred.succeed(result, exit)),
@@ -123,7 +132,7 @@ const fixture = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Fiber.interrupt(renderer));
   const transfer = (
     id: string,
-    ports: MessagePort[],
+    ports: Array<MessagePort>,
     session = "session",
     source: object = page,
   ) => {
@@ -146,7 +155,7 @@ const closedPeer = (channel: MessageChannel) => {
 };
 
 for (const invalid of ["session", "source", "identity"] as const) {
-  test(`a ${invalid} mismatch cannot substitute a renderer's binding port`, async () => {
+  void test(`a ${invalid} mismatch cannot substitute a renderer's binding port`, async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -174,7 +183,7 @@ for (const invalid of ["session", "source", "identity"] as const) {
   });
 }
 
-test("a duplicate port transfer closes the duplicate without replacing the admitted connection", async () => {
+void test("a duplicate port transfer closes the duplicate without replacing the admitted connection", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -196,7 +205,7 @@ test("a duplicate port transfer closes the duplicate without replacing the admit
 });
 
 for (const count of [0, 2]) {
-  test(`a binding handoff with ${count} ports fails Protocol before dispatch`, async () => {
+  void test(`a binding handoff with ${count} ports fails Protocol before dispatch`, async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -222,7 +231,7 @@ for (const count of [0, 2]) {
   });
 }
 
-test("connection closure while opening reports Closed without dispatching a handler", async () => {
+void test("connection closure while opening reports Closed without dispatching a handler", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -241,7 +250,7 @@ test("connection closure while opening reports Closed without dispatching a hand
   );
 });
 
-test("cancelling acquisition rejects late port handoffs while the renderer runtime stays open", async () => {
+void test("cancelling acquisition rejects late port handoffs while the renderer runtime stays open", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {

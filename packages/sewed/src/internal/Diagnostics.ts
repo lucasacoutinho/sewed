@@ -17,26 +17,30 @@ export const location = Effect.gen(function* () {
   const utility = yield* Effect.serviceOption(UtilityContext);
   const worker = yield* Effect.serviceOption(WorkerContext);
   const owner = yield* Effect.serviceOption(OwnerContext);
-  if (Option.isSome(utility))
+  if (Option.isSome(utility)) {
     return {
       runtime: "utility",
       threadId: 0,
       processId: utility.value.processId,
       runtimeId: Option.isSome(owner) ? owner.value.id : `utility:${utility.value.processId}`,
     } as const;
-  if (Option.isSome(worker))
+  }
+  if (Option.isSome(worker)) {
     return {
       runtime: "worker",
       threadId: worker.value.threadId,
       runtimeId: Option.isSome(owner) ? owner.value.id : `worker:${worker.value.threadId}`,
     } as const;
-  if (Option.isSome(yield* Effect.serviceOption(RendererContext)))
+  }
+  if (Option.isSome(yield* Effect.serviceOption(RendererContext))) {
     return {
       runtime: "renderer",
       threadId: 0,
       runtimeId: Option.isSome(owner) ? owner.value.id : "renderer",
     } as const;
-  if (Option.isSome(yield* Effect.serviceOption(MainContext)))
+  }
+  if (Option.isSome(yield* Effect.serviceOption(MainContext))) {
     return { runtime: "main", threadId: 0, runtimeId: "main" } as const;
+  }
   return { runtime: "unknown", threadId: 0, runtimeId: "unknown" } as const;
 });

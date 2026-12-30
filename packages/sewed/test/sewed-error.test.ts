@@ -3,9 +3,11 @@ import { test } from "node:test";
 import { Schema } from "effect";
 import { SewedError } from "../lib/index.js";
 
+const roundTrip = (value: SewedError) => Schema.decodeSync(codec)(Schema.encodeSync(codec)(value));
+
 const codec = Schema.toCodecJson(SewedError);
 
-test("native error causes encode as diagnostics while local errors retain their cause", () => {
+void test("native error causes encode as diagnostics while local errors retain their cause", () => {
   const cause = new Error("native failure", { cause: new Error("underlying failure") });
   const error = new SewedError({ code: "Native", message: "operation failed", cause });
   assert.equal(error.cause, cause);
@@ -21,7 +23,7 @@ test("native error causes encode as diagnostics while local errors retain their 
   assert.equal(JSON.stringify(encoded).includes("stack"), false);
 });
 
-test("structured transport diagnostics preserve their code and reason through repeated forwarding", () => {
+void test("structured transport diagnostics preserve their code and reason through repeated forwarding", () => {
   const cause = {
     _tag: "SewedError",
     code: "Protocol",
@@ -35,8 +37,7 @@ test("structured transport diagnostics preserve their code and reason through re
     reason: "transport/lost-after-send",
     cause,
   });
-  const roundTrip = (value: SewedError) =>
-    Schema.decodeSync(codec)(Schema.encodeSync(codec)(value));
+
   const forwarded = roundTrip(roundTrip(error));
   assert.equal(forwarded.code, error.code);
   assert.equal(forwarded.reason, error.reason);

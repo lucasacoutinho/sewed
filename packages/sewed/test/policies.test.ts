@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Schema } from "effect";
-import * as Certificate from "../src/Certificate.ts";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
-import * as Navigation from "../src/Navigation.ts";
-import * as Permission from "../src/Permission.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
+import { Policy } from "../src/Certificate.ts";
+import type { Presented } from "../src/Certificate.ts";
+import { Session, WebContents, App } from "../src/Decidables.ts";
+import { policy as decisionPolicy, Pass } from "../src/Decision.ts";
+import { Policy as NavigationPolicy } from "../src/Navigation.ts";
+import { Policy as PermissionPolicy, Rule } from "../src/Permission.ts";
+import { make as registryMake } from "../src/internal/DecisionRegistry.ts";
 
-const certificate: Certificate.Presented = {
+const addTrailingDot = (host: string) => (host.endsWith(".") ? host : `${host}.`);
+
+const certificate: Presented = {
   fingerprint: "AA:BB:CC",
   subjectName: "example.com",
   issuerName: "test-ca",
@@ -16,22 +19,22 @@ const certificate: Certificate.Presented = {
   validExpiry: 1,
 };
 
-test("two permission policies each grant their own document", () => {
-  const registry = Registry.make({ owner: "session" });
+void test("two permission policies each grant their own document", () => {
+  const registry = registryMake({ owner: "session" });
   registry.install(
-    Decidables.Session.Permission,
-    Decision.policy(Permission.Policy, [
+    Session.Permission,
+    decisionPolicy(PermissionPolicy, [
       { kind: "document", url: "https://a.example/page", permissions: ["notifications"] },
     ]),
   );
   registry.install(
-    Decidables.Session.Permission,
-    Decision.policy(Permission.Policy, [
+    Session.Permission,
+    decisionPolicy(PermissionPolicy, [
       { kind: "document", url: "https://b.example/page", permissions: ["notifications"] },
     ]),
   );
   const check = (document: string) =>
-    registry.resolveSync(Decidables.Session.Permission, {
+    registry.resolveSync(Session.Permission, {
       name: "notifications",
       origin: null,
       document,
@@ -42,16 +45,16 @@ test("two permission policies each grant their own document", () => {
   assert.equal(check("https://c.example/page"), "deny");
 });
 
-test("a permission policy grants only the permissions its rule names", () => {
-  const registry = Registry.make({ owner: "session" });
+void test("a permission policy grants only the permissions its rule names", () => {
+  const registry = registryMake({ owner: "session" });
   registry.install(
-    Decidables.Session.Permission,
-    Decision.policy(Permission.Policy, [
+    Session.Permission,
+    decisionPolicy(PermissionPolicy, [
       { kind: "document", url: "https://a.example/page", permissions: ["notifications"] },
     ]),
   );
   const check = (name: string) =>
-    registry.resolveSync(Decidables.Session.Permission, {
+    registry.resolveSync(Session.Permission, {
       name,
       origin: null,
       document: "https://a.example/page",
@@ -61,11 +64,11 @@ test("a permission policy grants only the permissions its rule names", () => {
   assert.equal(check("geolocation"), "deny");
 });
 
-test("a permission rule's mediaTypes grants a media request only when every type it asks for is named", () => {
-  const registry = Registry.make({ owner: "session" });
+void test("a permission rule's mediaTypes grants a media request only when every type it asks for is named", () => {
+  const registry = registryMake({ owner: "session" });
   registry.install(
-    Decidables.Session.Permission,
-    Decision.policy(Permission.Policy, [
+    Session.Permission,
+    decisionPolicy(PermissionPolicy, [
       {
         kind: "document",
         url: "https://a.example/page",
@@ -74,8 +77,8 @@ test("a permission rule's mediaTypes grants a media request only when every type
       },
     ]),
   );
-  const check = (mediaTypes: readonly ("audio" | "video")[]) =>
-    registry.resolveSync(Decidables.Session.Permission, {
+  const check = (mediaTypes: ReadonlyArray<"audio" | "video">) =>
+    registry.resolveSync(Session.Permission, {
       name: "media",
       origin: null,
       document: "https://a.example/page",
@@ -90,16 +93,16 @@ test("a permission rule's mediaTypes grants a media request only when every type
   assert.equal(check(["video"]), "deny");
 });
 
-test("a permission rule with no mediaTypes still grants any media request, as it did before the field existed", () => {
-  const registry = Registry.make({ owner: "session" });
+void test("a permission rule with no mediaTypes still grants any media request, as it did before the field existed", () => {
+  const registry = registryMake({ owner: "session" });
   registry.install(
-    Decidables.Session.Permission,
-    Decision.policy(Permission.Policy, [
+    Session.Permission,
+    decisionPolicy(PermissionPolicy, [
       { kind: "document", url: "https://a.example/page", permissions: ["media"] },
     ]),
   );
-  const check = (mediaTypes: readonly ("audio" | "video")[]) =>
-    registry.resolveSync(Decidables.Session.Permission, {
+  const check = (mediaTypes: ReadonlyArray<"audio" | "video">) =>
+    registry.resolveSync(Session.Permission, {
       name: "media",
       origin: null,
       document: "https://a.example/page",
@@ -110,8 +113,8 @@ test("a permission rule with no mediaTypes still grants any media request, as it
   assert.equal(check([]), "allow");
 });
 
-test("mediaTypes beside a rule that does not name media is refused at decode", () => {
-  const decode = Schema.decodeUnknownExit(Permission.Rule);
+void test("mediaTypes beside a rule that does not name media is refused at decode", () => {
+  const decode = Schema.decodeUnknownExit(Rule);
   assert.equal(
     decode({
       kind: "document",
@@ -133,16 +136,16 @@ test("mediaTypes beside a rule that does not name media is refused at decode", (
   );
 });
 
-test("an origin rule grants a device check and a document rule does not", () => {
-  const originRegistry = Registry.make({ owner: "session" });
+void test("an origin rule grants a device check and a document rule does not", () => {
+  const originRegistry = registryMake({ owner: "session" });
   originRegistry.install(
-    Decidables.Session.Permission,
-    Decision.policy(Permission.Policy, [
+    Session.Permission,
+    decisionPolicy(PermissionPolicy, [
       { kind: "origin", origin: "https://origin.example", permissions: ["hid"] },
     ]),
   );
   assert.equal(
-    originRegistry.resolveSync(Decidables.Session.Permission, {
+    originRegistry.resolveSync(Session.Permission, {
       name: "hid",
       origin: "https://origin.example",
       document: null,
@@ -156,15 +159,15 @@ test("an origin rule grants a device check and a document rule does not", () => 
   // "https://origin.example/" (UrlRule.documentKey of the origin URL), the exact key a root-document
   // rule shares. A deeper path's document key could never equal that, so it would leave this test
   // passing even under base's leak — pin the collision that actually happens.
-  const documentRegistry = Registry.make({ owner: "session" });
+  const documentRegistry = registryMake({ owner: "session" });
   documentRegistry.install(
-    Decidables.Session.Permission,
-    Decision.policy(Permission.Policy, [
+    Session.Permission,
+    decisionPolicy(PermissionPolicy, [
       { kind: "document", url: "https://origin.example/", permissions: ["hid"] },
     ]),
   );
   assert.equal(
-    documentRegistry.resolveSync(Decidables.Session.Permission, {
+    documentRegistry.resolveSync(Session.Permission, {
       name: "hid",
       origin: "https://origin.example",
       document: null,
@@ -175,14 +178,14 @@ test("an origin rule grants a device check and a document rule does not", () => 
   );
 });
 
-test("a certificate policy does not match a lookalike suffix", async () => {
-  const registry = Registry.make({ owner: "session" });
+void test("a certificate policy does not match a lookalike suffix", async () => {
+  const registry = registryMake({ owner: "session" });
   registry.install(
-    Decidables.Session.Certificate,
-    Decision.policy(Certificate.Policy, [{ hostname: "*.internal.example", trust: "always" }]),
+    Session.Certificate,
+    decisionPolicy(Policy, [{ hostname: "*.internal.example", trust: "always" }]),
   );
   const answer = await Effect.runPromise(
-    registry.resolveAsync(Decidables.Session.Certificate, {
+    registry.resolveAsync(Session.Certificate, {
       hostname: "notinternal.example",
       certificate,
     }),
@@ -190,8 +193,8 @@ test("a certificate policy does not match a lookalike suffix", async () => {
   assert.equal(answer, "system");
 });
 
-test("navigation policies match exact documents, origins and wildcard patterns together", () => {
-  const policy = Decision.policy(Navigation.Policy, [
+void test("navigation policies match exact documents, origins and wildcard patterns together", () => {
+  const policy = decisionPolicy(NavigationPolicy, [
     { kind: "document", url: "https://app.example:443/a/../b%23c?tab=1#old" },
     { kind: "document", url: "file:///desktop/index.html" },
     { kind: "origin", origin: "https://assets.example" },
@@ -202,8 +205,9 @@ test("navigation policies match exact documents, origins and wildcard patterns t
     "file:///desktop/index.html#",
     "https://assets.example:443/image",
     "https://en.help.example/articles/intro",
-  ])
+  ]) {
     assert.equal(policy.decide({ url }), "allow", url);
+  }
   for (const url of [
     "https://app.example/b#c?tab=1",
     "https://app.example/b%23c?tab=2",
@@ -211,11 +215,12 @@ test("navigation policies match exact documents, origins and wildcard patterns t
     "https://assets.example.other/",
     "https://en.help.example/admin",
     "invalid",
-  ])
-    assert.equal(policy.decide({ url }), Decision.Pass, url);
+  ]) {
+    assert.equal(policy.decide({ url }), Pass, url);
+  }
 
   // Document-only policy fast path must still normalize non-canonical hits and reject misses.
-  const docsOnly = Decision.policy(Navigation.Policy, [
+  const docsOnly = decisionPolicy(NavigationPolicy, [
     { kind: "document", url: "https://desktop.example/app/0?view=main" },
   ]);
   for (const url of [
@@ -225,39 +230,38 @@ test("navigation policies match exact documents, origins and wildcard patterns t
     "https://desktop.example:443/app/0?view=main",
     "https://desktop.example/x/../app/0?view=main",
     "https://desktop.example/%2e/app/0?view=main",
-    "https://desktop.example\\app\\0?view=main",
-  ])
+    String.raw`https://desktop.example\app\0?view=main`,
+  ]) {
     assert.equal(docsOnly.decide({ url }), "allow", url);
+  }
   for (const url of [
     "https://desktop.example/app/0?view=main%23other",
     "https://desktop.example/app/0?view=main&private",
     "https://desktop.example/app/1?view=main",
     "https://desktop.example/app/0?view=main'",
     "not a url",
-  ])
-    assert.equal(docsOnly.decide({ url }), Decision.Pass, url);
+  ]) {
+    assert.equal(docsOnly.decide({ url }), Pass, url);
+  }
 });
 
-test("a navigation policy installs on navigation and on popup", () => {
-  const registry = Registry.make({ owner: "contents" });
-  const decider = Decision.policy(Navigation.Policy, [
+void test("a navigation policy installs on navigation and on popup", () => {
+  const registry = registryMake({ owner: "contents" });
+  const decider = decisionPolicy(NavigationPolicy, [
     { kind: "origin", origin: "https://example.com" },
   ]);
-  registry.install(Decidables.WebContents.Navigation, decider);
-  registry.install(Decidables.WebContents.Popup, decider);
+  registry.install(WebContents.Navigation, decider);
+  registry.install(WebContents.Popup, decider);
   assert.equal(
-    registry.resolveSync(Decidables.WebContents.Navigation, {
+    registry.resolveSync(WebContents.Navigation, {
       url: "https://example.com/a",
       kind: "navigation",
     }),
     "allow",
   );
+  assert.equal(registry.resolveSync(WebContents.Popup, { url: "https://example.com/b" }), "allow");
   assert.equal(
-    registry.resolveSync(Decidables.WebContents.Popup, { url: "https://example.com/b" }),
-    "allow",
-  );
-  assert.equal(
-    registry.resolveSync(Decidables.WebContents.Navigation, {
+    registry.resolveSync(WebContents.Navigation, {
       url: "https://other.example/",
       kind: "navigation",
     }),
@@ -268,18 +272,18 @@ test("a navigation policy installs on navigation and on popup", () => {
 // Moved from decidables-app.test.ts: the hand-written compile it used has no replacement now that
 // Certificate.Policy carries its own. Pins the *.-suffix and lowercasing semantics Certificate.Policy
 // guarantees.
-test("a certificate policy matches exact and *.-suffix hostnames, case-insensitively", async () => {
-  const registry = Registry.make({ owner: "app" });
+void test("a certificate policy matches exact and *.-suffix hostnames, case-insensitively", async () => {
+  const registry = registryMake({ owner: "app" });
   registry.install(
-    Decidables.App.CertificateError,
-    Decision.policy(Certificate.Policy, [
+    App.CertificateError,
+    decisionPolicy(Policy, [
       { hostname: "Exact.example", trust: "always" },
       { hostname: "*.Wild.example", trust: "always" },
     ]),
   );
   const resolve = (hostname: string) =>
     Effect.runPromise(
-      registry.resolveAsync(Decidables.App.CertificateError, {
+      registry.resolveAsync(App.CertificateError, {
         url: `https://${hostname}/`,
         hostname,
         certificate,
@@ -299,17 +303,15 @@ test("a certificate policy matches exact and *.-suffix hostnames, case-insensiti
   );
 });
 
-test("a certificate policy rejects a pinned fingerprint that does not match", async () => {
-  const registry = Registry.make({ owner: "session" });
+void test("a certificate policy rejects a pinned fingerprint that does not match", async () => {
+  const registry = registryMake({ owner: "session" });
   registry.install(
-    Decidables.Session.Certificate,
-    Decision.policy(Certificate.Policy, [
-      { hostname: "pinned.example", trust: { fingerprint: "AA:BB:CC" } },
-    ]),
+    Session.Certificate,
+    decisionPolicy(Policy, [{ hostname: "pinned.example", trust: { fingerprint: "AA:BB:CC" } }]),
   );
   const resolve = (fingerprint: string) =>
     Effect.runPromise(
-      registry.resolveAsync(Decidables.Session.Certificate, {
+      registry.resolveAsync(Session.Certificate, {
         hostname: "pinned.example",
         certificate: { ...certificate, fingerprint },
       }),
@@ -318,23 +320,23 @@ test("a certificate policy rejects a pinned fingerprint that does not match", as
   assert.equal(await resolve("00:11:22"), "reject");
 });
 
-test("a certificate policy leaves a system rule and an unmatched host to Chromium", async () => {
+void test("a certificate policy leaves a system rule and an unmatched host to Chromium", async () => {
   // Two registries, because the two decidables have two owners: `Session.Certificate` is a
   // session's and `App.CertificateError` the application's, and a registry now takes one owner's
   // decidables alone. The point of the test is unchanged — one policy value, installed on both.
-  const registry = Registry.make({ owner: "session" });
-  const application = Registry.make({ owner: "app" });
+  const registry = registryMake({ owner: "session" });
+  const application = registryMake({ owner: "app" });
   registry.install(
-    Decidables.Session.Certificate,
-    Decision.policy(Certificate.Policy, [{ hostname: "system.example", trust: "system" }]),
+    Session.Certificate,
+    decisionPolicy(Policy, [{ hostname: "system.example", trust: "system" }]),
   );
   application.install(
-    Decidables.App.CertificateError,
-    Decision.policy(Certificate.Policy, [{ hostname: "system.example", trust: "system" }]),
+    App.CertificateError,
+    decisionPolicy(Policy, [{ hostname: "system.example", trust: "system" }]),
   );
   assert.equal(
     await Effect.runPromise(
-      registry.resolveAsync(Decidables.Session.Certificate, {
+      registry.resolveAsync(Session.Certificate, {
         hostname: "system.example",
         certificate,
       }),
@@ -344,7 +346,7 @@ test("a certificate policy leaves a system rule and an unmatched host to Chromiu
   );
   assert.equal(
     await Effect.runPromise(
-      application.resolveAsync(Decidables.App.CertificateError, {
+      application.resolveAsync(App.CertificateError, {
         url: "https://system.example/",
         hostname: "system.example",
         certificate,
@@ -355,7 +357,7 @@ test("a certificate policy leaves a system rule and an unmatched host to Chromiu
   );
   assert.equal(
     await Effect.runPromise(
-      registry.resolveAsync(Decidables.Session.Certificate, {
+      registry.resolveAsync(Session.Certificate, {
         hostname: "unmatched.example",
         certificate,
       }),
@@ -371,7 +373,7 @@ test("a certificate policy leaves a system rule and an unmatched host to Chromiu
  * something else in terminal output.
  */
 const describePattern = (pattern: string): string =>
-  JSON.stringify(pattern).replace(/[\u0000-\u001f\u007f-￿]/gu, (char) => {
+  JSON.stringify(pattern).replaceAll(/[\p{Cc}\u007f-\uffff]/gu, (char) => {
     const code = char.codePointAt(0);
     return code === undefined ? char : `\\u${code.toString(16).padStart(4, "0")}`;
   });
@@ -423,10 +425,10 @@ const malformedHostnamePatterns: ReadonlyArray<readonly [string, string]> = [
   ["foo.123", "a final label the host parser treats as an IPv4 candidate"],
 ];
 
-test("a certificate policy refuses a malformed hostname pattern", async (t) => {
+void test("a certificate policy refuses a malformed hostname pattern", async (t) => {
   for (const [hostname, why] of malformedHostnamePatterns) {
     await t.test(`${describePattern(hostname)} — ${why}`, () => {
-      assert.throws(() => Decision.policy(Certificate.Policy, [{ hostname, trust: "always" }]));
+      assert.throws(() => decisionPolicy(Policy, [{ hostname, trust: "always" }]));
     });
   }
 });
@@ -439,7 +441,7 @@ test("a certificate policy refuses a malformed hostname pattern", async (t) => {
  * `bücher.example` is deliberately not here: Chromium reports hosts in punycode, so a Unicode
  * pattern never matches and belongs on the refused list instead — see the "Unicode" subtest above.
  */
-const certificateCases: ReadonlyArray<readonly [string, readonly string[]]> = [
+const certificateCases: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["example.com", ["example.com", "example.com."]],
   ["EXAMPLE.com.", ["example.com", "example.com."]],
   ["*.internal.example", ["internal.example", "api.internal.example", "a.b.internal.example."]],
@@ -455,25 +457,24 @@ const certificateCases: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["[::ffff:192.0.2.1]", ["::ffff:c000:201", "[::ffff:c000:201]"]],
 ];
 
-test("a certificate policy accepts every well-formed hostname pattern", async (t) => {
+void test("a certificate policy accepts every well-formed hostname pattern", async (t) => {
   // An over-eager check would silently break a legitimate rule — IDN in its punycode form, an IP
   // or IPv6 literal (canonical or not), and the FQDN trailing dot all have to keep working.
   for (const [hostname] of certificateCases) {
     await t.test(describePattern(hostname), () => {
       try {
-        Decision.policy(Certificate.Policy, [{ hostname, trust: "always" }]);
-      } catch (cause) {
-        assert.fail(`expected ${describePattern(hostname)} to be accepted: ${String(cause)}`);
+        decisionPolicy(Policy, [{ hostname, trust: "always" }]);
+      } catch (error) {
+        assert.fail(`expected ${describePattern(hostname)} to be accepted: ${String(error)}`);
       }
     });
   }
 });
 
-test("an accepted hostname pattern matches the host it names in every form it arrives", async (t) => {
-  const addTrailingDot = (host: string) => (host.endsWith(".") ? host : `${host}.`);
+void test("an accepted hostname pattern matches the host it names in every form it arrives", async (t) => {
   for (const [pattern, must] of certificateCases) {
     await t.test(describePattern(pattern), () => {
-      const decide = Certificate.Policy.compile([{ hostname: pattern, trust: "always" }]);
+      const decide = Policy.compile([{ hostname: pattern, trust: "always" }]);
       // Canonical, upper-case, and trailing-dot forms; a bracketed/unbracketed IPv6 host already
       // appears in `must` itself where it applies.
       const forms = [
@@ -502,19 +503,17 @@ test("an accepted hostname pattern matches the host it names in every form it ar
   }
 });
 
-test("a pinned host is still pinned when requested with a trailing dot", async () => {
+void test("a pinned host is still pinned when requested with a trailing dot", async () => {
   // At base, and until this fix, a request to "example.com." missed a rule for "example.com", so
   // the pin contributed nothing and Chromium's ordinary verdict stood — a pin bypass by appending
   // a dot. Both sides now drop one trailing dot before comparing.
-  const registry = Registry.make({ owner: "session" });
+  const registry = registryMake({ owner: "session" });
   registry.install(
-    Decidables.Session.Certificate,
-    Decision.policy(Certificate.Policy, [
-      { hostname: "example.com", trust: { fingerprint: "AA:BB:CC" } },
-    ]),
+    Session.Certificate,
+    decisionPolicy(Policy, [{ hostname: "example.com", trust: { fingerprint: "AA:BB:CC" } }]),
   );
   const answer = await Effect.runPromise(
-    registry.resolveAsync(Decidables.Session.Certificate, {
+    registry.resolveAsync(Session.Certificate, {
       hostname: "example.com.",
       certificate: { ...certificate, fingerprint: "00:11:22" },
     }),
@@ -522,33 +521,31 @@ test("a pinned host is still pinned when requested with a trailing dot", async (
   assert.equal(answer, "reject");
 });
 
-test("a wildcard over an address is refused", () => {
-  assert.throws(() =>
-    Decision.policy(Certificate.Policy, [{ hostname: "*.168.1.1", trust: "always" }]),
-  );
+void test("a wildcard over an address is refused", () => {
+  assert.throws(() => decisionPolicy(Policy, [{ hostname: "*.168.1.1", trust: "always" }]));
 });
 
-test("a certificate policy passes on an empty hostname", () => {
+void test("a certificate policy passes on an empty hostname", () => {
   // What App.CertificateError's event carries for a URL Chromium could not parse. Passes ahead
   // of matching any rule, whatever rules are installed.
-  const decide = Certificate.Policy.compile([{ hostname: "example.com", trust: "always" }]);
-  assert.equal(decide({ hostname: "", certificate }), Decision.Pass);
+  const decide = Policy.compile([{ hostname: "example.com", trust: "always" }]);
+  assert.equal(decide({ hostname: "", certificate }), Pass);
 });
 
-test("a bracketed event hostname is not the host it brackets", () => {
+void test("a bracketed event hostname is not the host it brackets", () => {
   // A pattern is validated at decode; an *event's* hostname is not, and the normalization both go
   // through used to strip brackets from anything. `[example.com]` therefore matched a rule for
   // `example.com` — a host no parser produces, given a trust nobody wrote a rule for. Only an
   // IPv6-shaped literal is unbracketed now.
-  const decide = Certificate.Policy.compile([{ hostname: "example.com", trust: "always" }]);
-  assert.equal(decide({ hostname: "[example.com]", certificate }), Decision.Pass);
+  const decide = Policy.compile([{ hostname: "example.com", trust: "always" }]);
+  assert.equal(decide({ hostname: "[example.com]", certificate }), Pass);
   // The IPv6 form still normalizes both ways, which is why the strip exists at all.
-  const loopback = Certificate.Policy.compile([{ hostname: "[::1]", trust: "always" }]);
+  const loopback = Policy.compile([{ hostname: "[::1]", trust: "always" }]);
   assert.equal(loopback({ hostname: "[::1]", certificate }), "trust");
   assert.equal(loopback({ hostname: "::1", certificate }), "trust");
 });
 
-test("a certificate policy refuses a hostname no DNS name could be", async (t) => {
+void test("a certificate policy refuses a hostname no DNS name could be", async (t) => {
   // The WHATWG host parser applies no length bound, so these canonicalize cleanly and can never
   // match a host a decider sees. A grant that matches nothing is inert; a *pin* that matches
   // nothing fails open, which is the asymmetry every other refusal here exists for.
@@ -557,19 +554,20 @@ test("a certificate policy refuses a hostname no DNS name could be", async (t) =
     [`${"a".repeat(64)}.example`, "a label longer than 63 octets"],
     [`${label}.${label}.${label}.${label}.example`, "a name longer than 253 octets"],
   ] as const;
-  for (const [hostname, why] of cases)
+  for (const [hostname, why] of cases) {
     await t.test(why, () => {
-      assert.throws(() => Decision.policy(Certificate.Policy, [{ hostname, trust: "always" }]));
+      assert.throws(() => decisionPolicy(Policy, [{ hostname, trust: "always" }]));
     });
+  }
 });
 
-test("a policy refuses rule data its schema rejects", () => {
-  assert.throws(() => Decision.policy(Certificate.Policy, [{ hostname: "", trust: "always" }]));
+void test("a policy refuses rule data its schema rejects", () => {
+  assert.throws(() => decisionPolicy(Policy, [{ hostname: "", trust: "always" }]));
 });
 
-test("a policy refuses a non-canonical origin", () => {
+void test("a policy refuses a non-canonical origin", () => {
   assert.throws(() =>
-    Decision.policy(Permission.Policy, [
+    decisionPolicy(PermissionPolicy, [
       { kind: "origin", origin: "https://example.com/", permissions: ["notifications"] },
     ]),
   );

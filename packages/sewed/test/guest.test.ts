@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "effect";
 import { Automation, GuestView, WebContents } from "@sewed/core";
-import * as Download from "../src/Download.ts";
+import { Decision } from "../src/Download.ts";
 
 const tags = (group: { readonly requests: ReadonlyMap<string, unknown> }) =>
   [...group.requests.keys()].sort();
 
-test("the guest protocol serves state, focus, navigate, capture, zoom, history, and find", () => {
+void test("the guest protocol serves state, focus, navigate, capture, zoom, history, and find", () => {
   assert.deepEqual(tags(GuestView.protocol), [
     "back",
     "capture",
@@ -24,7 +24,7 @@ test("the guest protocol serves state, focus, navigate, capture, zoom, history, 
   ]);
 });
 
-test("guest settings validate patterns, methods, and closed sets", () => {
+void test("guest settings validate patterns, methods, and closed sets", () => {
   const settings = Schema.decodeUnknownExit(GuestView.Settings);
   assert.equal(settings({ navigation: ["https://*/*"] })._tag, "Success");
   assert.equal(settings({ navigation: [] })._tag, "Success");
@@ -44,11 +44,11 @@ test("guest settings validate patterns, methods, and closed sets", () => {
   assert.equal(settings({ navigation: [], automation: { evaluate: false } })._tag, "Failure");
 });
 
-test("guest events and decisions keep their shapes", () => {
+void test("guest events and decisions keep their shapes", () => {
   const blocked = Schema.decodeUnknownExit(WebContents.Blocked);
   assert.equal(blocked({ kind: "popup", url: "https://x/" })._tag, "Success");
   assert.equal(blocked({ kind: "iframe", url: "https://x/" })._tag, "Failure");
-  const decision = Schema.decodeUnknownExit(Download.Decision);
+  const decision = Schema.decodeUnknownExit(Decision);
   assert.equal(decision({ kind: "save", path: "/tmp/x" })._tag, "Success");
   assert.equal(decision({ kind: "save" })._tag, "Failure");
   const input = Schema.decodeUnknownExit(Automation.InputEvent);

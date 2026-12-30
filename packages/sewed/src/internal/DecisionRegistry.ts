@@ -1,14 +1,24 @@
 import { Context, Effect, Scope } from "effect";
-import * as Decision from "../Decision.ts";
+import { Pass } from "../Decision.ts";
+import type {
+  DeciderFor,
+  Decidable,
+  ChainOutcome,
+  Chain,
+  OwnerKind,
+  Composition,
+} from "../Decision.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { discriminantOf } from "./Discriminant.ts";
-import * as OwnerKinds from "./OwnerKind.ts";
+import { is as ownerKindsIs, names } from "./OwnerKind.ts";
 
 /** Lower ranks are more restrictive. An answer outside the declared order never wins. */
-const rankOf = (answer: unknown, order: readonly string[]): number => {
+const rankOf = (answer: unknown, order: ReadonlyArray<string>): number => {
   const discriminant = discriminantOf(answer);
-  if (discriminant === undefined) return Number.POSITIVE_INFINITY;
+  if (discriminant === undefined) {
+    return Number.POSITIVE_INFINITY;
+  }
   const index = order.indexOf(discriminant);
   return index === -1 ? Number.POSITIVE_INFINITY : index;
 };
@@ -23,9 +33,9 @@ const rankOf = (answer: unknown, order: readonly string[]): number => {
  * Electron event carries (a handle, an item, a method) is lost. Calling it back is sound regardless
  * of how it got here: `unknown` accepts any argument.
  */
-type Entry =
-  | { readonly tag: "sync"; decide(event: unknown): unknown }
-  | { readonly tag: "async"; decide(event: unknown): Effect.Effect<unknown, never> };
+interface Entry {
+  decide(event: unknown): Effect.Effect<unknown, never>;
+}
 
 /**
  * `install`'s decider parameter is written in terms of `Event`/`Answer`/`Timing` only to be
@@ -36,7 +46,7 @@ type Entry =
  * built for a *structurally identical* decidable (same event and answer types, different key) still
  * installs freely, which is ordinary structural typing rather than a gap.
  */
-type Fits<Event, Answer, Timing extends "sync" | "async"> = Decision.DeciderFor<
+type Fits<Event, Answer, Timing extends "sync" | "async"> = DeciderFor<
   NoInfer<Event>,
   NoInfer<Answer>,
   NoInfer<Timing>
@@ -44,12 +54,14 @@ type Fits<Event, Answer, Timing extends "sync" | "async"> = Decision.DeciderFor<
 
 /** Restrictive order: most restrictive first, with answers outside the declared order dropped. */
 const byRank = <Answer>(
-  candidates: readonly Answer[],
-  order: readonly string[],
-): readonly Answer[] =>
+  candidates: ReadonlyArray<Answer>,
+  order: ReadonlyArray<string>,
+): ReadonlyArray<Answer> =>
   candidates
-    .map((candidate) => ({ candidate, rank: rankOf(candidate, order) }))
-    .filter(({ rank }) => rank !== Number.POSITIVE_INFINITY)
+    .flatMap((candidate) => {
+      const rank = rankOf(candidate, order);
+      return rank === Number.POSITIVE_INFINITY ? [] : [{ candidate, rank }];
+    })
     .sort((left, right) => left.rank - right.rank)
     .map(({ candidate }) => candidate);
 
@@ -70,8 +82,8 @@ const byRank = <Answer>(
  * answer, extended to the fallback path so it is true of both, whichever source it comes from.
  */
 const pickAnswer = <Answer>(
-  candidates: readonly Answer[],
-  decidable: Pick<Decision.Decidable<unknown, Answer, "sync" | "async">, "composition" | "order">,
+  candidates: ReadonlyArray<Answer>,
+  decidable: Pick<Decidable<unknown, Answer, "sync" | "async">, "composition" | "order">,
   fallback: () => Answer,
 ): Answer => {
   const eligible =
@@ -131,24 +143,25 @@ const consult = <Answer>(
   event: unknown,
   decodeAnswer: (candidate: unknown) => Answer,
   contributes: string,
-): Effect.Effect<Consulted<Answer>> =>
-  Effect.gen(function* () {
-    const answerOf = (answered: unknown): Answer | Decision.Pass =>
-      answered === Decision.Pass ? Decision.Pass : decodeAnswer(answered);
-    const exit =
-      entry.tag === "sync"
-        ? yield* Effect.exit(Effect.sync(() => answerOf(entry.decide(event))))
-        : yield* Effect.exit(Effect.suspend(() => Effect.map(entry.decide(event), answerOf)));
-    if (exit._tag === "Success")
-      return exit.value === Decision.Pass
+): Effect.Effect<Consulted<Answer>> => {
+  const answerOf = (answered: unknown): Answer | Pass =>
+    answered === Pass ? Pass : decodeAnswer(answered);
+  return Effect.gen(function* () {
+    const exit = yield* Effect.exit(
+      Effect.suspend(() => Effect.map(entry.decide(event), answerOf)),
+    );
+    if (exit._tag === "Success") {
+      return exit.value === Pass
         ? ({ tag: "passed" } as const)
         : ({ tag: "answered", answer: exit.value } as const);
+    }
     yield* reported(
       `Decider failed or answered off-schema for decidable "${key}"; contributing ${contributes}`,
       exit.cause,
     );
     return { tag: "failed" } as const;
   });
+};
 
 /**
  * What a failing decider contributes for one decidable, and the name the failure log gives it.
@@ -205,17 +218,17 @@ interface Contribution<Answer> {
  */
 const resolveCore = <Answer>(
   key: string,
-  entries: readonly Entry[],
+  entries: ReadonlyArray<Entry>,
   event: unknown,
   decidable: Pick<
-    Decision.Decidable<unknown, Answer, "sync" | "async">,
+    Decidable<unknown, Answer, "sync" | "async">,
     "composition" | "order" | "decodeAnswer"
   >,
   fallback: () => Answer,
   failure: Contribution<Answer>,
 ): Effect.Effect<Answer, never> =>
   Effect.gen(function* () {
-    const candidates: Answer[] = [];
+    const candidates: Array<Answer> = [];
     const snapshot = [...entries];
     const contributes = decidable.composition === "restrictive";
     for (const entry of snapshot) {
@@ -226,8 +239,11 @@ const resolveCore = <Answer>(
         decidable.decodeAnswer,
         contributes ? failure.named : "nothing",
       );
-      if (consulted.tag === "answered") candidates.push(consulted.answer);
-      else if (consulted.tag === "failed" && contributes) candidates.push(failure.contribute());
+      if (consulted.tag === "answered") {
+        candidates.push(consulted.answer);
+      } else if (consulted.tag === "failed" && contributes) {
+        candidates.push(failure.contribute());
+      }
     }
     return pickAnswer(candidates, decidable, fallback);
   });
@@ -265,25 +281,22 @@ const resolveCore = <Answer>(
  */
 const chainCore = <Event, Answer>(
   key: string,
-  entries: readonly Entry[],
+  entries: ReadonlyArray<Entry>,
   event: Event,
-  decidable: Pick<
-    Decision.Decidable<Event, Answer, "sync" | "async", "chain">,
-    "chain" | "decodeAnswer"
-  >,
+  decidable: Pick<Decidable<Event, Answer, "sync" | "async", "chain">, "chain" | "decodeAnswer">,
   failure: Contribution<Answer>,
-): Effect.Effect<Decision.ChainOutcome<Event, Answer>> =>
+): Effect.Effect<ChainOutcome<Event, Answer>> =>
   Effect.gen(function* () {
     const snapshot = [...entries];
     // Read through a default the way `pickAnswer` reads `order`, and guaranteed by the same thing:
     // `decidable()` refuses a `"chain"` composition that declares no `chain`, and refuses a `chain`
     // on every other composition, so this default is unreachable rather than a second behaviour.
-    const chain: Decision.Chain<Event, Answer> = decidable.chain ?? {
+    const chain: Chain<Event, Answer> = decidable.chain ?? {
       stop: [],
       advance: (current) => current,
     };
     // Widened to a plain `readonly string[]` for the reason `Decision.ts`'s own order check gives.
-    const stop: readonly string[] = chain.stop;
+    const stop: ReadonlyArray<string> = chain.stop;
     const stops = (answer: Answer): boolean => {
       const discriminant = discriminantOf(answer);
       return discriminant !== undefined && stop.includes(discriminant);
@@ -291,9 +304,13 @@ const chainCore = <Event, Answer>(
     let current = event;
     for (const entry of snapshot) {
       const consulted = yield* consult(key, entry, current, decidable.decodeAnswer, failure.named);
-      if (consulted.tag === "passed") continue;
+      if (consulted.tag === "passed") {
+        continue;
+      }
       const answer = consulted.tag === "answered" ? consulted.answer : failure.contribute();
-      if (stops(answer)) return { kind: "stopped", answer } as const;
+      if (stops(answer)) {
+        return { kind: "stopped", answer } as const;
+      }
       const advanced = yield* Effect.exit(Effect.sync(() => chain.advance(current, answer)));
       if (advanced._tag === "Success") {
         current = advanced.value;
@@ -312,7 +329,9 @@ const chainCore = <Event, Answer>(
           : `Chain advance failed for decidable "${key}"; discarding this decider's answer and leaving the event unchanged, since ${failure.named} does not stop this chain`,
         advanced.cause,
       );
-      if (stopping) return { kind: "stopped", answer: contributed } as const;
+      if (stopping) {
+        return { kind: "stopped", answer: contributed } as const;
+      }
     }
     return { kind: "completed", event: current } as const;
   });
@@ -322,10 +341,10 @@ const chainCore = <Event, Answer>(
  * A `Pick` rather than a whole `Decidable` so every caller can hand one over whatever its event,
  * answer, timing or composition is.
  */
-type Owned = Pick<Decision.Decidable<never, unknown, "sync" | "async">, "key" | "owner">;
+type Owned = Pick<Decidable<never, unknown, "sync" | "async">, "key" | "owner">;
 
 /** How a foreign decidable is named wherever one is refused, so every refusal reads the same. */
-const foreignMessage = (owner: Decision.OwnerKind, decidable: Owned, action: string): string =>
+const foreignMessage = (owner: OwnerKind, decidable: Owned, action: string): string =>
   `Decidable "${decidable.key}" is owned by "${decidable.owner}" and cannot be ${action} a "${owner}" owner`;
 
 /**
@@ -346,8 +365,10 @@ const foreignMessage = (owner: Decision.OwnerKind, decidable: Owned, action: str
  * `make`'s `resolvable` and `foreignSync` — because every one of its call sites is inside a native
  * Electron callback.
  */
-const refuseForeign = (owner: Decision.OwnerKind, decidable: Owned, action: string): void => {
-  if (decidable.owner === owner) return;
+const refuseForeign = (owner: OwnerKind, decidable: Owned, action: string): void => {
+  if (decidable.owner === owner) {
+    return;
+  }
   throw new SewedError({ code: "Protocol", message: foreignMessage(owner, decidable, action) });
 };
 
@@ -386,7 +407,7 @@ const fallbackIdentity: unique symbol = Symbol("sewed/Fallback");
  */
 export interface Fallback {
   readonly [fallbackIdentity]: true;
-  readonly apply: (owner: Decision.OwnerKind, overrides: WeakMap<object, unknown>) => void;
+  readonly apply: (owner: OwnerKind, overrides: WeakMap<object, unknown>) => void;
 }
 
 /**
@@ -406,7 +427,7 @@ export interface Fallback {
  * registry's question, not this one's.
  */
 export const fallback = <Event, Answer, Timing extends "sync" | "async">(
-  decidable: Decision.Decidable<Event, Answer, Timing>,
+  decidable: Decidable<Event, Answer, Timing>,
   value: NoInfer<Answer>,
 ): Fallback => ({
   [fallbackIdentity]: true,
@@ -415,11 +436,11 @@ export const fallback = <Event, Answer, Timing extends "sync" | "async">(
     let decoded: Answer;
     try {
       decoded = decidable.decodeAnswer(value);
-    } catch (cause) {
+    } catch (error) {
       throw new SewedError({
         code: "Protocol",
         message: `Fallback override for decidable "${decidable.key}" is not a valid answer`,
-        cause,
+        cause: error,
       });
     }
     if (decidable.composition === "restrictive") {
@@ -427,12 +448,13 @@ export const fallback = <Event, Answer, Timing extends "sync" | "async">(
       // Widened to a plain `readonly string[]`, the same way `Decision.ts`'s own declaration-time
       // check is: `discriminantOf` reads a decoded `Answer` value at runtime and does not know
       // `order`'s declared element type.
-      const declaredOrder: readonly string[] = decidable.order ?? [];
-      if (discriminant === undefined || !declaredOrder.includes(discriminant))
+      const declaredOrder: ReadonlyArray<string> = decidable.order ?? [];
+      if (discriminant === undefined || !declaredOrder.includes(discriminant)) {
         throw new SewedError({
           code: "Protocol",
           message: `Fallback override for decidable "${decidable.key}" is not in its declared order`,
         });
+      }
     }
     overrides.set(decidable, value);
   },
@@ -462,7 +484,7 @@ type HookMap = WeakMap<object, NativeHook>;
  */
 export interface Hook {
   readonly [hookIdentity]: true;
-  readonly apply: (owner: Decision.OwnerKind, hooks: HookMap) => void;
+  readonly apply: (owner: OwnerKind, hooks: HookMap) => void;
 }
 
 /**
@@ -475,17 +497,18 @@ export interface Hook {
  * gives: its entry count would never move, so its native counterpart would never attach.
  */
 export const hook = <Event, Answer, Timing extends "sync" | "async">(
-  decidable: Decision.Decidable<Event, Answer, Timing, Decision.Composition>,
+  decidable: Decidable<Event, Answer, Timing, Composition>,
   native: NativeHook,
 ): Hook => ({
   [hookIdentity]: true,
   apply: (owner, hooks) => {
     refuseForeign(owner, decidable, "given a native hook on");
-    if (hooks.has(decidable))
+    if (hooks.has(decidable)) {
       throw new SewedError({
         code: "Protocol",
         message: `Decidable "${decidable.key}" already has a native hook`,
       });
+    }
     hooks.set(decidable, native);
   },
 });
@@ -515,7 +538,7 @@ export const hook = <Event, Answer, Timing extends "sync" | "async">(
  * or rank, so a chain decidable stays out of the two ranking resolutions and a ranked one out of
  * `resolveChain`.
  */
-export interface Resolver<O extends Decision.OwnerKind> {
+export interface Resolver<O extends OwnerKind> {
   /** The kind of owner this registry decides for; every decidable installed on it must name it. */
   readonly owner: O;
   /**
@@ -525,12 +548,12 @@ export interface Resolver<O extends Decision.OwnerKind> {
    * nothing left for it to do.
    */
   readonly resolveSync: <Event, Answer>(
-    decidable: Decision.Decidable<Event, Answer, "sync", "first" | "restrictive", O>,
+    decidable: Decidable<Event, Answer, "sync", "first" | "restrictive", O>,
     event: NoInfer<Event>,
   ) => Answer;
   /** Resolves as an Effect, running the deciders in order and awaiting each. */
   readonly resolveAsync: <Event, Answer>(
-    decidable: Decision.Decidable<Event, Answer, "sync" | "async", "first" | "restrictive", O>,
+    decidable: Decidable<Event, Answer, "sync" | "async", "first" | "restrictive", O>,
     event: NoInfer<Event>,
   ) => Effect.Effect<Answer, never>;
   /**
@@ -539,9 +562,9 @@ export interface Resolver<O extends Decision.OwnerKind> {
    * refuses one, so neither resolution can be asked for an outcome it has no way to produce.
    */
   readonly resolveChain: <Event, Answer>(
-    decidable: Decision.Decidable<Event, Answer, "sync" | "async", "chain", O>,
+    decidable: Decidable<Event, Answer, "sync" | "async", "chain", O>,
     event: NoInfer<Event>,
-  ) => Effect.Effect<Decision.ChainOutcome<Event, Answer>>;
+  ) => Effect.Effect<ChainOutcome<Event, Answer>>;
 }
 
 /**
@@ -556,10 +579,10 @@ export interface Resolver<O extends Decision.OwnerKind> {
  * `decide(registry, control)` call site with nothing annotated there; and it is the only thing
  * carrying `O` through to a consult-only helper, whose three resolutions name no owner at all.
  */
-export interface Registry<O extends Decision.OwnerKind> extends Resolver<O> {
+export interface Registry<O extends OwnerKind> extends Resolver<O> {
   readonly installOne: <Event, Answer, Timing extends "sync" | "async", R>(
-    decidable: Decision.Decidable<Event, Answer, Timing, Decision.Composition, O>,
-    decider: Decision.DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
+    decidable: Decidable<Event, Answer, Timing, Composition, O>,
+    decider: DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
     context: Context.Context<R>,
   ) => () => void;
   /**
@@ -568,40 +591,43 @@ export interface Registry<O extends Decision.OwnerKind> extends Resolver<O> {
    * which is what keeps a hook's entry-count edges true whatever a decidable composes as.
    */
   readonly install: <Event, Answer, Timing extends "sync" | "async">(
-    decidable: Decision.Decidable<Event, Answer, Timing, Decision.Composition, O>,
+    decidable: Decidable<Event, Answer, Timing, Composition, O>,
     decider: Fits<Event, Answer, Timing>,
   ) => () => void;
 }
 
-export const make = <O extends Decision.OwnerKind>(options: {
+export const make = <O extends OwnerKind>(options: {
   /**
    * Which owner this registry decides for. Required and never defaulted: a registry that did not
    * know its own owner could not refuse another owner's decidable, and refusing is the whole point.
    */
   readonly owner: O;
-  readonly fallbacks?: readonly Fallback[];
-  readonly hooks?: readonly Hook[];
+  readonly fallbacks?: ReadonlyArray<Fallback>;
+  readonly hooks?: ReadonlyArray<Hook>;
 }): Registry<O> => {
   // The type requires it; this is for a caller who is not compiling against the type. A registry
   // built with an owner that is not an owner kind matches nothing, so it would refuse every
   // decidable it was ever handed, for the lifetime of the owner that built it — and say so naming
   // `"undefined"`. Shares one definition of "is an owner kind" with `Decision.decidable`.
-  if (!OwnerKinds.is(options.owner))
+  if (!ownerKindsIs(options.owner)) {
     throw new SewedError({
       code: "Protocol",
-      message: `A decision registry declares owner "${options.owner}", which is not an owner kind (${OwnerKinds.names})`,
+      message: `A decision registry declares owner "${options.owner}", which is not an owner kind (${names})`,
     });
+  }
   // Keyed by the decidable's own identity, not its `key` string: two distinct decidables that
   // happen to share a `key` (a plausible slip, since nothing enforces uniqueness across
   // declarations) must stay independent, or one declared `"async"` and one `"sync"` sharing a
   // string would let `resolveSync` meet an async entry installed through the other and throw
   // inside a native callback. `key` still names the decidable in diagnostics below — this only
   // changes what indexes the registry's storage.
-  const entries = new WeakMap<object, Entry[]>();
-  const listFor = (decidable: object): Entry[] => {
+  const entries = new WeakMap<object, Array<Entry>>();
+  const listFor = (decidable: object): Array<Entry> => {
     const existing = entries.get(decidable);
-    if (existing !== undefined) return existing;
-    const created: Entry[] = [];
+    if (existing !== undefined) {
+      return existing;
+    }
+    const created: Array<Entry> = [];
     entries.set(decidable, created);
     return created;
   };
@@ -609,12 +635,16 @@ export const make = <O extends Decision.OwnerKind>(options: {
   // override fails here, at construction, rather than the first time something falls back to it
   // inside a native callback.
   const overrides = new WeakMap<object, unknown>();
-  for (const one of options.fallbacks ?? []) one.apply(options.owner, overrides);
+  for (const one of options.fallbacks ?? []) {
+    one.apply(options.owner, overrides);
+  }
   // Hooks are applied the same way and for the same reason: a duplicate hook for one decidable
   // fails here, at construction, rather than the first time an install would not know which one to
   // run.
   const hooks: HookMap = new WeakMap();
-  for (const one of options.hooks ?? []) one.apply(options.owner, hooks);
+  for (const one of options.hooks ?? []) {
+    one.apply(options.owner, hooks);
+  }
   /**
    * The effective fallback for `decidable`: this registry's own override when one was declared for
    * it, or the decidable's own `fallback` otherwise. Returns a thunk, not a value, so the caller
@@ -624,10 +654,7 @@ export const make = <O extends Decision.OwnerKind>(options: {
    * time the thunk runs, exactly like the decidable's own `fallback` always has been.
    */
   const fallbackFor = <Answer>(
-    decidable: Pick<
-      Decision.Decidable<unknown, Answer, "sync" | "async">,
-      "fallback" | "decodeAnswer"
-    >,
+    decidable: Pick<Decidable<unknown, Answer, "sync" | "async">, "fallback" | "decodeAnswer">,
   ): (() => Answer) => {
     const source = overrides.has(decidable) ? overrides.get(decidable) : decidable.fallback;
     return () => decidable.decodeAnswer(source);
@@ -642,7 +669,7 @@ export const make = <O extends Decision.OwnerKind>(options: {
    */
   const failureFor = <Answer>(
     decidable: Pick<
-      Decision.Decidable<unknown, Answer, "sync" | "async">,
+      Decidable<unknown, Answer, "sync" | "async">,
       "fallback" | "failure" | "decodeAnswer"
     >,
   ): Contribution<Answer> => {
@@ -696,18 +723,19 @@ export const make = <O extends Decision.OwnerKind>(options: {
    * assume a test guards it.
    */
   const installOne = <Event, Answer, Timing extends "sync" | "async", R>(
-    decidable: Decision.Decidable<Event, Answer, Timing, Decision.Composition, O>,
-    decider: Decision.DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
+    decidable: Decidable<Event, Answer, Timing, Composition, O>,
+    decider: DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
     context: Context.Context<R>,
   ): (() => void) => {
     refuseForeign(options.owner, decidable, "installed on");
     const list = listFor(decidable);
-    if (list.length === 0) hooks.get(decidable)?.attach();
+    if (list.length === 0) {
+      hooks.get(decidable)?.attach();
+    }
     const entry: Entry =
       decider._tag === "sync"
-        ? { tag: "sync", decide: decider.decide }
+        ? { decide: (event: Event) => Effect.sync(() => decider.decide(event)) }
         : {
-            tag: "async",
             decide: (event: Event) =>
               Effect.scopedWith((scope) =>
                 Effect.provideContext(
@@ -719,14 +747,18 @@ export const make = <O extends Decision.OwnerKind>(options: {
     list.push(entry);
     return () => {
       const index = list.indexOf(entry);
-      if (index === -1) return;
+      if (index === -1) {
+        return;
+      }
       list.splice(index, 1);
-      if (list.length !== 0) return;
+      if (list.length !== 0) {
+        return;
+      }
       try {
         hooks.get(decidable)?.detach();
-      } catch (cause) {
+      } catch (error) {
         Effect.runFork(
-          Effect.logError(`Hook detach failed for decidable "${decidable.key}"`, cause),
+          Effect.logError(`Hook detach failed for decidable "${decidable.key}"`, error),
         );
       }
     };
@@ -772,7 +804,7 @@ export const make = <O extends Decision.OwnerKind>(options: {
    */
   const foreignSync = <Answer>(
     decidable: Pick<
-      Decision.Decidable<unknown, Answer, "sync">,
+      Decidable<unknown, Answer, "sync">,
       "key" | "owner" | "fallback" | "failure" | "decodeAnswer"
     >,
   ): Answer => {
@@ -788,11 +820,11 @@ export const make = <O extends Decision.OwnerKind>(options: {
     owner: options.owner,
     installOne,
     install: <Event, Answer, Timing extends "sync" | "async">(
-      decidable: Decision.Decidable<Event, Answer, Timing, Decision.Composition, O>,
+      decidable: Decidable<Event, Answer, Timing, Composition, O>,
       decider: Fits<Event, Answer, Timing>,
     ): (() => void) => installOne(decidable, decider, Context.empty()),
     resolveSync: <Event, Answer>(
-      decidable: Decision.Decidable<Event, Answer, "sync">,
+      decidable: Decidable<Event, Answer, "sync">,
       event: NoInfer<Event>,
     ): Answer =>
       decidable.owner !== options.owner
@@ -808,7 +840,7 @@ export const make = <O extends Decision.OwnerKind>(options: {
             ),
           ),
     resolveAsync: <Event, Answer>(
-      decidable: Decision.Decidable<Event, Answer, "sync" | "async">,
+      decidable: Decidable<Event, Answer, "sync" | "async">,
       event: NoInfer<Event>,
     ): Effect.Effect<Answer, never> =>
       Effect.suspend(() => {
@@ -823,9 +855,9 @@ export const make = <O extends Decision.OwnerKind>(options: {
         );
       }),
     resolveChain: <Event, Answer>(
-      decidable: Decision.Decidable<Event, Answer, "sync" | "async", "chain">,
+      decidable: Decidable<Event, Answer, "sync" | "async", "chain">,
       event: NoInfer<Event>,
-    ): Effect.Effect<Decision.ChainOutcome<Event, Answer>> =>
+    ): Effect.Effect<ChainOutcome<Event, Answer>> =>
       Effect.suspend(() => {
         resolvable(decidable);
         return chainCore(
@@ -873,10 +905,10 @@ export interface Control {
  * the wrong one is a compile error against that handle's own contract assertions.
  */
 export const decide =
-  <O extends Decision.OwnerKind>(registry: Registry<O>, control: Control) =>
+  <O extends OwnerKind>(registry: Registry<O>, control: Control) =>
   <Event, Answer, Timing extends "sync" | "async", R = never>(
-    decidable: Decision.Decidable<Event, Answer, Timing, Decision.Composition, O>,
-    decider: Decision.DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
+    decidable: Decidable<Event, Answer, Timing, Composition, O>,
+    decider: DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
   ): Effect.Effect<void, SewedError, MainContext | Scope.Scope | R> =>
     Effect.gen(function* () {
       yield* MainContext;

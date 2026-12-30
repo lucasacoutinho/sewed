@@ -6,11 +6,12 @@ import { test } from "node:test";
 import { build } from "vite";
 import { bundleElectron } from "../src/index.js";
 
-test("production build keeps Electron and native dependencies external and emits separate Node entries", async (t) => {
+void test("production build keeps Electron and native dependencies external and emits separate Node entries", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "sewed electron build "));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  for (const dir of ["src/main", "src/worker", "src/renderer", "node_modules/@sewed"])
+  for (const dir of ["src/main", "src/worker", "src/renderer", "node_modules/@sewed"]) {
     await mkdir(join(cwd, dir), { recursive: true });
+  }
   const core = resolve(import.meta.dirname, "../../sewed");
   await symlink(core, join(cwd, "node_modules/@sewed/core"), "junction");
   await writeFile(join(cwd, "package.json"), '{"type":"module"}');

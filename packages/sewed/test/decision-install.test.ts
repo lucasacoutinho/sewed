@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Context, Effect, Exit, Schema, Scope } from "effect";
-import * as Decision from "../src/Decision.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
+import { decidable, sync, async as decisionAsync } from "../src/Decision.ts";
+import {
+  make as registryMake,
+  decide as registryDecide,
+} from "../src/internal/DecisionRegistry.ts";
 import { SewedError } from "../src/SewedError.ts";
 import { main } from "../src/Testing.ts";
 
-const Close = Decision.decidable({
+const Close = decidable({
   key: "contents/test-close",
   owner: "contents",
   event: Schema.Struct({}),
@@ -17,15 +20,15 @@ const Close = Decision.decidable({
   order: ["block", "allow"],
 });
 
-test("a decider decides while its scope is open and stops when the scope closes", async () => {
-  const registry = Registry.make({ owner: "contents" });
-  const decide = Registry.decide(registry, { isClosed: () => false });
+void test("a decider decides while its scope is open and stops when the scope closes", async () => {
+  const registry = registryMake({ owner: "contents" });
+  const decide = registryDecide(registry, { isClosed: () => false });
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* decide(
           Close,
-          Decision.sync(() => "block"),
+          sync(() => "block"),
         );
         assert.equal(registry.resolveSync(Close, {}), "block");
       }),
@@ -34,20 +37,20 @@ test("a decider decides while its scope is open and stops when the scope closes"
   assert.equal(registry.resolveSync(Close, {}), "allow");
 });
 
-test("two deciders both run, and closing one leaves the other installed", async () => {
-  const registry = Registry.make({ owner: "contents" });
-  const decide = Registry.decide(registry, { isClosed: () => false });
+void test("two deciders both run, and closing one leaves the other installed", async () => {
+  const registry = registryMake({ owner: "contents" });
+  const decide = registryDecide(registry, { isClosed: () => false });
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* decide(
           Close,
-          Decision.sync(() => "allow"),
+          sync(() => "allow"),
         );
         const inner = yield* Scope.make();
         yield* decide(
           Close,
-          Decision.sync(() => "block"),
+          sync(() => "block"),
         ).pipe(Scope.provide(inner));
         assert.equal(registry.resolveSync(Close, {}), "block");
         yield* Scope.close(inner, Exit.void);
@@ -57,13 +60,13 @@ test("two deciders both run, and closing one leaves the other installed", async 
   );
 });
 
-test("installing on a closed owner fails Closed, and installs nothing", async () => {
-  const registry = Registry.make({ owner: "contents" });
-  const decide = Registry.decide(registry, { isClosed: () => true });
+void test("installing on a closed owner fails Closed, and installs nothing", async () => {
+  const registry = registryMake({ owner: "contents" });
+  const decide = registryDecide(registry, { isClosed: () => true });
   const install = Effect.scoped(
     decide(
       Close,
-      Decision.sync(() => "block"),
+      sync(() => "block"),
     ),
   ).pipe(Effect.provide(main));
   const exit = await Effect.runPromiseExit(install);
@@ -74,17 +77,17 @@ test("installing on a closed owner fails Closed, and installs nothing", async ()
   assert.equal(registry.resolveSync(Close, {}), "allow");
 });
 
-test("an owner that closes between building the install and running it still refuses", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("an owner that closes between building the install and running it still refuses", async () => {
+  const registry = registryMake({ owner: "contents" });
   let closed = false;
-  const decide = Registry.decide(registry, { isClosed: () => closed });
+  const decide = registryDecide(registry, { isClosed: () => closed });
   // Built while the owner is open: nothing has consulted isClosed yet, because the body of the
   // Effect has not run. An owner whose close lands in this window must still be refused, or a
   // decider outlives the owner whose events it was installed to decide.
   const install = Effect.scoped(
     decide(
       Close,
-      Decision.sync(() => "block"),
+      sync(() => "block"),
     ),
   ).pipe(Effect.provide(main));
   closed = true;
@@ -98,7 +101,7 @@ class Verdict extends Context.Service<Verdict, { readonly answer: "allow" | "blo
   "test/Verdict",
 ) {}
 
-const CloseAsync = Decision.decidable({
+const CloseAsync = decidable({
   key: "contents/test-close-async",
   owner: "contents",
   event: Schema.Struct({}),
@@ -108,14 +111,14 @@ const CloseAsync = Decision.decidable({
   composition: "first",
 });
 
-test("an async decider decides later with the services its installer had", async () => {
-  const registry = Registry.make({ owner: "contents" });
-  const decide = Registry.decide(registry, { isClosed: () => false });
+void test("an async decider decides later with the services its installer had", async () => {
+  const registry = registryMake({ owner: "contents" });
+  const decide = registryDecide(registry, { isClosed: () => false });
   const scope = Scope.makeUnsafe();
   await Effect.runPromise(
     decide(
       CloseAsync,
-      Decision.async(() => Effect.map(Verdict, (verdict) => verdict.answer)),
+      decisionAsync(() => Effect.map(Verdict, (verdict) => verdict.answer)),
     ).pipe(
       Scope.provide(scope),
       Effect.provideService(Verdict, { answer: "block" }),

@@ -1,26 +1,26 @@
 import { Effect, Layer } from "effect";
 import type { Scope } from "effect";
 import { DevTools as EffectDevTools } from "effect/devtools";
-import { MainContext, RendererContext, SewedError } from "@sewed/core";
+import type { MainContext, RendererContext, SewedError } from "@sewed/core";
 import { BrowserWindow } from "@sewed/core/main";
-import * as DevTools from "../lib/index.js";
+import { make as devToolsMake, layer as devToolsLayer } from "../lib/index.js";
+import type { Handle, Snapshot } from "../lib/index.js";
 import { sewedDevTools } from "../lib/vite.js";
 
-const instrumentation: Effect.Effect<DevTools.Handle, SewedError, MainContext | Scope.Scope> =
-  DevTools.make();
+const instrumentation: Effect.Effect<Handle, SewedError, MainContext | Scope.Scope> =
+  devToolsMake();
 // @ts-expect-error The collector belongs to main; renderer observations cross the validated bridge.
-const misplaced: Effect.Effect<DevTools.Handle, SewedError, RendererContext | Scope.Scope> =
-  DevTools.make();
-declare const tools: DevTools.Handle;
-const snapshot: Effect.Effect<DevTools.Snapshot> = tools.snapshot;
-const layer: Layer.Layer<never, SewedError, MainContext> = DevTools.layer({ enabled: true });
+const misplaced: Effect.Effect<Handle, SewedError, RendererContext | Scope.Scope> = devToolsMake();
+declare const tools: Handle;
+const snapshot: Effect.Effect<Snapshot> = tools.snapshot;
+const layer: Layer.Layer<never, SewedError, MainContext> = devToolsLayer({ enabled: true });
 sewedDevTools({ main: "src/main/app.ts", env: { LOCAL_VALUE: "yes" } });
 // @ts-expect-error Headless diagnostics has no window controls.
-tools.show;
+void tools.show;
 // @ts-expect-error Native windows do not attach to the diagnostics collector.
-tools.attach;
+void tools.attach;
 // @ts-expect-error Headless diagnostics has no presentation options.
-DevTools.make({ show: false });
+devToolsMake({ show: false });
 void [instrumentation, misplaced, snapshot, layer];
 
 // --- docs/devtools.md: the guide's examples, spelled as the guide spells them -------------------
@@ -28,7 +28,7 @@ void [instrumentation, misplaced, snapshot, layer];
 declare const program: Effect.Effect<void, SewedError, MainContext | Scope.Scope>;
 
 export const devtoolsGuide = Effect.gen(function* () {
-  const tools = yield* DevTools.make({ capacity: 512 });
+  const tools = yield* devToolsMake({ capacity: 512 });
   yield* Effect.gen(function* () {
     yield* BrowserWindow.make();
   }).pipe(Effect.provide(tools.layer));
@@ -38,7 +38,7 @@ export const devtoolsGuide = Effect.gen(function* () {
 });
 
 export const devtoolsWithEffectDevTools = Effect.gen(function* () {
-  const tools = yield* DevTools.make({ capacity: 512 });
+  const tools = yield* devToolsMake({ capacity: 512 });
   yield* program.pipe(Effect.provide(Layer.provideMerge(tools.layer, EffectDevTools.layer())));
 });
 

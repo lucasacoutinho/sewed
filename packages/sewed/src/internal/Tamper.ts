@@ -1,5 +1,7 @@
 import { decodeBinary, encodeBinary } from "./BinaryWire.ts";
 import { here, isBytes } from "./Bytes.ts";
+import { isObject } from "effect/Predicate";
+
 import type { Connection, Wire } from "./Transport.ts";
 
 /**
@@ -22,20 +24,28 @@ export interface Tamper {
   readonly request?: (tag: string) => boolean;
 }
 
-type Envelope = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is Envelope => typeof value === "object" && value !== null;
+interface Envelope {
+  readonly _tag?: unknown;
+  readonly id?: unknown;
+  readonly requestId?: unknown;
+  readonly tag?: unknown;
+  readonly bytes?: unknown;
+  readonly final?: unknown;
+}
 
 /** A message as the transport reads it, or `undefined` for one this door leaves alone. */
 const read = (message: unknown): Envelope | undefined => {
   let value: unknown;
   try {
-    if (isBytes(message)) value = decodeBinary(here(message));
-    else if (typeof message === "string") value = JSON.parse(message);
+    if (isBytes(message)) {
+      value = decodeBinary(here(message));
+    } else if (typeof message === "string") {
+      value = JSON.parse(message);
+    }
   } catch {
     return undefined;
   }
-  return isRecord(value) ? value : undefined;
+  return isObject(value) ? value : undefined;
 };
 
 const idOf = (value: unknown): string | undefined =>
@@ -48,8 +58,9 @@ const idOf = (value: unknown): string | undefined =>
  */
 const noncanonical = (bytes: Uint8Array): Uint8Array => {
   const count = bytes[2];
-  if (bytes[0] !== 0xde || bytes[1] !== 0 || count === undefined || count >= 16)
+  if (bytes[0] !== 0xde || bytes[1] !== 0 || count === undefined || count >= 16) {
     throw new TypeError("Testing's tamper expected an envelope packed as a map16");
+  }
   const copy = new Uint8Array(bytes.byteLength - 2);
   copy[0] = 0x80 | count;
   copy.set(bytes.subarray(3), 1);
@@ -63,10 +74,15 @@ const noncanonical = (bytes: Uint8Array): Uint8Array => {
  * tag and the id it names, and fails its envelope instead.
  */
 const corrupt = (message: unknown, value: Envelope, idKey: "id" | "requestId"): Wire => {
-  if (typeof message === "string")
+  if (typeof message === "string") {
     return JSON.stringify({ _tag: value._tag, [idKey]: value[idKey] });
-  if (isBytes(value.bytes)) return encodeBinary({ ...value, bytes: noncanonical(value.bytes) });
-  if (isBytes(message)) return noncanonical(message);
+  }
+  if (isBytes(value.bytes)) {
+    return encodeBinary({ ...value, bytes: noncanonical(value.bytes) });
+  }
+  if (isBytes(message)) {
+    return noncanonical(message);
+  }
   throw new TypeError("Testing's tamper cannot corrupt this message");
 };
 
@@ -81,32 +97,49 @@ export const tampered =
     const outgoing = (message: Wire): Wire => {
       const value = read(message);
       const id = idOf(value?.id);
-      if (value === undefined || id === undefined || typeof value.tag !== "string") return message;
+      if (value === undefined || id === undefined || typeof value.tag !== "string") {
+        return message;
+      }
       if (value._tag === "RequestPart") {
         const first = !started.has(id);
-        if (value.final === true) started.delete(id);
-        else started.add(id);
-        if (!first) return message;
-      } else if (value._tag !== "Request") return message;
-      if (tamper.request?.(value.tag) === true) return corrupt(message, value, "id");
+        if (value.final === true) {
+          started.delete(id);
+        } else {
+          started.add(id);
+        }
+        if (!first) {
+          return message;
+        }
+      } else if (value._tag !== "Request") {
+        return message;
+      }
+      if (tamper.request?.(value.tag) === true) {
+        return corrupt(message, value, "id");
+      }
       pending.set(id, value.tag);
       return message;
     };
-    const incoming = (message: unknown): unknown => {
+    /** The corrupted answer to deliver in place of `message`, or `undefined` to leave it alone. */
+    const incoming = (message: unknown): Wire | undefined => {
       const value = read(message);
       const id = idOf(value?.requestId);
-      if (value === undefined || id === undefined) return message;
-      if (value._tag !== "Exit" && value._tag !== "Chunk" && value._tag !== "AnswerPart")
-        return message;
+      if (value === undefined || id === undefined) {
+        return undefined;
+      }
+      if (value._tag !== "Exit" && value._tag !== "Chunk" && value._tag !== "AnswerPart") {
+        return undefined;
+      }
       const tag = pending.get(id);
-      if (tag === undefined) return message;
+      if (tag === undefined) {
+        return undefined;
+      }
       pending.delete(id);
-      return tamper.answer?.(tag) === true ? corrupt(message, value, "requestId") : message;
+      return tamper.answer?.(tag) === true ? corrupt(message, value, "requestId") : undefined;
     };
     return {
       send: (message) => connection.send(outgoing(message)),
       subscribe: (receive, close) =>
-        connection.subscribe((message) => receive(incoming(message)), close),
+        connection.subscribe((message) => receive(incoming(message) ?? message), close),
       close: () => connection.close(),
     };
   };

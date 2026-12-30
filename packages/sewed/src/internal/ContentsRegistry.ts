@@ -4,7 +4,9 @@ const owners = new Map<number, string>();
 export const register = (contentsId: number, handleId: string): (() => void) => {
   owners.set(contentsId, handleId);
   return () => {
-    if (owners.get(contentsId) === handleId) owners.delete(contentsId);
+    if (owners.get(contentsId) === handleId) {
+      owners.delete(contentsId);
+    }
   };
 };
 

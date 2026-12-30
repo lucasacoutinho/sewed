@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Schema } from "effect";
 import { Application } from "@sewed/core";
 
-test("application schemas keep Electron's closed sets and switch syntax", () => {
+void test("application schemas keep Electron's closed sets and switch syntax", () => {
   const flag = Schema.decodeUnknownExit(Application.CommandLineSwitch);
   assert.equal(flag({ name: "enable-features", value: "x" })._tag, "Success");
   assert.equal(flag({ name: "--no-sandbox" })._tag, "Failure");

@@ -35,15 +35,20 @@ const run = (command, args, cwd = root) =>
 
 /** @param {string} directory @returns {string | undefined} */
 const firstFile = (directory) => {
-  if (!existsSync(directory)) return undefined;
-  for (const entry of readdirSync(directory, { withFileTypes: true, recursive: true }))
-    if (entry.isFile()) return join(entry.parentPath, entry.name);
+  if (!existsSync(directory)) {
+    return undefined;
+  }
+  for (const entry of readdirSync(directory, { withFileTypes: true, recursive: true })) {
+    if (entry.isFile()) {
+      return join(entry.parentPath, entry.name);
+    }
+  }
   return undefined;
 };
 
 /** Starts the packaged binary and resolves with the first page it reports over DevTools. */
 const firstPage = async (/** @type {string} */ executable) => {
-  const port = 19000 + (process.pid % 1000);
+  const port = 19_000 + (process.pid % 1000);
   const child = spawn(executable, [`--remote-debugging-port=${port}`, "--no-sandbox"], {
     stdio: ["ignore", "inherit", "inherit"],
   });
@@ -68,11 +73,15 @@ const firstPage = async (/** @type {string} */ executable) => {
             typeof target.url === "string" &&
             target.url !== "about:blank",
         );
-        if (page !== undefined) return page;
+        if (page !== undefined) {
+          return page;
+        }
       } catch {
         // Not listening yet.
       }
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 250);
+      });
     }
     throw new Error("the packaged application showed no page within a minute");
   } finally {
@@ -109,11 +118,14 @@ try {
   const manifest = readManifest(manifestPath);
   const dependencies = (manifest.dependencies ??= {});
   const devDependencies = (manifest.devDependencies ??= {});
-  for (const declared of [dependencies, devDependencies])
+  for (const declared of [dependencies, devDependencies]) {
     for (const dependency of Object.keys(declared)) {
       const tarball = tarballs.get(dependency);
-      if (tarball !== undefined) declared[dependency] = `file:${tarball}`;
+      if (tarball !== undefined) {
+        declared[dependency] = `file:${tarball}`;
+      }
     }
+  }
   const forge = tarballs.get("@sewed/forge");
   assert.ok(forge !== undefined, "no packed @sewed/forge");
   devDependencies["@sewed/forge"] = `file:${forge}`;

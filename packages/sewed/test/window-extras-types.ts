@@ -1,13 +1,7 @@
-import { Effect, Layer, Schema, Scope } from "effect";
-import type { Stream } from "effect";
-import {
-  Binding,
-  Decidables,
-  Decision,
-  MainContext,
-  SewedError,
-  WindowControls,
-} from "@sewed/core";
+import { Effect, Schema } from "effect";
+import type { Stream, Layer, Scope } from "effect";
+import type { MainContext, SewedError } from "@sewed/core";
+import { Binding, Decidables, Decision, WindowControls } from "@sewed/core";
 import {
   BaseWindow,
   BrowserWindow,
@@ -182,13 +176,13 @@ const automationProgram = Effect.gen(function* () {
   void pageTitle;
   void screenshot;
   // @ts-expect-error Input was not declared for this window.
-  void handle.automation.input({ type: "keyDown", keyCode: "a" });
+  void handle.automation.input;
   // @ts-expect-error A method outside the declared allowlist is rejected.
   void handle.automation.devtools("Runtime.evaluate", undefined, Schema.Unknown);
 });
 void automationProgram;
 // @ts-expect-error A window created without a declaration has no evaluate member.
-void window.automation.evaluate("1", Schema.Unknown);
+void window.automation.evaluate;
 
 // The content area is part of window state, and the capture source id is a main-only read.
 const mediaSource: Effect.Effect<string, SewedError, MainContext> = window.mediaSourceId;
@@ -218,7 +212,7 @@ void controlsNative;
 void baseControlsNative;
 
 // @ts-expect-error The removed hosted owner is gone; a window has no controls member.
-window.controls;
+void window.controls;
 
 // The one-shot read behind the capability's `state`; the stream above it still replays and follows.
 const currentState: Effect.Effect<WindowControls.State, SewedError, MainContext> = window.current;
@@ -326,7 +320,7 @@ void window.setThumbarButtons([{ id: "play", icon: "/icons/play.png", flags: ["e
 const thumbar: Stream.Stream<string, SewedError, MainContext> = window.thumbarClicks;
 void thumbar;
 const messages: Stream.Stream<WindowControls.WindowMessage, SewedError, MainContext> =
-  window.windowMessages(0x0010);
+  window.windowMessages(0x00_10);
 void messages;
 void window.tabs.add(base);
 const tabId: Effect.Effect<string | null, SewedError, MainContext> = window.tabs.identifier;

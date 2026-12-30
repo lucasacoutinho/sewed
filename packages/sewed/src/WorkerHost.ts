@@ -2,18 +2,15 @@ import { existsSync } from "node:fs";
 import { Worker as NodeWorker } from "node:worker_threads";
 import { Effect, Exit, Match, Schema, Scope } from "effect";
 import type { Rpc } from "effect/rpc";
-import { makeOwner, type Bound, type Complete, type Owner } from "./Binding.ts";
+import { makeOwner } from "./Binding.ts";
+import type { Bound, Complete, Owner } from "./Binding.ts";
 import { MainContext } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
 import type { Entry } from "./Worker.ts";
 import { connectPort } from "./internal/NodePort.ts";
 import { ownerLifecycle } from "./internal/OwnerLifecycle.ts";
-import {
-  FromWorker,
-  serveBindings,
-  type ToWorker,
-  type WorkerData,
-} from "./internal/WorkerBindings.ts";
+import { FromWorker, serveBindings } from "./internal/WorkerBindings.ts";
+import type { ToWorker, WorkerData } from "./internal/WorkerBindings.ts";
 
 export { entry } from "./Worker.ts";
 export type { Definition, Entry } from "./Worker.ts";
@@ -73,7 +70,7 @@ export interface Handle<Rpcs extends Rpc.Any> extends Owner<Rpcs> {
 export const spawn = <
   Rpcs extends Rpc.Any,
   Keys extends string,
-  const B extends readonly Bound<Keys>[] = [],
+  const B extends ReadonlyArray<Bound<Keys>> = [],
 >(
   entry: Entry<Rpcs, Keys> & Complete<Keys, B>,
   options?: { readonly bindings: B },
@@ -83,7 +80,7 @@ export const spawn = <
     const scope = yield* Scope.fork(yield* Effect.scope);
     return yield* Effect.gen(function* () {
       const dependencyScope = yield* Scope.fork(scope);
-      const bindings: Bound[] = [...(options?.bindings ?? [])];
+      const bindings: Array<Bound> = [...(options?.bindings ?? [])];
       const open = yield* serveBindings(bindings).pipe(Scope.provide(dependencyScope));
       const owner = yield* ownerLifecycle("Worker", scope);
       const { id, diagnostics } = owner;
@@ -108,8 +105,9 @@ export const spawn = <
         (worker) =>
           Effect.sync(() => {
             owner.stop("scope-closed");
-            if (!owner.exited)
+            if (!owner.exited) {
               worker.postMessage({ _tag: "Shutdown" } satisfies typeof ToWorker.Type);
+            }
           }).pipe(
             Effect.andThen(owner.exit),
             Effect.timeoutOrElse({
@@ -138,11 +136,15 @@ export const spawn = <
             Match.tag("Ready", () => owner.started()),
             Match.tag("Open", open),
             Match.tag("Diagnostics", (message) => {
-              for (const event of message.events) diagnostics?.emit(event);
-              if (message.dropped > 0)
+              for (const event of message.events) {
+                diagnostics?.emit(event);
+              }
+              if (message.dropped > 0) {
                 diagnostics?.emit({ _tag: "EventsDropped", ownerId: id, count: message.dropped });
-              if (!owner.exited)
+              }
+              if (!owner.exited) {
                 worker.postMessage({ _tag: "DiagnosticsAck" } satisfies typeof ToWorker.Type);
+              }
             }),
             Match.tag("Failed", (failure) => {
               owner.fail(
@@ -156,12 +158,12 @@ export const spawn = <
             }),
             Match.exhaustive,
           );
-        } catch (cause) {
+        } catch (error) {
           owner.fail(
             new SewedError({
               code: "Protocol",
               message: "Invalid worker control message",
-              cause,
+              cause: error,
             }),
             "protocol-error",
           );
@@ -176,8 +178,9 @@ export const spawn = <
           Effect.try({
             try: () => {
               owner.stop("shutdown");
-              if (!owner.exited)
+              if (!owner.exited) {
                 worker.postMessage({ _tag: "Shutdown" } satisfies typeof ToWorker.Type);
+              }
             },
             catch: (cause) =>
               new SewedError({ code: "Native", message: "Could not shut down worker", cause }),
@@ -201,8 +204,9 @@ export const spawn = <
         entry.protocol,
         {
           connect: connectPort((port) => {
-            if (owner.exited)
+            if (owner.exited) {
               throw new SewedError({ code: "Closed", message: "Worker owner has exited" });
+            }
             worker.postMessage({ _tag: "Connect", port } satisfies typeof ToWorker.Type, [port]);
           }),
         },

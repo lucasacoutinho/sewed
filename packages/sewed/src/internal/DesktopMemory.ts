@@ -1,61 +1,61 @@
 import { resolve } from "node:path";
 import { Deferred, Effect, Layer, Schema, Scope, Stream, SubscriptionRef } from "effect";
-import * as Application from "../Application.ts";
-import type * as Clipboard from "../Clipboard.ts";
-import type * as Cookie from "../Cookie.ts";
-import * as Decidables from "../Decidables.ts";
-import * as Dialog from "../Dialog.ts";
-import {
-  DesktopHost,
-  type DesktopDriver,
-  type DownloadEvent,
-  type MenuHandle,
-  type SessionHandle,
-  type TrayHandle,
-  type WindowHandle,
-  type WindowOptions,
+import { PathName, ExitCode } from "../Application.ts";
+import type { WindowEntry } from "../Application.ts";
+import type { Format, Content } from "../Clipboard.ts";
+import type { Cookie, Change } from "../Cookie.ts";
+import { App, Window } from "../Decidables.ts";
+import { OpenOptions, SaveOptions, MessageOptions } from "../Dialog.ts";
+import type { OpenResult, SaveResult, MessageResult } from "../Dialog.ts";
+import { DesktopHost } from "../DesktopHost.ts";
+import type {
+  DesktopDriver,
+  DownloadEvent,
+  MenuHandle,
+  SessionHandle,
+  TrayHandle,
+  WindowHandle,
+  WindowOptions,
 } from "../DesktopHost.ts";
-import * as DesktopBridge from "../DesktopBridge.ts";
-import type * as GlobalShortcut from "../GlobalShortcut.ts";
+import { make as desktopBridgeMake } from "../DesktopBridge.ts";
+import type { SessionBridge } from "../DesktopBridge.ts";
+import type { Accelerator } from "../GlobalShortcut.ts";
 import { generateInstanceId } from "../InstanceId.ts";
-import * as Menu from "../Menu.ts";
-import type * as NativeTheme from "../NativeTheme.ts";
-import type * as Notification from "../Notification.ts";
+import type { Selection } from "../Menu.ts";
+import type { State } from "../NativeTheme.ts";
+import type { Options, Event } from "../Notification.ts";
 import { MainContext, mainIdentity } from "../RuntimeContext.ts";
-import type * as Screen from "../Screen.ts";
+import type { Display } from "../Screen.ts";
 import { partitionKey } from "../SessionPartition.ts";
 import { SewedError } from "../SewedError.ts";
-import type * as Shell from "../Shell.ts";
-import type * as Tray from "../Tray.ts";
-import type * as WindowControls from "../WindowControls.ts";
-import * as AppRuntime from "./AppRuntime.ts";
-import * as BindingContract from "./BindingContract.ts";
-import * as CloseGate from "./CloseGate.ts";
-import * as Registry from "./DecisionRegistry.ts";
+import type { OpenResult as ShellOpenResult } from "../Shell.ts";
+import type { Event as TrayEvent } from "../Tray.ts";
+import type { State as WindowControlsState } from "../WindowControls.ts";
+import { make as appRuntimeMake } from "./AppRuntime.ts";
+import { validate } from "./BindingContract.ts";
+import { make as closeGateMake } from "./CloseGate.ts";
+import { decide as registryDecide, make as registryMake } from "./DecisionRegistry.ts";
 import { assetUrl, rendererOverride } from "./DesktopPaths.ts";
-import * as Observers from "./Observers.ts";
-import {
-  makeUpdaterHandle,
-  validateUpdaterFeed,
-  type UpdaterBackendEvent,
-} from "./UpdaterRuntime.ts";
+import { make as observersMake } from "./Observers.ts";
+import { makeUpdaterHandle, validateUpdaterFeed } from "./UpdaterRuntime.ts";
+import type { UpdaterBackendEvent } from "./UpdaterRuntime.ts";
 
-const decodeOpenOptions = Schema.decodeUnknownSync(Dialog.OpenOptions);
-const decodeSaveOptions = Schema.decodeUnknownSync(Dialog.SaveOptions);
-const decodeMessageOptions = Schema.decodeUnknownSync(Dialog.MessageOptions);
-const decodePathName = Schema.decodeUnknownSync(Application.PathName);
-const decodeExitCode = Schema.decodeUnknownSync(Application.ExitCode);
+const decodeOpenOptions = Schema.decodeUnknownSync(OpenOptions);
+const decodeSaveOptions = Schema.decodeUnknownSync(SaveOptions);
+const decodeMessageOptions = Schema.decodeUnknownSync(MessageOptions);
+const decodePathName = Schema.decodeUnknownSync(PathName);
+const decodeExitCode = Schema.decodeUnknownSync(ExitCode);
 
 export interface MemoryDesktopOptions {
   readonly appName?: string;
   readonly appVersion?: string;
-  readonly paths?: Partial<Record<Application.PathName, string>>;
+  readonly paths?: Partial<Record<PathName, string>>;
   readonly renderers?: Readonly<Record<string, URL | string>>;
   readonly assetsDir?: string;
-  readonly openDialogResult?: Dialog.OpenResult;
-  readonly saveDialogResult?: Dialog.SaveResult;
-  readonly messageDialogResult?: Dialog.MessageResult;
-  readonly display?: Screen.Display;
+  readonly openDialogResult?: OpenResult;
+  readonly saveDialogResult?: SaveResult;
+  readonly messageDialogResult?: MessageResult;
+  readonly display?: Display;
   readonly darkColors?: boolean;
   readonly updaterSupported?: boolean;
   readonly updaterUnsupportedReason?: string;
@@ -69,7 +69,7 @@ const minimalPng = Uint8Array.from([
   0x42, 0x60, 0x82,
 ]);
 
-const defaultDisplay: Screen.Display = {
+const defaultDisplay: Display = {
   id: 1,
   label: "Memory Display",
   bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -79,29 +79,77 @@ const defaultDisplay: Screen.Display = {
   internal: true,
 };
 
+const menuClosedError = () => new SewedError({ code: "Closed", message: "Menu owner is closed" });
+
+const makeMenuHandle = <O extends { readonly items: ReadonlyArray<unknown> }>(
+  initial: O,
+  onRelease: () => void,
+): Effect.Effect<MenuHandle<O>, SewedError, Scope.Scope> =>
+  Effect.gen(function* () {
+    let currentOptions: O | undefined = initial;
+    const selections = observersMake<Selection>("Memory menu selections");
+    const visibility = observersMake<"will-show" | "will-close">("Memory menu visibility");
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        currentOptions = undefined;
+        selections.finish();
+        visibility.finish();
+        onRelease();
+      }),
+    );
+    return {
+      replace: (next) =>
+        Effect.suspend(() => {
+          if (currentOptions === undefined) {
+            return Effect.fail(menuClosedError());
+          }
+          currentOptions = next;
+          return Effect.void;
+        }),
+      selections: selections.stream,
+      item: (id) =>
+        Effect.suspend(() => {
+          if (currentOptions === undefined) {
+            return Effect.fail(menuClosedError());
+          }
+          return Effect.fail(
+            new SewedError({
+              code: "Protocol",
+              message: `Menu item ${id} not found in memory menu (${currentOptions.items.length} roots)`,
+            }),
+          );
+        }),
+      update: () =>
+        Effect.suspend(() =>
+          currentOptions === undefined ? Effect.fail(menuClosedError()) : Effect.void,
+        ),
+      visibility: visibility.stream,
+    };
+  });
+
 /**
  * Complete in-memory `DesktopDriver` for testing portable `@sewed/core/desktop` programs in Node
  * or Bun without starting Electron or Electrobun.
  */
 export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
   const quitDeferred = Deferred.makeUnsafe<number | undefined>();
-  const appOwner = AppRuntime.make((code) =>
+  const appOwner = appRuntimeMake((code) =>
     Deferred.doneUnsafe(quitDeferred, Effect.succeed(code)),
   );
-  const willQuitObservers = Observers.make<void>("Memory will-quit");
-  const activationObservers = Observers.make<{ readonly hasVisibleWindows: boolean }>(
+  const willQuitObservers = observersMake<void>("Memory will-quit");
+  const activationObservers = observersMake<{ readonly hasVisibleWindows: boolean }>(
     "Memory activations",
   );
-  const createdObservers = Observers.make<Application.WindowEntry>("Memory windows created");
+  const createdObservers = observersMake<WindowEntry>("Memory windows created");
   const liveWindows = new Map<string, WindowHandle>();
   const windowNativeIds = new Map<string, number>();
   let nextNativeId = 1;
-  const windowStates = new Map<string, WindowControls.State>();
-  const windowBridges = new Map<string, DesktopBridge.SessionBridge>();
-  const shortcuts = new Map<string, ReturnType<typeof Observers.make<void>>>();
-  const clipboardStore = new Map<Clipboard.Format, Clipboard.Content>();
+  const windowStates = new Map<string, WindowControlsState>();
+  const windowBridges = new Map<string, SessionBridge>();
+  const shortcuts = new Map<string, ReturnType<typeof observersMake<void>>>();
+  const clipboardStore = new Map<Format, Content>();
   const sessions = new Map<string, SessionHandle>();
-  let themeState: NativeTheme.State = {
+  let themeState: State = {
     source: "system",
     shouldUseDarkColors: options.darkColors ?? true,
     shouldUseHighContrastColors: false,
@@ -110,7 +158,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
     prefersReducedTransparency: false,
   };
   const themeRef = Effect.runSync(SubscriptionRef.make(themeState));
-  const setNativeThemeState = (patch: Partial<NativeTheme.State>) => {
+  const setNativeThemeState = (patch: Partial<State>) => {
     themeState = { ...themeState, ...patch };
     Effect.runSync(SubscriptionRef.set(themeRef, themeState));
   };
@@ -126,7 +174,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
       }
     | undefined;
   let nextUpdaterDownload:
-    | { readonly percentSteps?: readonly number[]; readonly error?: string }
+    | { readonly percentSteps?: ReadonlyArray<number>; readonly error?: string }
     | undefined;
   let updaterCheckCalls = 0;
   let updaterDownloadCalls = 0;
@@ -139,61 +187,20 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
     | { readonly kind: "trashItem"; readonly path: string }
     | { readonly kind: "beep" }
   > = [];
-  const notifications: Notification.Options[] = [];
+  const notifications: Array<Options> = [];
   let focusedId: string | undefined;
   let dockBadge = "";
   let dockProgress: number | null = null;
   let dockVisible = true;
   let appMenuInstalled = false;
 
-  const makeMenuHandle = <O extends { readonly items: readonly unknown[] }>(
-    initial: O,
-    onRelease: () => void,
-  ): Effect.Effect<MenuHandle<O>, SewedError, Scope.Scope> =>
-    Effect.gen(function* () {
-      let currentOptions: O | undefined = initial;
-      const selections = Observers.make<Menu.Selection>("Memory menu selections");
-      const visibility = Observers.make<"will-show" | "will-close">("Memory menu visibility");
-      const closedError = () => new SewedError({ code: "Closed", message: "Menu owner is closed" });
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          currentOptions = undefined;
-          selections.finish();
-          visibility.finish();
-          onRelease();
-        }),
-      );
-      return {
-        replace: (next) =>
-          Effect.suspend(() => {
-            if (currentOptions === undefined) return Effect.fail(closedError());
-            currentOptions = next;
-            return Effect.void;
-          }),
-        selections: selections.stream,
-        item: (id) =>
-          Effect.suspend(() => {
-            if (currentOptions === undefined) return Effect.fail(closedError());
-            return Effect.fail(
-              new SewedError({
-                code: "Protocol",
-                message: `Menu item ${id} not found in memory menu (${currentOptions.items.length} roots)`,
-              }),
-            );
-          }),
-        update: () =>
-          Effect.suspend(() =>
-            currentOptions === undefined ? Effect.fail(closedError()) : Effect.void,
-          ),
-        visibility: visibility.stream,
-      };
-    });
-
   const makeSession = (key: string): SessionHandle => {
     const existing = sessions.get(key);
-    if (existing !== undefined) return existing;
-    const cookies: Cookie.Cookie[] = [];
-    const changes = Observers.make<Cookie.Change>("Memory cookies");
+    if (existing !== undefined) {
+      return existing;
+    }
+    const cookies: Array<Cookie> = [];
+    const changes = observersMake<Change>("Memory cookies");
     const handle: SessionHandle = {
       partition: key,
       cookies: {
@@ -202,10 +209,18 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
             MainContext,
             Effect.sync(() =>
               cookies.filter((cookie) => {
-                if (filter.name !== undefined && cookie.name !== filter.name) return false;
-                if (filter.domain !== undefined && cookie.domain !== filter.domain) return false;
-                if (filter.path !== undefined && cookie.path !== filter.path) return false;
-                if (filter.secure !== undefined && cookie.secure !== filter.secure) return false;
+                if (filter.name !== undefined && cookie.name !== filter.name) {
+                  return false;
+                }
+                if (filter.domain !== undefined && cookie.domain !== filter.domain) {
+                  return false;
+                }
+                if (filter.path !== undefined && cookie.path !== filter.path) {
+                  return false;
+                }
+                if (filter.secure !== undefined && cookie.secure !== filter.secure) {
+                  return false;
+                }
                 return true;
               }),
             ),
@@ -219,7 +234,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               const index = cookies.findIndex(
                 (entry) => entry.name === details.name && entry.domain === domain,
               );
-              const next: Cookie.Cookie = {
+              const next: Cookie = {
                 name: details.name,
                 value: details.value ?? "",
                 domain,
@@ -231,8 +246,11 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
                   ? { session: true }
                   : { expirationDate: details.expirationDate, session: false }),
               };
-              if (index >= 0) cookies[index] = next;
-              else cookies.push(next);
+              if (index >= 0) {
+                cookies[index] = next;
+              } else {
+                cookies.push(next);
+              }
               changes.publish({ cookie: next, cause: "explicit", removed: false });
             }),
           ),
@@ -246,8 +264,9 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               );
               if (index >= 0) {
                 const [removed] = cookies.splice(index, 1);
-                if (removed !== undefined)
+                if (removed !== undefined) {
                   changes.publish({ cookie: removed, cause: "explicit", removed: true });
+                }
               }
             }),
           ),
@@ -258,16 +277,21 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
         Effect.andThen(
           MainContext,
           Effect.sync(() => {
-            if (clearOptions.kind === "session" && clearOptions.storages.includes("cookies"))
+            if (clearOptions.kind === "session" && clearOptions.storages.includes("cookies")) {
               cookies.length = 0;
+            }
           }),
         ),
       clearData: (clearOptions) =>
         Effect.andThen(
           MainContext,
           Effect.sync(() => {
-            if (clearOptions?.dataTypes === undefined || clearOptions.dataTypes.includes("cookies"))
+            if (
+              clearOptions?.dataTypes === undefined ||
+              clearOptions.dataTypes.includes("cookies")
+            ) {
               cookies.length = 0;
+            }
           }),
         ),
     };
@@ -314,7 +338,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
       ),
   });
 
-  const windowEntry = (id: string): Application.WindowEntry => {
+  const windowEntry = (id: string): WindowEntry => {
     const state = windowStates.get(id);
     return {
       id,
@@ -360,7 +384,9 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
           Effect.try({
             try: () => {
               const configured = rendererOverride(name, options.renderers);
-              if (configured !== undefined) return configured;
+              if (configured !== undefined) {
+                return configured;
+              }
               return new URL(
                 name === "main"
                   ? "memory://renderer/index.html"
@@ -402,11 +428,12 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               catch: (cause) =>
                 new SewedError({ code: "Protocol", message: "Invalid exit code", cause }),
             });
-            if (!appOwner.exit(valid))
+            if (!appOwner.exit(valid)) {
               return yield* new SewedError({
                 code: "Closed",
                 message: "The application is already exiting",
               });
+            }
             return yield* Effect.never;
           }),
         ),
@@ -416,11 +443,12 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
       menu: (menuOptions) =>
         Effect.gen(function* () {
           yield* MainContext;
-          if (appMenuInstalled)
+          if (appMenuInstalled) {
             return yield* new SewedError({
               code: "Limit",
               message: "An application menu is already installed",
             });
+          }
           appMenuInstalled = true;
           return yield* makeMenuHandle(menuOptions, () => {
             appMenuInstalled = false;
@@ -468,7 +496,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
       decide: (decidable, decider) =>
         Effect.andThen(
           MainContext,
-          Registry.decide(appOwner.registry, { isClosed: appOwner.isClosed })(decidable, decider),
+          registryDecide(appOwner.registry, { isClosed: appOwner.isClosed })(decidable, decider),
         ),
       windows: Effect.andThen(
         MainContext,
@@ -492,28 +520,28 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
           yield* MainContext;
           const id = yield* generateInstanceId();
           const lifetime = yield* Scope.fork(yield* Effect.scope);
-          const bridge = yield* DesktopBridge.make({ surfaceId: id }).pipe(Scope.provide(lifetime));
+          const bridge = yield* desktopBridgeMake({ surfaceId: id }).pipe(Scope.provide(lifetime));
           windowBridges.set(id, bridge);
           const closed = yield* Deferred.make<void>();
           let isClosed = false;
           let currentUrl = "about:blank";
           let currentZoom = 1;
           let currentMuted = false;
-          const stateObservers = Observers.make<WindowControls.State>("Memory window state");
-          const zoomObservers = Observers.make<{ readonly factor: number }>("Memory zoom");
-          const audioObservers = Observers.make<{
+          const stateObservers = observersMake<WindowControlsState>("Memory window state");
+          const zoomObservers = observersMake<{ readonly factor: number }>("Memory zoom");
+          const audioObservers = observersMake<{
             readonly audible: boolean;
             readonly muted: boolean;
           }>("Memory audio");
-          const historyObservers = Observers.make<{
+          const historyObservers = observersMake<{
             readonly index: number;
-            readonly entries: readonly { readonly url: string; readonly title: string }[];
+            readonly entries: ReadonlyArray<{ readonly url: string; readonly title: string }>;
             readonly canGoBack: boolean;
             readonly canGoForward: boolean;
           }>("Memory history");
-          const downloadObservers = Observers.make<DownloadEvent>("Memory downloads");
-          const windowRegistry = Registry.make({ owner: "window" as const });
-          const contentsRegistry = Registry.make({ owner: "contents" as const });
+          const downloadObservers = observersMake<DownloadEvent>("Memory downloads");
+          const windowRegistry = registryMake({ owner: "window" as const });
+          const contentsRegistry = registryMake({ owner: "contents" as const });
 
           const bounds = {
             x: winOptions.x ?? 0,
@@ -521,7 +549,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
             width: winOptions.width ?? 800,
             height: winOptions.height ?? 600,
           };
-          let state: WindowControls.State = {
+          let state: WindowControlsState = {
             bounds,
             normalBounds: bounds,
             contentBounds: bounds,
@@ -545,14 +573,20 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
           };
           windowStates.set(id, state);
           windowNativeIds.set(id, nextNativeId++);
-          if (state.focused) focusedId = id;
+          if (state.focused) {
+            focusedId = id;
+          }
 
           const finishClose = () => {
-            if (isClosed) return;
+            if (isClosed) {
+              return;
+            }
             isClosed = true;
             liveWindows.delete(id);
             windowBridges.delete(id);
-            if (focusedId === id) focusedId = undefined;
+            if (focusedId === id) {
+              focusedId = undefined;
+            }
             Deferred.doneUnsafe(closed, Effect.void);
             stateObservers.finish();
             zoomObservers.finish();
@@ -561,19 +595,19 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
             downloadObservers.finish();
             if (
               liveWindows.size === 0 &&
-              appOwner.registry.resolveSync(Decidables.App.LastWindowClosed, {}) === "quit"
+              appOwner.registry.resolveSync(App.LastWindowClosed, {}) === "quit"
             ) {
               appOwner.gate.request();
             }
           };
 
-          const closeGate = CloseGate.make(
+          const closeGate = closeGateMake(
             () => {
               finishClose();
               return true;
             },
             windowRegistry,
-            Decidables.Window.Close,
+            Window.Close,
             { windowId: id },
             "allow",
           );
@@ -595,7 +629,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               ),
             );
 
-          const updateState = (patch: Partial<WindowControls.State>) =>
+          const updateState = (patch: Partial<WindowControlsState>) =>
             ensureOpen(() => {
               state = { ...state, ...patch };
               windowStates.set(id, state);
@@ -660,16 +694,17 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
             decide: (decidable, decider) =>
               Effect.andThen(
                 MainContext,
-                Registry.decide(windowRegistry, { isClosed: () => isClosed })(decidable, decider),
+                registryDecide(windowRegistry, { isClosed: () => isClosed })(decidable, decider),
               ),
             webContents: {
               load: (entry, loadOptions) =>
                 Effect.gen(function* () {
                   yield* MainContext;
-                  if (isClosed)
+                  if (isClosed) {
                     return yield* new SewedError({ code: "Closed", message: "Window is closed" });
+                  }
                   const bindings = loadOptions?.bindings ?? [];
-                  yield* BindingContract.validate(
+                  yield* validate(
                     entry.bindings.map((binding) => binding.key),
                     bindings.map((binding) => binding.slot.key),
                     "Window bindings do not match the renderer entry",
@@ -691,7 +726,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               decide: (decidable, decider) =>
                 Effect.andThen(
                   MainContext,
-                  Registry.decide(contentsRegistry, { isClosed: () => isClosed })(
+                  registryDecide(contentsRegistry, { isClosed: () => isClosed })(
                     decidable,
                     decider,
                   ),
@@ -767,9 +802,9 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
       make: (trayOptions) =>
         Effect.gen(function* () {
           yield* MainContext;
-          const events = Observers.make<Tray.Event>("Memory tray");
+          const events = observersMake<TrayEvent>("Memory tray");
           let visible = true;
-          yield* Effect.addFinalizer(() => Effect.sync(events.finish));
+          yield* Effect.addFinalizer(() => Effect.sync(() => events.finish()));
           const ensure = <A>(run: () => A) =>
             Effect.andThen(
               MainContext,
@@ -814,15 +849,16 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
       changes: Stream.empty,
     },
     globalShortcut: {
-      register: (accelerator: GlobalShortcut.Accelerator) =>
+      register: (accelerator: Accelerator) =>
         Effect.gen(function* () {
           yield* MainContext;
-          if (shortcuts.has(accelerator))
+          if (shortcuts.has(accelerator)) {
             return yield* new SewedError({
               code: "Native",
               message: "Global shortcut is already registered",
             });
-          const observer = Observers.make<void>("Memory shortcut");
+          }
+          const observer = observersMake<void>("Memory shortcut");
           shortcuts.set(accelerator, observer);
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
@@ -874,7 +910,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
       openPath: (target) =>
         Effect.andThen(
           MainContext,
-          Effect.sync((): Shell.OpenResult => {
+          Effect.sync((): ShellOpenResult => {
             shellCalls.push({ kind: "openPath", path: target });
             return { opened: true, message: "" };
           }),
@@ -902,16 +938,13 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
     },
     notification: {
       supported: Effect.andThen(MainContext, Effect.succeed(true)),
-      show: (notificationOptions): Stream.Stream<Notification.Event, SewedError, MainContext> =>
+      show: (notificationOptions): Stream.Stream<Event, SewedError, MainContext> =>
         Stream.unwrap(
           Effect.andThen(
             MainContext,
-            Effect.sync((): Stream.Stream<Notification.Event, SewedError> => {
+            Effect.sync((): Stream.Stream<Event, SewedError> => {
               notifications.push(notificationOptions);
-              return Stream.fromIterable<Notification.Event>([
-                { kind: "shown" },
-                { kind: "closed" },
-              ]);
+              return Stream.fromIterable<Event>([{ kind: "shown" }, { kind: "closed" }]);
             }),
           ),
         ),
@@ -951,7 +984,7 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
               currentVersion: updaterOptions.currentVersion ?? options.appVersion ?? "0.0.0",
               supported: updaterSupported,
               ...(updaterUnsupportedReason === undefined
-                ? {}
+                ? null
                 : { unsupportedReason: updaterUnsupportedReason }),
               subscribe: (emit) => {
                 updaterEmitters.add(emit);
@@ -974,8 +1007,8 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
                 pendingNotes = plan.releaseNotes;
                 emit({
                   kind: "available",
-                  ...(plan.version === undefined ? {} : { version: plan.version }),
-                  ...(plan.releaseNotes === undefined ? {} : { releaseNotes: plan.releaseNotes }),
+                  ...(plan.version === undefined ? null : { version: plan.version }),
+                  ...(plan.releaseNotes === undefined ? null : { releaseNotes: plan.releaseNotes }),
                 });
                 return { available: true, startedDownload: false };
               },
@@ -991,8 +1024,8 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
                 }
                 emit({
                   kind: "downloaded",
-                  ...(pendingVersion === undefined ? {} : { version: pendingVersion }),
-                  ...(pendingNotes === undefined ? {} : { releaseNotes: pendingNotes }),
+                  ...(pendingVersion === undefined ? null : { version: pendingVersion }),
+                  ...(pendingNotes === undefined ? null : { releaseNotes: pendingNotes }),
                 });
               },
               install: () => {
@@ -1069,12 +1102,16 @@ export const makeDesktop = (options: MemoryDesktopOptions = {}) => {
         nextUpdaterCheck = plan;
       },
       setNextDownload: (
-        plan: { readonly percentSteps?: readonly number[]; readonly error?: string } | undefined,
+        plan:
+          | { readonly percentSteps?: ReadonlyArray<number>; readonly error?: string }
+          | undefined,
       ) => {
         nextUpdaterDownload = plan;
       },
       emit: (event: UpdaterBackendEvent) => {
-        for (const listener of updaterEmitters) listener(event);
+        for (const listener of updaterEmitters) {
+          listener(event);
+        }
       },
     },
   };

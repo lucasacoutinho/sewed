@@ -1,19 +1,20 @@
 import type { Readable, Writable } from "node:stream";
 import {
-  type Array as Arr,
   Cause,
+  Context,
   Deferred,
   Effect,
   Fiber,
   Layer,
   PlatformError,
   Queue,
-  type Scope,
   Sink,
   Stdio,
   Stream,
 } from "effect";
-import { type McpProtocol, type McpSchema, McpServer } from "effect/ai";
+import type { Array as Arr, Scope } from "effect";
+import { McpServer } from "effect/ai";
+import type { McpProtocol, McpSchema } from "effect/ai";
 import { SewedError } from "@sewed/core";
 import { readDiscovery } from "./Discovery.ts";
 import { defaultProtocols } from "./Http.ts";
@@ -75,37 +76,32 @@ const writableSink = (
 };
 
 const readableStream = (stream: Readable): Stream.Stream<Uint8Array, PlatformError.PlatformError> =>
-  Stream.callback<Uint8Array, PlatformError.PlatformError>((queue) =>
-    Effect.acquireRelease(
+  Stream.callback<Uint8Array, PlatformError.PlatformError>((queue) => {
+    const onData = (chunk: Buffer | Uint8Array | string) => {
+      const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      Queue.offerUnsafe(queue, bytes);
+    };
+    const onEnd = () => {
+      Queue.endUnsafe(queue);
+    };
+    const onError = (error: Error) => {
+      Queue.failCauseUnsafe(queue, Cause.fail(toPlatformError("stdin", error)));
+    };
+    return Effect.acquireRelease(
       Effect.sync(() => {
-        const onData = (chunk: Buffer | Uint8Array | string) => {
-          const bytes =
-            typeof chunk === "string"
-              ? Buffer.from(chunk, "utf8")
-              : chunk instanceof Uint8Array
-                ? chunk
-                : new Uint8Array(chunk);
-          Queue.offerUnsafe(queue, bytes);
-        };
-        const onEnd = () => {
-          Queue.endUnsafe(queue);
-        };
-        const onError = (error: Error) => {
-          Queue.failCauseUnsafe(queue, Cause.fail(toPlatformError("stdin", error)));
-        };
         stream.on("data", onData);
         stream.once("end", onEnd);
         stream.once("error", onError);
         return { onData, onEnd, onError };
       }),
-      ({ onData, onEnd, onError }) =>
+      ({ onData: dataHandler, onEnd: endHandler, onError: errorHandler }) =>
         Effect.sync(() => {
-          stream.off("data", onData);
-          stream.off("end", onEnd);
-          stream.off("error", onError);
+          stream.off("data", dataHandler);
+          stream.off("end", endHandler);
+          stream.off("error", errorHandler);
         }),
-    ),
-  );
+    );
+  });
 
 /** Creates an Effect `Stdio` layer backed by Node streams (defaulting to `process.stdin`/`stdout`). */
 export const nodeStdio = (options: NodeStdioOptions = {}): Layer.Layer<Stdio.Stdio> => {
@@ -155,18 +151,28 @@ export const stdio = <RA = never, RE = never, RR = never>(
 ): Effect.Effect<
   StdioHandle,
   Cause.IllegalArgumentError | RE,
-  Scope.Scope | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
+  | Scope.Scope
+  | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
+  | McpServer.McpRequest.From<
+      "Requires",
+      Exclude<
+        McpServer.McpRequest.Only<"Requires", RR>,
+        McpServer.ProvidedServices<Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>>
+      >
+    >
 > =>
   Effect.gen(function* () {
+    const protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter> =
+      options.protocols ?? defaultProtocols;
     const layer = McpServer.layerStdio({
       name: options.name,
       version: options.version,
-      ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
-      ...(options.description === undefined ? {} : { description: options.description }),
-      ...(options.websiteUrl === undefined ? {} : { websiteUrl: options.websiteUrl }),
-      ...(options.icons === undefined ? {} : { icons: options.icons }),
-      protocols: options.protocols ?? defaultProtocols,
-      ...(options.registrations === undefined ? {} : { registrations: options.registrations }),
+      ...(options.instructions === undefined ? null : { instructions: options.instructions }),
+      ...(options.description === undefined ? null : { description: options.description }),
+      ...(options.websiteUrl === undefined ? null : { websiteUrl: options.websiteUrl }),
+      ...(options.icons === undefined ? null : { icons: options.icons }),
+      protocols,
+      ...(options.registrations === undefined ? null : { registrations: options.registrations }),
     }).pipe(Layer.provide(nodeStdio(options.stdio)));
 
     const started = yield* Deferred.make<
@@ -180,9 +186,7 @@ export const stdio = <RA = never, RE = never, RR = never>(
       Effect.scoped(
         Effect.gen(function* () {
           const ctx = yield* Layer.build(layer);
-          const server = ctx.mapUnsafe.get(
-            McpServer.McpServer.key,
-          ) as McpServer.McpServer["Service"];
+          const server = Context.get(ctx, McpServer.McpServer);
           yield* Deferred.succeed(started, server);
           return yield* Effect.never;
         }),
@@ -193,12 +197,8 @@ export const stdio = <RA = never, RE = never, RR = never>(
     return {
       server,
       awaitClose: Fiber.await(fiber).pipe(Effect.asVoid),
-    };
-  }) as Effect.Effect<
-    StdioHandle,
-    Cause.IllegalArgumentError | RE,
-    Scope.Scope | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
-  >;
+    } satisfies StdioHandle;
+  });
 
 export type BridgeTarget =
   | { readonly discoveryPath: string }
@@ -216,8 +216,11 @@ const writeLine = (output: Writable, line: string): Promise<void> =>
   new Promise((resolve, reject) => {
     const payload = line.endsWith("\n") ? line : `${line}\n`;
     const ok = output.write(payload, (err) => {
-      if (err !== null && err !== undefined) reject(err);
-      else if (ok) resolve();
+      if (err !== null && err !== undefined) {
+        reject(err);
+      } else if (ok) {
+        resolve();
+      }
     });
     if (!ok) {
       output.once("drain", () => resolve());
@@ -226,14 +229,18 @@ const writeLine = (output: Writable, line: string): Promise<void> =>
   });
 
 const forwardSseResponse = async (response: Response, output: Writable): Promise<void> => {
-  if (response.body === null) return;
+  if (response.body === null) {
+    return;
+  }
   const decoder = new TextDecoder();
   const reader = response.body.getReader();
   let buffer = "";
-  let dataLines: string[] = [];
+  let dataLines: Array<string> = [];
 
   const flushEvent = async (): Promise<void> => {
-    if (dataLines.length === 0) return;
+    if (dataLines.length === 0) {
+      return;
+    }
     const payload = dataLines.join("\n").trim();
     dataLines = [];
     if (payload.length > 0) {
@@ -243,11 +250,15 @@ const forwardSseResponse = async (response: Response, output: Writable): Promise
 
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      break;
+    }
     buffer += decoder.decode(value, { stream: true });
     for (;;) {
       const nl = buffer.indexOf("\n");
-      if (nl === -1) break;
+      if (nl === -1) {
+        break;
+      }
       const line = buffer.slice(0, nl).replace(/\r$/, "");
       buffer = buffer.slice(nl + 1);
       if (line === "") {
@@ -272,13 +283,15 @@ const writeJsonRpcBridgeError = async (
   id: unknown,
   message: string,
 ): Promise<void> => {
-  if (id === undefined) return;
+  if (id === undefined) {
+    return;
+  }
   await writeLine(
     output,
     JSON.stringify({
       jsonrpc: "2.0",
       id,
-      error: { code: -32000, message },
+      error: { code: -32_000, message },
     }),
   );
 };
@@ -309,7 +322,9 @@ export const bridge = (options: BridgeOptions): Effect.Effect<void, SewedError> 
 
         const handleLine = async (rawLine: string): Promise<void> => {
           const trimmed = rawLine.trim();
-          if (trimmed.length === 0) return;
+          if (trimmed.length === 0) {
+            return;
+          }
 
           let parsed: unknown;
           try {
@@ -320,7 +335,7 @@ export const bridge = (options: BridgeOptions): Effect.Effect<void, SewedError> 
               JSON.stringify({
                 jsonrpc: "2.0",
                 id: null,
-                error: { code: -32700, message: "Parse error" },
+                error: { code: -32_700, message: "Parse error" },
               }),
             );
             return;
@@ -350,11 +365,11 @@ export const bridge = (options: BridgeOptions): Effect.Effect<void, SewedError> 
               headers,
               body: trimmed,
             });
-          } catch (cause) {
+          } catch (error) {
             await writeJsonRpcBridgeError(
               output,
               messageId,
-              cause instanceof Error ? cause.message : String(cause),
+              error instanceof Error ? error.message : String(error),
             );
             return;
           }
@@ -377,11 +392,15 @@ export const bridge = (options: BridgeOptions): Effect.Effect<void, SewedError> 
           const text = await response.text();
           if (text.trim().length > 0) {
             try {
-              const json = JSON.parse(text) as {
-                readonly result?: { readonly protocolVersion?: unknown };
-              };
+              const json: unknown = JSON.parse(text);
               if (
-                typeof json.result?.protocolVersion === "string" &&
+                typeof json === "object" &&
+                json !== null &&
+                "result" in json &&
+                typeof json.result === "object" &&
+                json.result !== null &&
+                "protocolVersion" in json.result &&
+                typeof json.result.protocolVersion === "string" &&
                 json.result.protocolVersion.length > 0
               ) {
                 protocolVersion = json.result.protocolVersion;
@@ -409,18 +428,20 @@ export const bridge = (options: BridgeOptions): Effect.Effect<void, SewedError> 
 
         let pending = Promise.resolve();
         let buffer = "";
+        const onData = (chunk: Buffer | Uint8Array | string) => {
+          buffer += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+          for (;;) {
+            const nl = buffer.indexOf("\n");
+            if (nl === -1) {
+              break;
+            }
+            const line = buffer.slice(0, nl);
+            buffer = buffer.slice(nl + 1);
+            pending = pending.then(() => handleLine(line));
+          }
+        };
 
         await new Promise<void>((resolve, reject) => {
-          const onData = (chunk: Buffer | Uint8Array | string) => {
-            buffer += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-            for (;;) {
-              const nl = buffer.indexOf("\n");
-              if (nl === -1) break;
-              const line = buffer.slice(0, nl);
-              buffer = buffer.slice(nl + 1);
-              pending = pending.then(() => handleLine(line));
-            }
-          };
           const onEnd = () => {
             if (buffer.trim().length > 0) {
               const tail = buffer;

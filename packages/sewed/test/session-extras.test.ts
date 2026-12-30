@@ -1,22 +1,23 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { describe, it, test } from "node:test";
-import type { Session as NativeSession } from "electron";
 import { Cause, Effect, Schema, Stream } from "effect";
 import { Certificate, Cookies as Cookie, Proxy, SewedError, WebRequest } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { Recorder, Cookies as TestingCookies } from "@sewed/core/testing";
 // This one test's decidable and registry must come from the same module instance as each other —
 // a registry keys its entries and hooks by decidable *identity*, and "@sewed/core"'s compiled Decidables
 // is a different module instance (and so a different object) than the source Decision.ts's
 // internal/Session.ts consults — so it imports Decidables, Decision, and internal/Session.ts from
 // ../src/ together, unlike this file's other tests, which stay on the public surface throughout.
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
+import { Session as DecidablesSession } from "../src/Decidables.ts";
+import { async as decisionAsync } from "../src/Decision.ts";
 import { MainContext, mainIdentity } from "../src/RuntimeContext.ts";
-import * as Session from "../src/internal/Session.ts";
+import { fromNative } from "../src/internal/Session.ts";
+import { sessionDouble } from "./electron-doubles.ts";
 
 const matches = (pattern: string, url: string) => WebRequest.compilePattern(pattern)(new URL(url));
 
-test("match patterns follow Chromium's scheme, host, port, and path rules", () => {
+void test("match patterns follow Chromium's scheme, host, port, and path rules", () => {
   assert.equal(matches("<all_urls>", "ftp://x/y"), true);
   assert.equal(matches("*://example.com/*", "https://example.com/"), true);
   assert.equal(matches("*://example.com/*", "ftp://example.com/"), false);
@@ -34,7 +35,7 @@ test("match patterns follow Chromium's scheme, host, port, and path rules", () =
   assert.throws(() => WebRequest.compilePattern("https://example.com"));
 });
 
-test("request filters and decisions validate at the boundary", () => {
+void test("request filters and decisions validate at the boundary", () => {
   const filter = Schema.decodeUnknownExit(WebRequest.Filter);
   assert.equal(filter({ urls: ["<all_urls>"] })._tag, "Success");
   assert.equal(filter({ urls: [] })._tag, "Failure");
@@ -45,7 +46,7 @@ test("request filters and decisions validate at the boundary", () => {
   assert.equal(decision({ kind: "rewrite" })._tag, "Failure");
 });
 
-test("request events carry their stage and the request fields", () => {
+void test("request events carry their stage and the request fields", () => {
   const decode = Schema.decodeUnknownExit(WebRequest.Event);
   const base = {
     id: 1,
@@ -64,7 +65,7 @@ test("request events carry their stage and the request fields", () => {
   assert.equal(decode({ ...base, stage: "started" })._tag, "Failure");
 });
 
-test("session policies keep their closed sets", () => {
+void test("session policies keep their closed sets", () => {
   const proxy = Schema.decodeUnknownExit(Proxy.Config);
   assert.equal(proxy({ mode: "direct" })._tag, "Success");
   assert.equal(proxy({ mode: "fixed_servers", proxyRules: "" })._tag, "Failure");
@@ -78,10 +79,8 @@ test("session policies keep their closed sets", () => {
   assert.deepEqual(tags, ["changes", "flush", "get", "remove", "set"]);
 });
 
-type DisplayMediaHandler = (
-  request: Record<string, unknown>,
-  callback: (streams: unknown) => void,
-) => void;
+type MediaRequest = Omit<Electron.DisplayMediaRequestHandlerHandlerRequest, "frame">;
+type DisplayMediaHandler = (request: MediaRequest, callback: (streams: unknown) => void) => void;
 
 /**
  * A structural session exposing only what `Session.fromNative` calls unconditionally at acquisition
@@ -91,7 +90,7 @@ type DisplayMediaHandler = (
  */
 const fakeDisplayMediaSession = () => {
   let handler: DisplayMediaHandler | undefined;
-  const structural = {
+  const structural = Object.assign(new EventEmitter(), {
     setPermissionCheckHandler: () => {},
     setPermissionRequestHandler: () => {},
     setDevicePermissionHandler: () => {},
@@ -99,13 +98,10 @@ const fakeDisplayMediaSession = () => {
     setDisplayMediaRequestHandler: (value: DisplayMediaHandler | null) => {
       handler = value ?? undefined;
     },
-    on: () => {},
-  };
+  });
   return {
-    // Test-only bridge: `internal/Session.ts` reads a native session's members structurally, and
-    // Electron's own `Session` class is not loadable in Node.
-    native: structural as unknown as NativeSession,
-    request: (overrides: Record<string, unknown> = {}) =>
+    native: sessionDouble(structural),
+    request: (overrides: Partial<MediaRequest> = {}) =>
       new Promise<unknown>((resolve) => {
         assert.ok(handler !== undefined, "no display media handler installed");
         handler(
@@ -122,16 +118,16 @@ const fakeDisplayMediaSession = () => {
   };
 };
 
-test("an opaque screen-share origin reaches a decider as null", async () => {
+void test("an opaque screen-share origin reaches a decider as null", async () => {
   const fake = fakeDisplayMediaSession();
-  const session = Session.fromNative(fake.native);
+  const session = fromNative(fake.native);
   const seen: { origin?: string | null } = {};
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* session.decide(
-          Decidables.Session.DisplayMedia,
-          Decision.async((event) => {
+          DecidablesSession.DisplayMedia,
+          decisionAsync((event) => {
             seen.origin = event.origin;
             return Effect.succeed({ kind: "deny" as const });
           }),
@@ -143,58 +139,64 @@ test("an opaque screen-share origin reaches a decider as null", async () => {
   assert.equal(seen.origin, null);
 });
 
-describe("Cookie capability", () => {
+// The memory Layer runs the same policy the native Layer carries, so these are the rules a
+// renderer reaching the served capability obeys too. Only the core differs: the native Layer
+// threads an acquired session, this one stands in for it.
+const useCookies = <A, E>(
+  rules: Cookie.Policy,
+  body: (cookies: (typeof Cookie.capability)["Service"]) => Effect.Effect<A, E, never>,
+) =>
+  Effect.runPromiseExit(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cookies = yield* Cookie.capability;
+        const value = yield* body(cookies);
+        const recorder = yield* Recorder;
+        return { value, calls: yield* recorder.calls };
+      }).pipe(Effect.provide(TestingCookies.memory(rules))),
+    ),
+  );
+
+void describe("Cookie capability", () => {
   const policy: Cookie.Policy = [{ kind: "origin", origin: "https://app.example" }];
 
-  // The memory Layer runs the same policy the native Layer carries, so these are the rules a
-  // renderer reaching the served capability obeys too. Only the core differs: the native Layer
-  // threads an acquired session, this one stands in for it.
-  const use = <A, E>(
-    rules: Cookie.Policy,
-    body: (cookies: (typeof Cookie.capability)["Service"]) => Effect.Effect<A, E, never>,
-  ) =>
-    Effect.runPromiseExit(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const cookies = yield* Cookie.capability;
-          const value = yield* body(cookies);
-          const recorder = yield* Testing.Recorder;
-          return { value, calls: yield* recorder.calls };
-        }).pipe(Effect.provide(Testing.Cookies.memory(rules))),
-      ),
-    );
-
-  it("reads cookies for a URL inside the policy", async () => {
-    const exit = await use(policy, (cookies) =>
+  void it("reads cookies for a URL inside the policy", async () => {
+    const exit = await useCookies(policy, (cookies) =>
       cookies.get({ filter: { url: "https://app.example/" } }),
     );
     assert.equal(exit._tag, "Success");
-    if (exit._tag !== "Success") return;
+    if (exit._tag !== "Success") {
+      return;
+    }
     assert.deepEqual(
       exit.value.value.map((cookie) => cookie.name),
       ["session"],
     );
   });
 
-  it("fails with Protocol for a URL outside the policy", async () => {
-    const exit = await use(policy, (cookies) =>
+  void it("fails with Protocol for a URL outside the policy", async () => {
+    const exit = await useCookies(policy, (cookies) =>
       Effect.flip(cookies.get({ filter: { url: "https://other.example/" } })),
     );
     assert.equal(exit._tag, "Success");
-    if (exit._tag !== "Success") return;
+    if (exit._tag !== "Success") {
+      return;
+    }
     assert.equal(exit.value.value.code, "Protocol");
     assert.equal(exit.value.value.message, "Cookie URL is outside the capability's policy");
   });
 
-  it("fails with Protocol for a filter that names no URL", async () => {
-    const exit = await use(policy, (cookies) => Effect.flip(cookies.get({ filter: {} })));
+  void it("fails with Protocol for a filter that names no URL", async () => {
+    const exit = await useCookies(policy, (cookies) => Effect.flip(cookies.get({ filter: {} })));
     assert.equal(exit._tag, "Success");
-    if (exit._tag !== "Success") return;
+    if (exit._tag !== "Success") {
+      return;
+    }
     assert.equal(exit.value.value.code, "Protocol");
   });
 
-  it("sets and removes inside the policy and denies outside it", async () => {
-    const allowed = await use(policy, (cookies) =>
+  void it("sets and removes inside the policy and denies outside it", async () => {
+    const allowed = await useCookies(policy, (cookies) =>
       Effect.gen(function* () {
         yield* cookies.set({
           details: { url: "https://app.example/", name: "session", value: "1" },
@@ -203,33 +205,37 @@ describe("Cookie capability", () => {
       }),
     );
     assert.equal(allowed._tag, "Success");
-    const denied = await use(policy, (cookies) =>
+    const denied = await useCookies(policy, (cookies) =>
       Effect.flip(
         cookies.set({ details: { url: "https://other.example/", name: "x", value: "y" } }),
       ),
     );
     assert.equal(denied._tag, "Success");
-    if (denied._tag !== "Success") return;
+    if (denied._tag !== "Success") {
+      return;
+    }
     assert.equal(denied.value.value.code, "Protocol");
   });
 
-  it("streams only changes whose cookie belongs to a policy origin", async () => {
-    const exit = await use(policy, (cookies) => Stream.runCollect(cookies.changes()));
+  void it("streams only changes whose cookie belongs to a policy origin", async () => {
+    const exit = await useCookies(policy, (cookies) => Stream.runCollect(cookies.changes()));
     assert.equal(exit._tag, "Success");
-    if (exit._tag !== "Success") return;
+    if (exit._tag !== "Success") {
+      return;
+    }
     assert.deepEqual(
       [...exit.value.value].map((change) => change.cookie.name),
       ["session"],
     );
   });
 
-  it("flushes without asking the policy", async () => {
-    const exit = await use(policy, (cookies) => cookies.flush());
+  void it("flushes without asking the policy", async () => {
+    const exit = await useCookies(policy, (cookies) => cookies.flush());
     assert.equal(exit._tag, "Success");
   });
 
-  it("records every call with its tag and payload, denials included", async () => {
-    const exit = await use(policy, (cookies) =>
+  void it("records every call with its tag and payload, denials included", async () => {
+    const exit = await useCookies(policy, (cookies) =>
       Effect.gen(function* () {
         yield* cookies.get({ filter: { url: "https://app.example/" } });
         yield* Effect.flip(cookies.get({ filter: { url: "https://other.example/" } }));
@@ -237,7 +243,9 @@ describe("Cookie capability", () => {
       }),
     );
     assert.equal(exit._tag, "Success");
-    if (exit._tag !== "Success") return;
+    if (exit._tag !== "Success") {
+      return;
+    }
     assert.deepEqual(exit.value.calls, [
       { tag: "get", payload: { filter: { url: "https://app.example/" } } },
       { tag: "get", payload: { filter: { url: "https://other.example/" } } },
@@ -245,15 +253,18 @@ describe("Cookie capability", () => {
     ]);
   });
 
-  it("refuses a policy outside the origin rules when the Layer is built", async () => {
-    const invalid = [
+  void it("refuses a policy outside the origin rules when the Layer is built", async () => {
+    const invalid: Cookie.Policy = [
+      // @ts-expect-error Cookie access is granted by origin and cannot target a document.
       { kind: "document", url: "https://app.example/page" },
-    ] as unknown as Cookie.Policy;
+    ];
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(Cookie.capability.pipe(Effect.provide(Testing.Cookies.memory(invalid)))),
+      Effect.scoped(Cookie.capability.pipe(Effect.provide(TestingCookies.memory(invalid)))),
     );
     assert.equal(exit._tag, "Failure");
-    if (exit._tag !== "Failure") return;
+    if (exit._tag !== "Failure") {
+      return;
+    }
     const error = Cause.squash(exit.cause);
     assert.ok(error instanceof SewedError, String(error));
     assert.equal(error.code, "Protocol");

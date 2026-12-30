@@ -1,6 +1,6 @@
 import { Match, Option, Tracer } from "effect";
 import type { DevToolsSchema } from "effect/devtools";
-import { Diagnostics } from "@sewed/core";
+import type { Diagnostics } from "@sewed/core";
 import type { Health, LeakWarning, MemorySummary, RuntimeStats, Span } from "./model.ts";
 
 type Observation = Diagnostics.Observation;
@@ -39,10 +39,12 @@ export const observeAttributes = (
     context: tracer.context,
     span(options) {
       const span = tracer.span(options);
-      const attribute = span.attribute;
+      const attribute = span.attribute.bind(span);
       span.attribute = function (key, value) {
-        attribute.call(this, key, value);
-        if (key.startsWith("sewed.")) send(snapshotOf(span));
+        attribute(key, value);
+        if (key.startsWith("sewed.")) {
+          send(snapshotOf(span));
+        }
       };
       return span;
     },
@@ -95,7 +97,7 @@ const placementFromAttributes = (
     runtime,
     runtimeId,
     threadId,
-    ...(processId === undefined ? {} : { processId }),
+    ...(processId === undefined ? null : { processId }),
   };
 };
 
@@ -117,15 +119,17 @@ const spanFromUpstream = (message: DevToolsSchema.Span): Span => {
     _tag: "TraceSpan",
     traceId: identifier(message.traceId),
     spanId: identifier(message.spanId),
-    ...(Option.isSome(message.parent) ? { parentId: identifier(message.parent.value.spanId) } : {}),
+    ...(Option.isSome(message.parent)
+      ? { parentId: identifier(message.parent.value.spanId) }
+      : null),
     name: label(message.name),
     startTime: timestamp(String(message.status.startTime)),
     ...(message.status._tag === "Ended"
       ? { endTime: timestamp(String(message.status.endTime)) }
-      : {}),
+      : null),
     outcome: statusOf(message),
-    ...(ownerId === undefined ? {} : { ownerId }),
-    ...(binding === undefined ? {} : { binding }),
+    ...(ownerId === undefined ? null : { ownerId }),
+    ...(binding === undefined ? null : { binding }),
     ...placement,
     events: [],
   };
@@ -141,23 +145,25 @@ const eventFromUpstream = (message: DevToolsSchema.SpanEvent): TraceEventObserva
 });
 
 const appendEvent = (
-  events: readonly Span["events"][number][],
+  events: ReadonlyArray<Span["events"][number]>,
   event: Span["events"][number],
-): { readonly events: readonly Span["events"][number][]; readonly dropped: number } => {
+): { readonly events: ReadonlyArray<Span["events"][number]>; readonly dropped: number } => {
   const next = [...events, event];
   const dropped = Math.max(0, next.length - maxEventsPerSpan);
   return { events: next.slice(-maxEventsPerSpan), dropped };
 };
 
-const percentile = (sorted: readonly number[], p: number): number => {
-  if (sorted.length === 0) return 0;
+const percentile = (sorted: ReadonlyArray<number>, p: number): number => {
+  if (sorted.length === 0) {
+    return 0;
+  }
   const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1));
   return sorted[index] ?? 0;
 };
 
 interface RuntimeHistory {
   placement: Diagnostics.Placement;
-  delays: number[];
+  delays: Array<number>;
   sampleCount: number;
   latestDelayMs: number;
   maxDelayMs: number;
@@ -195,14 +201,14 @@ export interface TraceStore {
   readonly sendUnsafe: (message: DevToolsSchema.Span | DevToolsSchema.SpanEvent) => void;
   readonly sendObservation: (observation: Observation) => void;
   readonly consume: (
-    records: readonly {
+    records: ReadonlyArray<{
       readonly sequence: number;
       readonly timestamp?: number;
       readonly event: Diagnostics.Event;
-    }[],
+    }>,
   ) => void;
   readonly snapshot: () => {
-    readonly spans: readonly Span[];
+    readonly spans: ReadonlyArray<Span>;
     readonly evictedSpans: number;
     readonly droppedTraceEvents: number;
   };
@@ -213,8 +219,14 @@ const placementOnly = (p: Diagnostics.Placement): Diagnostics.Placement => ({
   runtime: p.runtime,
   runtimeId: p.runtimeId,
   threadId: p.threadId,
-  ...(p.processId === undefined ? {} : { processId: p.processId }),
+  ...(p.processId === undefined ? null : { processId: p.processId }),
 });
+
+const requestKey = (event: {
+  readonly ownerId: string;
+  readonly clientId: number;
+  readonly requestId: string;
+}): string => JSON.stringify([event.ownerId, event.clientId, event.requestId]);
 
 export const traceStore = (capacity: number): TraceStore => {
   const spans = new Map<string, Span>();
@@ -222,7 +234,7 @@ export const traceStore = (capacity: number): TraceStore => {
   const runtimes = new Map<string, RuntimeSample>();
   const runtimeHistories = new Map<string, RuntimeHistory>();
   const memoryHistories = new Map<string, MemoryHistory>();
-  const blockingEvents: BlockingEvent[] = [];
+  const blockingEvents: Array<BlockingEvent> = [];
   const queues = new Map<string, QueueSample>();
   const activeRequests = new Map<string, ActiveRequestTiming>();
   let evictedSpans = 0;
@@ -235,12 +247,6 @@ export const traceStore = (capacity: number): TraceStore => {
   const queueKey = (sample: Pick<QueueSample, "runtimeId" | "queueId">): string =>
     JSON.stringify([sample.runtimeId, sample.queueId]);
 
-  const requestKey = (event: {
-    readonly ownerId: string;
-    readonly clientId: number;
-    readonly requestId: string;
-  }): string => JSON.stringify([event.ownerId, event.clientId, event.requestId]);
-
   const ensureHistory = (placement: Diagnostics.Placement): RuntimeHistory => {
     const existing = runtimeHistories.get(placement.runtimeId);
     if (existing !== undefined) {
@@ -249,7 +255,9 @@ export const traceStore = (capacity: number): TraceStore => {
     }
     if (runtimeHistories.size >= capacity) {
       const oldest = runtimeHistories.keys().next();
-      if (!oldest.done) runtimeHistories.delete(oldest.value);
+      if (!oldest.done) {
+        runtimeHistories.delete(oldest.value);
+      }
     }
     const created: RuntimeHistory = {
       placement: placementOnly(placement),
@@ -270,7 +278,9 @@ export const traceStore = (capacity: number): TraceStore => {
     pendingEvents.set(key, appended.events);
     while (pendingEvents.size > capacity) {
       const oldest = pendingEvents.keys().next();
-      if (oldest.done) break;
+      if (oldest.done) {
+        break;
+      }
       const events = pendingEvents.get(oldest.value);
       pendingEvents.delete(oldest.value);
       droppedEvents += events?.length ?? 0;
@@ -309,7 +319,9 @@ export const traceStore = (capacity: number): TraceStore => {
     spans.set(key, next);
     while (spans.size > capacity) {
       const oldest = spans.keys().next();
-      if (oldest.done) break;
+      if (oldest.done) {
+        break;
+      }
       const evicted = spans.get(oldest.value);
       spans.delete(oldest.value);
       evictedSpans++;
@@ -329,9 +341,13 @@ export const traceStore = (capacity: number): TraceStore => {
     const history = ensureHistory(sample);
     history.sampleCount++;
     history.latestDelayMs = sample.delayMs;
-    if (sample.delayMs > history.maxDelayMs) history.maxDelayMs = sample.delayMs;
+    if (sample.delayMs > history.maxDelayMs) {
+      history.maxDelayMs = sample.delayMs;
+    }
     history.delays.push(sample.delayMs);
-    if (history.delays.length > delayWindowSize) history.delays.shift();
+    if (history.delays.length > delayWindowSize) {
+      history.delays.shift();
+    }
   };
 
   const retainBlocking = (event: BlockingEvent) => {
@@ -342,7 +358,9 @@ export const traceStore = (capacity: number): TraceStore => {
     }
     const history = ensureHistory(event);
     history.blockingCount++;
-    if (event.durationMs > history.maxBlockingMs) history.maxBlockingMs = event.durationMs;
+    if (event.durationMs > history.maxBlockingMs) {
+      history.maxBlockingMs = event.durationMs;
+    }
   };
 
   const retainMemory = (sample: MemorySample) => {
@@ -351,8 +369,9 @@ export const traceStore = (capacity: number): TraceStore => {
       existing.placement = placementOnly(sample);
       existing.sampleCount++;
       existing.latestHeapUsedBytes = sample.heapUsedBytes;
-      if (sample.heapUsedBytes > existing.peakHeapUsedBytes)
+      if (sample.heapUsedBytes > existing.peakHeapUsedBytes) {
         existing.peakHeapUsedBytes = sample.heapUsedBytes;
+      }
       if (sample.rssBytes !== undefined) {
         existing.latestRssBytes = sample.rssBytes;
         existing.peakRssBytes =
@@ -405,17 +424,27 @@ export const traceStore = (capacity: number): TraceStore => {
     runtimes.delete(ownerId);
     runtimeHistories.delete(ownerId);
     memoryHistories.delete(ownerId);
-    for (const [key, sample] of queues)
-      if (sample.ownerId === ownerId || sample.runtimeId === ownerId) queues.delete(key);
-    for (const [key, req] of activeRequests)
-      if (req.ownerId === ownerId) activeRequests.delete(key);
+    for (const [key, sample] of queues) {
+      if (sample.ownerId === ownerId || sample.runtimeId === ownerId) {
+        queues.delete(key);
+      }
+    }
+    for (const [key, req] of activeRequests) {
+      if (req.ownerId === ownerId) {
+        activeRequests.delete(key);
+      }
+    }
   };
 
   const clearRuntime = (runtimeId: string) => {
     runtimes.delete(runtimeId);
     runtimeHistories.delete(runtimeId);
     memoryHistories.delete(runtimeId);
-    for (const [key, sample] of queues) if (sample.runtimeId === runtimeId) queues.delete(key);
+    for (const [key, sample] of queues) {
+      if (sample.runtimeId === runtimeId) {
+        queues.delete(key);
+      }
+    }
   };
 
   const sendObservation = (observation: Observation) => {
@@ -445,16 +474,19 @@ export const traceStore = (capacity: number): TraceStore => {
   };
 
   const consume = (
-    records: readonly {
+    records: ReadonlyArray<{
       readonly sequence: number;
       readonly timestamp?: number;
       readonly event: Diagnostics.Event;
-    }[],
+    }>,
   ) => {
     for (const record of records) {
-      if (record.sequence <= lastSequence) continue;
-      if (sequenceStarted && record.sequence > lastSequence + 1)
+      if (record.sequence <= lastSequence) {
+        continue;
+      }
+      if (sequenceStarted && record.sequence > lastSequence + 1) {
         sequenceGaps += record.sequence - lastSequence - 1;
+      }
       sequenceStarted = true;
       lastSequence = record.sequence;
       switch (record.event._tag) {
@@ -471,7 +503,9 @@ export const traceStore = (capacity: number): TraceStore => {
           const key = requestKey(record.event);
           if (activeRequests.size >= capacity) {
             const oldest = activeRequests.keys().next();
-            if (!oldest.done) activeRequests.delete(oldest.value);
+            if (!oldest.done) {
+              activeRequests.delete(oldest.value);
+            }
           }
           activeRequests.set(key, {
             ownerId: record.event.ownerId,
@@ -495,7 +529,7 @@ export const traceStore = (capacity: number): TraceStore => {
     }
   };
 
-  const buildRuntimeStats = (): readonly RuntimeStats[] =>
+  const buildRuntimeStats = (): ReadonlyArray<RuntimeStats> =>
     [...runtimeHistories.values()].map((h) => {
       const sorted = [...h.delays].sort((a, b) => a - b);
       return {
@@ -511,7 +545,7 @@ export const traceStore = (capacity: number): TraceStore => {
       };
     });
 
-  const buildMemorySummaries = (): readonly MemorySummary[] =>
+  const buildMemorySummaries = (): ReadonlyArray<MemorySummary> =>
     [...memoryHistories.values()].map((m) => ({
       ...m.placement,
       sampleCount: m.sampleCount,
@@ -519,27 +553,29 @@ export const traceStore = (capacity: number): TraceStore => {
       latestHeapUsedBytes: m.latestHeapUsedBytes,
       peakHeapUsedBytes: m.peakHeapUsedBytes,
       heapGrowthBytes: m.latestHeapUsedBytes - m.initialHeapUsedBytes,
-      ...(m.latestRssBytes === undefined ? {} : { latestRssBytes: m.latestRssBytes }),
-      ...(m.peakRssBytes === undefined ? {} : { peakRssBytes: m.peakRssBytes }),
+      ...(m.latestRssBytes === undefined ? null : { latestRssBytes: m.latestRssBytes }),
+      ...(m.peakRssBytes === undefined ? null : { peakRssBytes: m.peakRssBytes }),
       ...(m.latestArrayBuffersBytes === undefined
-        ? {}
+        ? null
         : { latestArrayBuffersBytes: m.latestArrayBuffersBytes }),
       ...(m.peakArrayBuffersBytes === undefined
-        ? {}
+        ? null
         : { peakArrayBuffersBytes: m.peakArrayBuffersBytes }),
     }));
 
   const detectLeaks = (
-    memorySummaries: readonly MemorySummary[],
+    memorySummaries: ReadonlyArray<MemorySummary>,
     options: HealthOptions,
-  ): readonly LeakWarning[] => {
-    const warnings: LeakWarning[] = [];
+  ): ReadonlyArray<LeakWarning> => {
+    const warnings: Array<LeakWarning> = [];
     const now = options.now ?? Date.now();
     const stuckMs = options.stuckRequestMs ?? defaultStuckRequestMs;
 
     const worstByRuntime = new Map<string, BlockingEvent>();
     for (const event of blockingEvents) {
-      if (event.runtime !== "renderer" && event.runtime !== "main") continue;
+      if (event.runtime !== "renderer" && event.runtime !== "main") {
+        continue;
+      }
       const existing = worstByRuntime.get(event.runtimeId);
       if (existing === undefined || event.durationMs > existing.durationMs) {
         worstByRuntime.set(event.runtimeId, event);
@@ -562,9 +598,9 @@ export const traceStore = (capacity: number): TraceStore => {
         recommendation: isRenderer
           ? "Move CPU-heavy logic off the renderer thread into a Worker.spawn or Utility.spawn owner."
           : "Move CPU-heavy logic off the main process into a Worker.spawn or Utility.spawn owner.",
-        ...(event.spanName === undefined ? {} : { spanName: event.spanName }),
-        ...(event.binding === undefined ? {} : { binding: event.binding }),
-        ...(event.scriptUrl === undefined ? {} : { scriptUrl: event.scriptUrl }),
+        ...(event.spanName === undefined ? null : { spanName: event.spanName }),
+        ...(event.binding === undefined ? null : { binding: event.binding }),
+        ...(event.scriptUrl === undefined ? null : { scriptUrl: event.scriptUrl }),
         durationMs: event.durationMs,
       });
     }

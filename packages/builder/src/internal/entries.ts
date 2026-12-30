@@ -25,8 +25,8 @@ export const normalizeEntryPath = (value: string, label: string): string => {
   return path;
 };
 
-export const collectEntryAssets = (entry: EntryConfig): readonly DeclaredEntryAsset[] => {
-  const assets: DeclaredEntryAsset[] = [];
+export const collectEntryAssets = (entry: EntryConfig): ReadonlyArray<DeclaredEntryAsset> => {
+  const assets: Array<DeclaredEntryAsset> = [];
   const outputs = new Set<string>();
   for (const [kind, entries] of [
     ["worker", entry.workers],
@@ -37,10 +37,12 @@ export const collectEntryAssets = (entry: EntryConfig): readonly DeclaredEntryAs
       if (normalizeEntryPath(output, field) !== output) {
         throw new Error(`Invalid ${field} output path: ${JSON.stringify(output)}`);
       }
-      if (!source.trim() || source.includes("\0"))
+      if (!source.trim() || source.includes("\0")) {
         throw new Error(`Invalid ${field} source for ${output}`);
-      if (outputs.has(output))
+      }
+      if (outputs.has(output)) {
         throw new Error(`Conflicting worker and utility output path ${output}`);
+      }
       outputs.add(output);
       assets.push({ kind, output, source: source.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "") });
     }
@@ -74,7 +76,7 @@ export const resolveElectronAssetRoot = (entry: EntryConfig): string => {
 export const assertDeclaredAssetsExist = (
   target: DesktopTarget,
   cwd: string,
-  assets: readonly DeclaredEntryAsset[],
+  assets: ReadonlyArray<DeclaredEntryAsset>,
 ): void => {
   for (const { kind, source, output } of assets) {
     const path = resolve(cwd, source);
@@ -85,7 +87,7 @@ export const assertDeclaredAssetsExist = (
 };
 
 export const stageDeclaredBunAssets = (
-  assets: readonly DeclaredEntryAsset[],
+  assets: ReadonlyArray<DeclaredEntryAsset>,
   options: { readonly cwd: string; readonly resourcesDir: string },
 ): void => {
   for (const { source, output } of assets) {

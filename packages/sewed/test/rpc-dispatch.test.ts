@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Fiber } from "effect";
 import { Binding, Diagnostics } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { Worker, main } from "@sewed/core/testing";
 import { Protocol } from "./rpc-worker.mjs";
 
 const slot = Binding.slot("dispatch", Protocol);
 for (const enabled of [false, true]) {
-  test(`worker preserves shared RPC client state, wrappers, cancellation and concurrency with diagnostics ${enabled ? "on" : "off"}`, async () => {
+  void test(`worker preserves shared RPC client state, wrappers, cancellation and concurrency with diagnostics ${enabled ? "on" : "off"}`, async () => {
     const program = Effect.gen(function* () {
-      const owner = yield* Testing.Worker.spawn(
-        Testing.Worker.entry(new URL("./rpc-worker.mjs", import.meta.url), Protocol),
+      const owner = yield* Worker.spawn(
+        Worker.entry(new URL("./rpc-worker.mjs", import.meta.url), Protocol),
       );
       yield* Effect.gen(function* () {
         const client = yield* Binding.deferred(slot);
@@ -31,11 +31,13 @@ for (const enabled of [false, true]) {
         assert.ok(Math.max(...counts) <= 32);
         assert.equal(yield* client.next(), 3);
       }).pipe(Effect.provide(Binding.layer([Binding.to(slot, owner)])));
-    }).pipe(Effect.provide(Testing.main));
+    }).pipe(Effect.provide(main));
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          if (!enabled) return yield* program;
+          if (!enabled) {
+            return yield* program;
+          }
           const diagnostics = yield* Diagnostics.make();
           yield* program.pipe(Effect.provide(diagnostics.layer));
         }),

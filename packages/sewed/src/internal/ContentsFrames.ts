@@ -21,9 +21,13 @@ type Sink = (image: Electron.NativeImage, dirty: Electron.Rectangle) => void;
 const frameOf = (image: Electron.NativeImage, dirty: Electron.Rectangle): Frame | undefined => {
   const scaleFactor = Math.max(1, ...image.getScaleFactors());
   const { width, height } = image.getSize(scaleFactor);
-  if (width <= 0 || height <= 0) return undefined;
+  if (width <= 0 || height <= 0) {
+    return undefined;
+  }
   const bytes = new Uint8Array(image.toBitmap({ scaleFactor }));
-  if (bytes.byteLength !== width * height * 4) return undefined;
+  if (bytes.byteLength !== width * height * 4) {
+    return undefined;
+  }
   return {
     bitmap: { width, height, bytes },
     dirty: { x: dirty.x, y: dirty.y, width: dirty.width, height: dirty.height },
@@ -47,7 +51,9 @@ export const make = (
   const sinks = new Set<Sink>();
   let subscribedDirty: boolean | undefined;
   const fanOut: Sink = (image, dirty) => {
-    for (const sink of sinks) sink(image, dirty);
+    for (const sink of sinks) {
+      sink(image, dirty);
+    }
   };
   const subscribe = (sink: Sink, onlyDirty: boolean): (() => void) => {
     if (native.isOffscreen()) {
@@ -58,11 +64,12 @@ export const make = (
         native.off("paint", listener);
       };
     }
-    if (subscribedDirty !== undefined && subscribedDirty !== onlyDirty)
+    if (subscribedDirty !== undefined && subscribedDirty !== onlyDirty) {
       throw new SewedError({
         code: "Protocol",
         message: "Frames are already observed with a different onlyDirty setting",
       });
+    }
     sinks.add(sink);
     if (subscribedDirty === undefined) {
       subscribedDirty = onlyDirty;
@@ -70,9 +77,13 @@ export const make = (
     }
     return () => {
       sinks.delete(sink);
-      if (sinks.size > 0) return;
+      if (sinks.size > 0) {
+        return;
+      }
       subscribedDirty = undefined;
-      if (!native.isDestroyed()) native.endFrameSubscription();
+      if (!native.isDestroyed()) {
+        native.endFrameSubscription();
+      }
     };
   };
   const frames = (options: FrameOptions = {}): Stream.Stream<Frame, SewedError, MainContext> =>
@@ -84,10 +95,14 @@ export const make = (
           yield* Effect.acquireRelease(
             Effect.try({
               try: () => {
-                if (control.isClosed()) throw control.closedError();
+                if (control.isClosed()) {
+                  throw control.closedError();
+                }
                 return subscribe((image, dirty) => {
                   const frame = frameOf(image, dirty);
-                  if (frame !== undefined) Queue.offerUnsafe(queue, frame);
+                  if (frame !== undefined) {
+                    Queue.offerUnsafe(queue, frame);
+                  }
                 }, settings.onlyDirty === true);
               },
               catch: (cause) =>
@@ -114,8 +129,11 @@ export const make = (
         decoded("Invalid painting flag", () => decodeBoolean(painting)),
         (value) =>
           operation(() => {
-            if (value) native.startPainting();
-            else native.stopPainting();
+            if (value) {
+              native.startPainting();
+            } else {
+              native.stopPainting();
+            }
           }),
       ),
     setFrameRate: (rate: FrameRate) =>

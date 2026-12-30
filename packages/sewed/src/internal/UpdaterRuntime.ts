@@ -1,13 +1,14 @@
-import { Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
-import type { Scope } from "effect";
-import * as Capability from "../Capability.ts";
+import { Effect, Schema, Stream, SubscriptionRef } from "effect";
+import type { Scope, Layer } from "effect";
+import { fromHandlers } from "../Capability.ts";
 import type { UpdaterHandle } from "../DesktopHost.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as Updater from "../Updater.ts";
+import { Feed, capability } from "../Updater.ts";
+import type { State, Options } from "../Updater.ts";
 
 export const DEFAULT_INITIAL_CHECK_DELAY_MS = 15_000;
-export const DEFAULT_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1_000;
+export const DEFAULT_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
 export type UpdaterBackendEvent =
   | { readonly kind: "checking" }
@@ -40,15 +41,19 @@ export interface UpdaterBackend {
   readonly dispose?: () => void;
 }
 
-const decodeFeed = Schema.decodeUnknownSync(Updater.Feed);
+const decodeFeed = Schema.decodeUnknownSync(Feed);
 
 const clampPercent = (value: number | undefined): number | undefined => {
-  if (value === undefined || !Number.isFinite(value)) return undefined;
+  if (value === undefined || !Number.isFinite(value)) {
+    return undefined;
+  }
   return Math.max(0, Math.min(100, Math.round(value)));
 };
 
 const normalizeText = (value: string | undefined, maxLength: number): string | undefined => {
-  if (value === undefined) return undefined;
+  if (value === undefined) {
+    return undefined;
+  }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed.slice(0, maxLength) : undefined;
 };
@@ -62,14 +67,14 @@ export const formatUpdaterError = (cause: unknown): string => {
         : "Unexpected update error";
   return (
     raw
-      .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]")
-      .replace(/([?&#](?:token|access_token|auth|sig|signature)=)[^\s&]+/gi, "$1[redacted]")
+      .replaceAll(/\bBearer\s+\S+/gi, "Bearer [redacted]")
+      .replaceAll(/([?&#](?:token|access_token|auth|sig|signature)=)[^\s&]+/gi, "$1[redacted]")
       .trim()
       .slice(0, 400) || "Unexpected update error"
   );
 };
 
-const statesEqual = (a: Updater.State, b: Updater.State): boolean =>
+const statesEqual = (a: State, b: State): boolean =>
   a.status === b.status &&
   a.currentVersion === b.currentVersion &&
   a.availableVersion === b.availableVersion &&
@@ -82,15 +87,15 @@ const statesEqual = (a: Updater.State, b: Updater.State): boolean =>
 const unrefTimer = (timer: ReturnType<typeof setTimeout>): void => {
   if (typeof timer === "object" && timer !== null && "unref" in timer) {
     const fn = (timer as { unref?: () => void }).unref;
-    if (typeof fn === "function") fn.call(timer);
+    if (typeof fn === "function") {
+      fn.call(timer);
+    }
   }
 };
 
-export const validateUpdaterFeed = (
-  feed: Updater.Feed | undefined,
-): Effect.Effect<Updater.Feed, SewedError> =>
+export const validateUpdaterFeed = (feed: Feed | undefined): Effect.Effect<Feed, SewedError> =>
   feed === undefined
-    ? Effect.succeed({ provider: "host" } satisfies Updater.Feed)
+    ? Effect.succeed({ provider: "host" } satisfies Feed)
     : Effect.try({
         try: () => decodeFeed(feed),
         catch: (cause) =>
@@ -107,7 +112,7 @@ export const validateUpdaterFeed = (
  */
 export const makeUpdaterHandle = (
   backend: UpdaterBackend,
-  options: Updater.Options = {},
+  options: Options = {},
 ): Effect.Effect<UpdaterHandle, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -120,10 +125,10 @@ export const makeUpdaterHandle = (
         options.enabled === false
           ? (options.disabledReason ?? "Auto-updates are disabled")
           : backend.unsupportedReason;
-      const unsupported: Updater.State = {
+      const unsupported: State = {
         status: "unsupported",
         currentVersion,
-        ...(reason === undefined ? {} : { reason }),
+        ...(reason === undefined ? null : { reason }),
       };
       const ref = yield* SubscriptionRef.make(unsupported);
       return {
@@ -135,76 +140,90 @@ export const makeUpdaterHandle = (
       };
     }
 
-    const ref = yield* SubscriptionRef.make<Updater.State>({ status: "idle", currentVersion });
+    const ref = yield* SubscriptionRef.make<State>({ status: "idle", currentVersion });
     let disposed = false;
-    let activeCheck: Promise<Updater.State> | undefined;
-    let activeDownload: Promise<Updater.State> | undefined;
+    let activeCheck: Promise<State> | undefined;
+    let activeDownload: Promise<State> | undefined;
     let installing = false;
 
-    const getState = (): Updater.State => Effect.runSyncWith(surrounding)(SubscriptionRef.get(ref));
+    const getState = (): State => Effect.runSyncWith(surrounding)(SubscriptionRef.get(ref));
 
-    const transition = (next: Updater.State): void => {
-      if (disposed) return;
+    const transition = (next: State): void => {
+      if (disposed) {
+        return;
+      }
       const prev = getState();
-      if (statesEqual(prev, next)) return;
+      if (statesEqual(prev, next)) {
+        return;
+      }
       Effect.runSyncWith(surrounding)(SubscriptionRef.set(ref, next));
     };
 
     const emit = (event: UpdaterBackendEvent): void => {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       const prev = getState();
       const now = Date.now();
       switch (event.kind) {
         case "checking": {
-          if (prev.status === "downloaded" || prev.status === "downloading") return;
+          if (prev.status === "downloaded" || prev.status === "downloading") {
+            return;
+          }
           transition({
             status: "checking",
             currentVersion,
-            ...(prev.checkedAt === undefined ? {} : { checkedAt: prev.checkedAt }),
+            ...(prev.checkedAt === undefined ? null : { checkedAt: prev.checkedAt }),
           });
           return;
         }
         case "available": {
-          if (prev.status === "downloaded") return;
+          if (prev.status === "downloaded") {
+            return;
+          }
           const availableVersion = normalizeText(event.version, 64);
-          const releaseNotes = normalizeText(event.releaseNotes, 4_000);
+          const releaseNotes = normalizeText(event.releaseNotes, 4000);
           transition({
             status: "available",
             currentVersion,
-            ...(availableVersion === undefined ? {} : { availableVersion }),
-            ...(releaseNotes === undefined ? {} : { releaseNotes }),
+            ...(availableVersion === undefined ? null : { availableVersion }),
+            ...(releaseNotes === undefined ? null : { releaseNotes }),
             checkedAt: now,
           });
           return;
         }
         case "up-to-date": {
-          if (prev.status === "downloaded" || prev.status === "downloading") return;
+          if (prev.status === "downloaded" || prev.status === "downloading") {
+            return;
+          }
           transition({ status: "up-to-date", currentVersion, checkedAt: now });
           return;
         }
         case "downloading": {
-          if (prev.status === "downloaded") return;
+          if (prev.status === "downloaded") {
+            return;
+          }
           const percent = clampPercent(event.percent) ?? prev.percent ?? 0;
           transition({
             status: "downloading",
             currentVersion,
             ...(prev.availableVersion === undefined
-              ? {}
+              ? null
               : { availableVersion: prev.availableVersion }),
-            ...(prev.releaseNotes === undefined ? {} : { releaseNotes: prev.releaseNotes }),
+            ...(prev.releaseNotes === undefined ? null : { releaseNotes: prev.releaseNotes }),
             percent,
-            ...(prev.checkedAt === undefined ? {} : { checkedAt: prev.checkedAt }),
+            ...(prev.checkedAt === undefined ? null : { checkedAt: prev.checkedAt }),
           });
           return;
         }
         case "downloaded": {
           const availableVersion = normalizeText(event.version, 64) ?? prev.availableVersion;
-          const releaseNotes = normalizeText(event.releaseNotes, 4_000) ?? prev.releaseNotes;
+          const releaseNotes = normalizeText(event.releaseNotes, 4000) ?? prev.releaseNotes;
           transition({
             status: "downloaded",
             currentVersion,
-            ...(availableVersion === undefined ? {} : { availableVersion }),
-            ...(releaseNotes === undefined ? {} : { releaseNotes }),
+            ...(availableVersion === undefined ? null : { availableVersion }),
+            ...(releaseNotes === undefined ? null : { releaseNotes }),
             percent: 100,
             checkedAt: prev.checkedAt ?? now,
           });
@@ -219,11 +238,11 @@ export const makeUpdaterHandle = (
             status: "installing",
             currentVersion,
             ...(prev.availableVersion === undefined
-              ? {}
+              ? null
               : { availableVersion: prev.availableVersion }),
-            ...(prev.releaseNotes === undefined ? {} : { releaseNotes: prev.releaseNotes }),
+            ...(prev.releaseNotes === undefined ? null : { releaseNotes: prev.releaseNotes }),
             percent: 100,
-            ...(prev.checkedAt === undefined ? {} : { checkedAt: prev.checkedAt }),
+            ...(prev.checkedAt === undefined ? null : { checkedAt: prev.checkedAt }),
           });
           return;
         }
@@ -240,29 +259,41 @@ export const makeUpdaterHandle = (
       }
     };
 
-    const runDownload = (): Promise<Updater.State> => {
-      if (disposed) return Promise.resolve(getState());
-      if (activeDownload !== undefined) return activeDownload;
+    const runDownload = (): Promise<State> => {
+      if (disposed) {
+        return Promise.resolve(getState());
+      }
+      if (activeDownload !== undefined) {
+        return activeDownload;
+      }
       const state = getState();
-      if (state.status !== "available") return Promise.resolve(state);
+      if (state.status !== "available") {
+        return Promise.resolve(state);
+      }
 
       emit({ kind: "downloading", percent: state.percent ?? 0 });
       const run = Promise.resolve()
         .then(() => backend.download(emit))
-        .catch((err) => {
-          emit({ kind: "error", message: formatUpdaterError(err) });
+        .catch((error: unknown) => {
+          emit({ kind: "error", message: formatUpdaterError(error) });
         })
         .finally(() => {
-          if (activeDownload === run) activeDownload = undefined;
+          if (activeDownload === run) {
+            activeDownload = undefined;
+          }
         })
         .then(() => getState());
       activeDownload = run;
       return run;
     };
 
-    const runCheck = (): Promise<Updater.State> => {
-      if (disposed) return Promise.resolve(getState());
-      if (activeCheck !== undefined) return activeCheck;
+    const runCheck = (): Promise<State> => {
+      if (disposed) {
+        return Promise.resolve(getState());
+      }
+      if (activeCheck !== undefined) {
+        return activeCheck;
+      }
       const state = getState();
       if (
         state.status === "downloaded" ||
@@ -277,7 +308,9 @@ export const makeUpdaterHandle = (
       const run = Promise.resolve()
         .then(() => backend.check(emit))
         .then((outcome) => {
-          if (disposed) return;
+          if (disposed) {
+            return;
+          }
           const after = getState();
           if (after.status === "checking" && outcome?.available === false) {
             emit({ kind: "up-to-date" });
@@ -289,11 +322,13 @@ export const makeUpdaterHandle = (
             void runDownload();
           }
         })
-        .catch((err) => {
-          emit({ kind: "error", message: formatUpdaterError(err) });
+        .catch((error: unknown) => {
+          emit({ kind: "error", message: formatUpdaterError(error) });
         })
         .finally(() => {
-          if (activeCheck === run) activeCheck = undefined;
+          if (activeCheck === run) {
+            activeCheck = undefined;
+          }
         })
         .then(() => getState());
       activeCheck = run;
@@ -301,23 +336,31 @@ export const makeUpdaterHandle = (
     };
 
     const runInstall = async (): Promise<boolean> => {
-      if (disposed) return false;
+      if (disposed) {
+        return false;
+      }
       const state = getState();
-      if (state.status !== "downloaded") return false;
-      if (installing) return true;
+      if (state.status !== "downloaded") {
+        return false;
+      }
+      if (installing) {
+        return true;
+      }
       installing = true;
       try {
         options.onBeforeInstall?.();
-        if (disposed) return false;
+        if (disposed) {
+          return false;
+        }
         emit({ kind: "installing" });
         const applied = await Promise.resolve(backend.install());
         if (!applied) {
           installing = false;
         }
         return applied;
-      } catch (err) {
+      } catch (error) {
         installing = false;
-        emit({ kind: "error", message: formatUpdaterError(err) });
+        emit({ kind: "error", message: formatUpdaterError(error) });
         return false;
       }
     };
@@ -337,13 +380,17 @@ export const makeUpdaterHandle = (
     if (initialDelay !== null && initialDelay >= 0) {
       initialTimer = setTimeout(() => {
         initialTimer = undefined;
-        if (!disposed) void runCheck();
+        if (!disposed) {
+          void runCheck();
+        }
       }, initialDelay);
       unrefTimer(initialTimer);
     }
     if (checkInterval !== null && checkInterval > 0) {
       periodicTimer = setInterval(() => {
-        if (disposed) return;
+        if (disposed) {
+          return;
+        }
         const current = getState();
         if (
           current.status !== "downloaded" &&
@@ -360,8 +407,12 @@ export const makeUpdaterHandle = (
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         disposed = true;
-        if (initialTimer !== undefined) clearTimeout(initialTimer);
-        if (periodicTimer !== undefined) clearInterval(periodicTimer);
+        if (initialTimer !== undefined) {
+          clearTimeout(initialTimer);
+        }
+        if (periodicTimer !== undefined) {
+          clearInterval(periodicTimer);
+        }
         try {
           unsubscribe?.();
         } catch {
@@ -387,8 +438,8 @@ export const makeUpdaterHandle = (
 /** Serves an acquired `UpdaterHandle` as a Sewed `Updater.capability` layer. */
 export const updaterNativeLayer = (
   handle: UpdaterHandle,
-): Layer.Layer<typeof Updater.capability, SewedError, MainContext> =>
-  Capability.fromHandlers(Updater.capability, (implement) =>
+): Layer.Layer<typeof capability, SewedError, MainContext> =>
+  fromHandlers(capability, (implement) =>
     implement(
       Effect.succeed({
         state: () => handle.state,

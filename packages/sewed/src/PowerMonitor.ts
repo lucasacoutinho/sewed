@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Capability from "./Capability.ts";
+import { define as capabilityDefine } from "./Capability.ts";
 import { SewedError } from "./SewedError.ts";
 
 export const ThermalState = Schema.Literals(["unknown", "nominal", "fair", "serious", "critical"]);
@@ -43,4 +43,4 @@ export const protocol = RpcGroup.make(
  * `Capability.client` reaches it from a document, and `Testing.PowerMonitor.memory` stands in for
  * tests. The surface carries no policy; the idle threshold is checked on every call.
  */
-export const capability = Capability.define("power-monitor", protocol);
+export const capability = capabilityDefine("power-monitor", protocol);

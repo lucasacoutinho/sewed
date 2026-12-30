@@ -1,23 +1,24 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { WebContents as NativeContents } from "electron";
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
-import * as WebContents from "../src/WebContents.ts";
-import * as ContentsPage from "../src/internal/ContentsPage.ts";
+import { main } from "../src/Testing.ts";
+import { PageEvent } from "../src/WebContents.ts";
+import type { DeviceEmulation } from "../src/WebContents.ts";
+import { make as contentsPageMake } from "../src/internal/ContentsPage.ts";
+import { contentsDouble } from "./electron-doubles.ts";
 
 /**
  * A structural web contents: `ContentsPage.make` reads these members, and Electron's own class is
  * not loadable in Node. Every command records its call.
  */
 const fakeContents = () => {
-  const calls: unknown[][] = [];
+  const calls: Array<Array<unknown>> = [];
   const command =
     (name: string) =>
-    (...args: unknown[]) => {
+    (...args: Array<unknown>) => {
       calls.push([name, ...args]);
     };
   const emitter = Object.assign(new EventEmitter(), {
@@ -53,9 +54,8 @@ const fakeContents = () => {
     },
   });
   const closed = Deferred.makeUnsafe<void>();
-  const page = ContentsPage.make(
-    // Test-only bridge: the module reads these members structurally.
-    emitter as unknown as NativeContents,
+  const page = contentsPageMake(
+    contentsDouble(emitter),
     {
       closed,
       operation: (run) =>
@@ -80,16 +80,18 @@ const fakeContents = () => {
 };
 
 const run = <A, E>(effect: Effect.Effect<A, E, MainContext>) =>
-  Effect.runPromise(Effect.provide(effect, Testing.main));
+  Effect.runPromise(Effect.provide(effect, main));
 const refused = async (effect: Effect.Effect<unknown, SewedError, MainContext>) =>
   (await run(Effect.flip(effect))).code;
 
-test("page events are projected from the native events while a stream runs", async () => {
+void test("page events are projected from the native events while a stream runs", async () => {
   const fake = fakeContents();
   const events = await run(
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(Stream.runCollect(Stream.take(fake.page.events, 15)));
-      while (fake.emitter.listenerCount("context-menu") === 0) yield* Effect.yieldNow;
+      while (fake.emitter.listenerCount("context-menu") === 0) {
+        yield* Effect.yieldNow;
+      }
       fake.emitter.emit(
         "context-menu",
         {},
@@ -159,7 +161,9 @@ test("page events are projected from the native events while a stream runs", asy
     }),
   );
   const list = [...events];
-  for (const event of list) Schema.decodeSync(WebContents.PageEvent)(event);
+  for (const event of list) {
+    Schema.decodeSync(PageEvent)(event);
+  }
   assert.deepEqual(
     list.map((event) => event.kind),
     [
@@ -202,7 +206,7 @@ test("page events are projected from the native events while a stream runs", asy
   assert.equal(fake.emitter.listenerCount("context-menu"), 0, "the observer released");
 });
 
-test("activity and DevTools state are read from the native contents", async () => {
+void test("activity and DevTools state are read from the native contents", async () => {
   const fake = fakeContents();
   assert.deepEqual(await run(fake.page.activity), {
     loading: true,
@@ -218,9 +222,9 @@ test("activity and DevTools state are read from the native contents", async () =
   });
 });
 
-test("page commands reach the native contents with decoded input", async () => {
+void test("page commands reach the native contents with decoded input", async () => {
   const fake = fakeContents();
-  const emulation: WebContents.DeviceEmulation = {
+  const emulation: DeviceEmulation = {
     screenPosition: "mobile",
     screenSize: { width: 390, height: 844 },
     viewPosition: { x: 0, y: 0 },
@@ -262,7 +266,7 @@ test("page commands reach the native contents with decoded input", async () => {
   ]);
 });
 
-test("invalid page command input is refused before it reaches Electron", async () => {
+void test("invalid page command input is refused before it reaches Electron", async () => {
   const fake = fakeContents();
   // @ts-expect-error not an edit command
   assert.equal(await refused(fake.page.edit("destroy")), "Protocol");

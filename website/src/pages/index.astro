@@ -5,7 +5,8 @@ import Marketing from "../layouts/Marketing.astro";
 import CodeBlock from "../components/marketing/CodeBlock.astro";
 import Mark from "../components/marketing/Mark.astro";
 import { href } from "../paths.ts";
-import { commandGroups, commandPanel, type Commands } from "../commands.ts";
+import { commandGroups, commandPanel } from '../commands.ts';
+import type { Commands } from '../commands.ts';
 import install from "../../../docs/installation.md?raw";
 import { version } from "../../../packages/sewed/package.json";
 
@@ -18,12 +19,12 @@ const starters = new Map<string, Commands>();
 commandGroups(install, (commands) => {
   if (commands.npm.startsWith("npm create @sewed@")) {
     const host = commands.npm.includes("--runtime electrobun") ? "Electrobun" : "Electron";
-    if (starters.has(host)) throw new Error(`Duplicate starter for ${host}`);
+    if (starters.has(host)) {throw new Error(`Duplicate starter for ${host}`);}
     starters.set(host, commands);
   }
   return "";
 });
-if (!hosts.every(({ name }) => starters.has(name))) throw new Error("Expected both starters in installation.md");
+if (!hosts.every(({ name }) => starters.has(name))) {throw new Error("Expected both starters in installation.md");}
 
 const binding = `flowchart TD
     accDescr: The worker and the Clock slot share a protocol. Main binds them together and React gets a client for the worker.
@@ -166,14 +167,14 @@ const chapters = [
       nodes?.forEach(node => node.classList.toggle("current", node.dataset.id === button.dataset.node));
     }
     for (const button of choices) {
-      if (button.getAttribute("aria-pressed") === "true") highlight(button);
+      if (button.getAttribute("aria-pressed") === "true") {highlight(button);}
       button.addEventListener("click", () => {
         highlight(button);
         for (const choice of choices) {
           const selected = choice === button;
           choice.setAttribute("aria-pressed", String(selected));
           const panel = document.getElementById(choice.getAttribute("aria-controls") ?? "");
-          if (panel) panel.hidden = !selected;
+          if (panel) {panel.hidden = !selected;}
         }
       });
     }

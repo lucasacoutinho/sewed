@@ -65,7 +65,9 @@ export function referenceTitle(title: string) {
 export function objectMembers(name: string, source: string) {
   const start = `\nconst ${name}: {\n`;
   const offset = source.indexOf(start);
-  if (offset < 0) return [];
+  if (offset < 0) {
+    return [];
+  }
   const body = source.slice(offset + start.length).split("\n};", 1)[0];
-  return Array.from(body.matchAll(/^    (?:readonly )?(\w+):/gm), ([, key]) => `${name}.${key}`);
+  return Array.from(body.matchAll(/^ {4}(?:readonly )?(\w+):/gm), ([, key]) => `${name}.${key}`);
 }

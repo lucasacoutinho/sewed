@@ -1,7 +1,8 @@
 import path from "node:path";
 import { nativeImage } from "electron";
 import { Effect, Schema } from "effect";
-import { Bitmap, type Source } from "../Image.ts";
+import { Bitmap } from "../Image.ts";
+import type { Source } from "../Image.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { nativeImageOf } from "./ImageSource.ts";
@@ -31,8 +32,8 @@ const decodeEncodeOptions = Schema.decodeUnknownSync(EncodeOptions);
 const validated = <A>(decode: () => A, message: string): A => {
   try {
     return decode();
-  } catch (cause) {
-    throw cause instanceof SewedError ? cause : protocolError(message, cause);
+  } catch (error) {
+    throw error instanceof SewedError ? error : protocolError(message, error);
   }
 };
 
@@ -116,8 +117,9 @@ export const encode = (
 
 const bitmapOf = (image: Electron.NativeImage, what: string): Bitmap => {
   const { width, height } = image.getSize();
-  if (image.isEmpty() || width <= 0 || height <= 0)
+  if (image.isEmpty() || width <= 0 || height <= 0) {
     throw new SewedError({ code: "Native", message: `${what} produced no image` });
+  }
   return { width, height, bytes: new Uint8Array(image.toBitmap()) };
 };
 const decodeSize = Schema.decodeUnknownSync(
@@ -140,8 +142,9 @@ export const thumbnail = (
   Effect.andThen(
     Effect.try({
       try: () => {
-        if (typeof target !== "string" || !path.isAbsolute(target))
+        if (typeof target !== "string" || !path.isAbsolute(target)) {
           throw new SewedError({ code: "Protocol", message: "Thumbnail path must be absolute" });
+        }
         return [target, validated(() => decodeSize(size), "Invalid thumbnail size")] as const;
       },
       catch: (cause) =>
@@ -215,8 +218,9 @@ export const fromDataUrl = (url: string): Effect.Effect<Bitmap, SewedError, Main
         const value = validated(() => decodeDataUrl(url), "Invalid data URL");
         const image = nativeImage.createFromDataURL(value);
         const { width, height } = image.getSize();
-        if (image.isEmpty() || width <= 0 || height <= 0)
+        if (image.isEmpty() || width <= 0 || height <= 0) {
           throw new SewedError({ code: "Protocol", message: "The data URL holds no image" });
+        }
         return { width, height, bytes: new Uint8Array(image.toBitmap()) };
       },
       catch: (cause) =>

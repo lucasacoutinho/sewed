@@ -1,7 +1,9 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Capability from "./Capability.ts";
+import { define as capabilityDefine } from "./Capability.ts";
 import { SewedError } from "./SewedError.ts";
+
+const seg = (value: string) => encodeURIComponent(value);
 
 const Segment = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$/));
 const Host = Schema.String.check(
@@ -99,7 +101,7 @@ export const protocol = RpcGroup.make(
  * Electron or Electrobun, `Updater.native(handle)` serves it as a Sewed capability, and
  * `Testing.desktop()` supplies a deterministic in-memory updater for tests.
  */
-export const capability = Capability.define("updater", protocol);
+export const capability = capabilityDefine("updater", protocol);
 
 const decodeGithubFeed = Schema.decodeUnknownSync(GithubFeed);
 
@@ -118,6 +120,6 @@ export const electronUpdateFeedUrl = (
   version: string,
 ): string => {
   const valid = decodeGithubFeed(feed);
-  const seg = (value: string) => encodeURIComponent(value);
+
   return `https://${valid.host ?? "update.electronjs.org"}/${seg(valid.owner)}/${seg(valid.repo)}/${seg(`${platform}-${arch}`)}/${seg(version)}`;
 };

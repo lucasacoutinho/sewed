@@ -3,7 +3,7 @@ import { performance } from "node:perf_hooks";
 import { threadId } from "node:worker_threads";
 import { Effect, Stream } from "effect";
 import { Binding, SewedError } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { Worker, main } from "@sewed/core/testing";
 import {
   binaryProtocol,
   binarySlot,
@@ -15,7 +15,8 @@ import {
   splitItems,
 } from "./protocol.mjs";
 
-/** @typedef {Binding.Client<import("effect/rpc/RpcGroup").Rpcs<typeof jsonProtocol>>} Client */
+/** @import { RpcGroup } from "effect/rpc" */
+/** @typedef {Binding.Client<RpcGroup.Rpcs<typeof jsonProtocol>>} Client */
 
 /** @param {number} count */
 const repeatPayloads = (count) =>
@@ -96,11 +97,11 @@ const median = (values) => {
 const result = await Effect.runPromise(
   Effect.scoped(
     Effect.gen(function* () {
-      const jsonOwner = yield* Testing.Worker.spawn(
-        Testing.Worker.entry(new URL("./worker-json.mjs", import.meta.url), jsonProtocol),
+      const jsonOwner = yield* Worker.spawn(
+        Worker.entry(new URL("./worker-json.mjs", import.meta.url), jsonProtocol),
       );
-      const binaryOwner = yield* Testing.Worker.spawn(
-        Testing.Worker.entry(new URL("./worker-binary.mjs", import.meta.url), binaryProtocol),
+      const binaryOwner = yield* Worker.spawn(
+        Worker.entry(new URL("./worker-binary.mjs", import.meta.url), binaryProtocol),
       );
       const measurements = yield* Effect.gen(function* () {
         const json = yield* Binding.deferred(jsonSlot);
@@ -113,14 +114,15 @@ const result = await Effect.runPromise(
         assert.notEqual(jsonInfo.thread, binaryInfo.thread);
         for (const client of [json, binary]) {
           const error = yield* client.reject().pipe(Effect.flip);
-          assert.ok(error instanceof SewedError);
-          assert.equal(error.code, "Protocol");
+          assert.ok(SewedError.isCode("Protocol")(error));
           assert.equal(error.reason, "policy/denied");
         }
 
         const cases = [...casesFor(json, "json"), ...casesFor(binary, "binary")];
         for (let round = 0; round < configuration.warmups; round++) {
-          for (const entry of cases) yield* entry.run;
+          for (const entry of cases) {
+            yield* entry.run;
+          }
         }
         /** @type {Map<string, number[]>} */
         const samples = new Map(cases.map(({ name }) => [name, []]));
@@ -153,11 +155,15 @@ const result = await Effect.runPromise(
             { concurrency: configuration.byteBatchConcurrency },
           ),
           (results) => {
-            for (const result of results) assert.deepEqual(result, parts);
+            for (const result of results) {
+              assert.deepEqual(result, parts);
+            }
           },
         );
         const byteSamples = [];
-        for (let round = 0; round < configuration.warmups; round++) yield* batch;
+        for (let round = 0; round < configuration.warmups; round++) {
+          yield* batch;
+        }
         for (let round = 0; round < configuration.samples; round++) {
           byteSamples.push((yield* batch).elapsed);
         }
@@ -173,7 +179,7 @@ const result = await Effect.runPromise(
       assert.equal(yield* jsonOwner.awaitExit, 0);
       assert.equal(yield* binaryOwner.awaitExit, 0);
       return measurements;
-    }).pipe(Effect.provide(Testing.main)),
+    }).pipe(Effect.provide(main)),
   ).pipe(Effect.timeout("120 seconds")),
 );
 

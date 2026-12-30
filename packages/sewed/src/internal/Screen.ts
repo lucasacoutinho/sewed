@@ -1,13 +1,14 @@
 import { screen } from "electron";
 import { Cause, Effect, Queue, Schema, Stream } from "effect";
 import { MainContext } from "../RuntimeContext.ts";
-import * as Screen from "../Screen.ts";
+import { Point as ScreenPoint, Bounds as ScreenBounds } from "../Screen.ts";
+import type { Display as ScreenDisplay, Change as ScreenChange } from "../Screen.ts";
 import { SewedError } from "../SewedError.ts";
 import { only } from "./Platform.ts";
 export { Bounds, Change, Display, Point } from "../Screen.ts";
 
-const decodePoint = Schema.decodeUnknownSync(Screen.Point);
-const decodeBounds = Schema.decodeUnknownSync(Screen.Bounds);
+const decodePoint = Schema.decodeUnknownSync(ScreenPoint);
+const decodeBounds = Schema.decodeUnknownSync(ScreenBounds);
 
 const operation = <A>(run: () => A): Effect.Effect<A, SewedError, MainContext> =>
   Effect.andThen(
@@ -21,7 +22,7 @@ const operation = <A>(run: () => A): Effect.Effect<A, SewedError, MainContext> =
     }),
   );
 
-const display = (value: Electron.Display): Screen.Display => ({
+const display = (value: Electron.Display): ScreenDisplay => ({
   id: value.id,
   label: value.label,
   bounds: { ...value.bounds },
@@ -31,28 +32,31 @@ const display = (value: Electron.Display): Screen.Display => ({
   internal: value.internal,
 });
 
-export const displays: Effect.Effect<readonly Screen.Display[], SewedError, MainContext> =
-  operation(() => screen.getAllDisplays().map(display));
+export const displays: Effect.Effect<
+  ReadonlyArray<ScreenDisplay>,
+  SewedError,
+  MainContext
+> = operation(() => screen.getAllDisplays().map(display));
 
 export const primary = operation(() => display(screen.getPrimaryDisplay()));
 
-export const cursor: Effect.Effect<Screen.Point, SewedError, MainContext> = operation(() => ({
+export const cursor: Effect.Effect<ScreenPoint, SewedError, MainContext> = operation(() => ({
   ...screen.getCursorScreenPoint(),
 }));
 
-export const nearest = (point: Screen.Point) =>
+export const nearest = (point: ScreenPoint) =>
   operation(() => display(screen.getDisplayNearestPoint(decodePoint(point))));
 
-export const matching = (bounds: Screen.Bounds) =>
+export const matching = (bounds: ScreenBounds) =>
   operation(() => display(screen.getDisplayMatching(decodeBounds(bounds))));
 
-const converted = (convert: (point: Electron.Point) => Electron.Point) => (point: Screen.Point) =>
+const converted = (convert: (point: Electron.Point) => Electron.Point) => (point: ScreenPoint) =>
   Effect.andThen(
     Effect.try({
       try: () => decodePoint(point),
       catch: (cause) => new SewedError({ code: "Protocol", message: "Invalid point", cause }),
     }),
-    (value): Effect.Effect<Screen.Point, SewedError, MainContext> =>
+    (value): Effect.Effect<ScreenPoint, SewedError, MainContext> =>
       operation(() => {
         only(["win32", "linux"], "Point conversion");
         return { ...convert(value) };
@@ -69,13 +73,13 @@ export const dipToScreenPoint = converted((point) => screen.dipToScreenPoint(poi
 export const screenToDipPoint = converted((point) => screen.screenToDipPoint(point));
 
 const convertedRect =
-  (convert: (rect: Electron.Rectangle) => Electron.Rectangle) => (bounds: Screen.Bounds) =>
+  (convert: (rect: Electron.Rectangle) => Electron.Rectangle) => (bounds: ScreenBounds) =>
     Effect.andThen(
       Effect.try({
         try: () => decodeBounds(bounds),
         catch: (cause) => new SewedError({ code: "Protocol", message: "Invalid bounds", cause }),
       }),
-      (value): Effect.Effect<Screen.Bounds, SewedError, MainContext> =>
+      (value): Effect.Effect<ScreenBounds, SewedError, MainContext> =>
         operation(() => {
           only(["win32"], "Rectangle conversion");
           return { ...convert(value) };
@@ -88,31 +92,31 @@ export const dipToScreenRect = convertedRect((rect) => screen.dipToScreenRect(nu
 /** Converts a rectangle in the screen's physical pixels to device-independent pixels, on Windows. */
 export const screenToDipRect = convertedRect((rect) => screen.screenToDipRect(null, rect));
 
-export const changes: Stream.Stream<Screen.Change, SewedError, MainContext> = Stream.callback<
-  Screen.Change,
+export const changes: Stream.Stream<ScreenChange, SewedError, MainContext> = Stream.callback<
+  ScreenChange,
   SewedError,
   MainContext
 >(
-  (queue) =>
-    Effect.gen(function* () {
+  (queue) => {
+    const offer = (change: ScreenChange) => {
+      if (!Queue.offerUnsafe(queue, change)) {
+        Queue.failCauseUnsafe(
+          queue,
+          Cause.fail(new SewedError({ code: "Limit", message: "Screen event queue is full" })),
+        );
+      }
+    };
+    const onAdded = (_event: Electron.Event, value: Electron.Display) => {
+      offer({ kind: "added", display: display(value) });
+    };
+    const onRemoved = (_event: Electron.Event, value: Electron.Display) => {
+      offer({ kind: "removed", display: display(value) });
+    };
+    const onMetrics = (_event: Electron.Event, value: Electron.Display, metrics: Array<string>) => {
+      offer({ kind: "metrics", display: display(value), metrics: [...metrics] });
+    };
+    return Effect.gen(function* () {
       yield* MainContext;
-      const offer = (change: Screen.Change) => {
-        if (!Queue.offerUnsafe(queue, change)) {
-          Queue.failCauseUnsafe(
-            queue,
-            Cause.fail(new SewedError({ code: "Limit", message: "Screen event queue is full" })),
-          );
-        }
-      };
-      const onAdded = (_event: Electron.Event, value: Electron.Display) => {
-        offer({ kind: "added", display: display(value) });
-      };
-      const onRemoved = (_event: Electron.Event, value: Electron.Display) => {
-        offer({ kind: "removed", display: display(value) });
-      };
-      const onMetrics = (_event: Electron.Event, value: Electron.Display, metrics: string[]) => {
-        offer({ kind: "metrics", display: display(value), metrics: [...metrics] });
-      };
       yield* Effect.acquireRelease(
         operation(() => screen.on("display-added", onAdded)),
         () =>
@@ -134,6 +138,7 @@ export const changes: Stream.Stream<Screen.Change, SewedError, MainContext> = St
             screen.off("display-metrics-changed", onMetrics);
           }),
       );
-    }).pipe(Effect.catchCause((cause) => Queue.failCause(queue, cause))),
+    }).pipe(Effect.catchCause((cause) => Queue.failCause(queue, cause)));
+  },
   { bufferSize: 128 },
 );

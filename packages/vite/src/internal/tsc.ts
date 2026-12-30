@@ -9,11 +9,11 @@ export interface ProjectInfo {
   readonly typescriptCli: string;
   readonly rootDir: string;
   readonly mainPath: string;
-  readonly includePatterns: readonly string[];
-  readonly includeRoots: readonly string[];
-  readonly files: readonly string[];
-  readonly watchFiles: readonly string[];
-  readonly configPaths: readonly string[];
+  readonly includePatterns: ReadonlyArray<string>;
+  readonly includeRoots: ReadonlyArray<string>;
+  readonly files: ReadonlyArray<string>;
+  readonly watchFiles: ReadonlyArray<string>;
+  readonly configPaths: ReadonlyArray<string>;
   readonly packageType: "module" | "commonjs" | undefined;
   readonly packageName: string | undefined;
   readonly packageVersion: string | undefined;
@@ -26,10 +26,16 @@ export interface EmittedProject {
   readonly mainFile: string;
 }
 
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | ReadonlyArray<JsonValue> | JsonObject;
+interface JsonObject {
+  readonly [key: string]: JsonValue | undefined;
+}
+
 interface ShowConfig {
-  readonly compilerOptions: Record<string, unknown>;
-  readonly files: readonly string[];
-  readonly include: readonly string[];
+  readonly compilerOptions: JsonObject;
+  readonly files: ReadonlyArray<string>;
+  readonly include: ReadonlyArray<string>;
 }
 
 interface ProjectOptions {
@@ -37,11 +43,11 @@ interface ProjectOptions {
   readonly tsconfig: string;
   readonly main: string;
   readonly signal: AbortSignal;
-  readonly onConfigPaths?: (paths: readonly string[]) => void;
+  readonly onConfigPaths?: (paths: ReadonlyArray<string>) => void;
 }
 
 interface ConfigObject {
-  readonly value: Record<string, unknown>;
+  readonly value: JsonObject;
 }
 
 export async function resolveProject(options: ProjectOptions): Promise<ProjectInfo> {
@@ -164,8 +170,9 @@ export async function emitProject(
       ],
       { cwd: project.projectDir, signal },
     );
-    if (signal.aborted)
+    if (signal.aborted) {
       throw new Error("TypeScript compilation was superseded by a newer source change");
+    }
     if (result.error !== undefined || result.code !== 0) {
       throw new Error(formatCommandFailure("TypeScript compilation failed", result));
     }
@@ -233,8 +240,8 @@ async function resolveTypescriptCli(projectDir: string): Promise<string> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(packageJsonPath, "utf8"));
-  } catch (cause) {
-    throw new Error(`@sewed/vite could not read ${packageJsonPath}`, { cause });
+  } catch (error) {
+    throw new Error(`@sewed/vite could not read ${packageJsonPath}`, { cause: error });
   }
   checkTypescriptVersion(isRecord(parsed) ? parsed : {}, packageJsonPath);
   return join(dirname(packageJsonPath), "bin", "tsc");
@@ -262,10 +269,11 @@ async function readShowConfig(options: {
   } catch {
     throw new Error(`TypeScript returned invalid --showConfig JSON for ${options.tsconfigPath}.`);
   }
-  if (!isRecord(parsed))
+  if (!isRecord(parsed)) {
     throw new Error(
       `TypeScript returned an invalid --showConfig result for ${options.tsconfigPath}.`,
     );
+  }
   const compilerOptions = recordValue(parsed.compilerOptions);
   const files = stringArray(parsed.files);
   const include = stringArray(parsed.include);
@@ -282,7 +290,7 @@ async function readProgramFiles(options: {
   readonly projectDir: string;
   readonly tsconfigPath: string;
   readonly signal: AbortSignal;
-}): Promise<readonly string[]> {
+}): Promise<ReadonlyArray<string>> {
   const result = await runCommand(
     process.execPath,
     [options.typescriptCli, "-p", options.tsconfigPath, "--listFilesOnly", "--pretty", "false"],
@@ -300,8 +308,8 @@ async function readProgramFiles(options: {
   return files.map((file) => resolve(file));
 }
 
-async function resolveConfigChain(tsconfigPath: string): Promise<readonly string[]> {
-  const paths: string[] = [];
+async function resolveConfigChain(tsconfigPath: string): Promise<ReadonlyArray<string>> {
+  const paths: Array<string> = [];
   const visited = new Set<string>();
   const visiting = new Set<string>();
 
@@ -310,7 +318,9 @@ async function resolveConfigChain(tsconfigPath: string): Promise<readonly string
     if (visiting.has(normalizedPath)) {
       throw new Error(`TypeScript config extends chain contains a cycle at ${normalizedPath}.`);
     }
-    if (visited.has(normalizedPath)) return;
+    if (visited.has(normalizedPath)) {
+      return;
+    }
     if (depth >= 32) {
       throw new Error(
         `TypeScript config extends chain is deeper than 32 files at ${normalizedPath}.`,
@@ -324,7 +334,9 @@ async function resolveConfigChain(tsconfigPath: string): Promise<readonly string
     const extendsValues = config === undefined ? [] : configExtendsValues(config.value.extends);
     for (const extendsValue of extendsValues) {
       const parentPath = await resolveExtends(normalizedPath, extendsValue);
-      if (parentPath !== undefined) await visit(parentPath, depth + 1);
+      if (parentPath !== undefined) {
+        await visit(parentPath, depth + 1);
+      }
     }
     visiting.delete(normalizedPath);
   };
@@ -333,7 +345,7 @@ async function resolveConfigChain(tsconfigPath: string): Promise<readonly string
   return paths;
 }
 
-async function rejectProjectReferences(configPaths: readonly string[]): Promise<void> {
+async function rejectProjectReferences(configPaths: ReadonlyArray<string>): Promise<void> {
   for (const configPath of configPaths) {
     const config = await readConfig(configPath);
     const references = config?.value.references;
@@ -366,13 +378,13 @@ async function resolveExtends(
   extendsValue: string,
 ): Promise<string | undefined> {
   const configDir = dirname(configPath);
-  let candidates: readonly string[];
+  let candidates: ReadonlyArray<string>;
   if (extendsValue.startsWith(".") || isAbsolute(extendsValue)) {
     const candidate = resolve(configDir, extendsValue);
     candidates = extname(candidate) === "" ? [candidate, `${candidate}.json`] : [candidate];
   } else {
     const require = createRequire(configPath);
-    const resolved: string[] = [];
+    const resolved: Array<string> = [];
     for (const request of [extendsValue, `${extendsValue}.json`, `${extendsValue}/tsconfig.json`]) {
       try {
         resolved.push(require.resolve(request));
@@ -385,7 +397,9 @@ async function resolveExtends(
   for (const path of candidates) {
     try {
       const details = await stat(path);
-      if (details.isFile()) return path;
+      if (details.isFile()) {
+        return path;
+      }
     } catch {
       // TypeScript will report an unresolved extends path through --showConfig.
     }
@@ -393,8 +407,10 @@ async function resolveExtends(
   return undefined;
 }
 
-function configExtendsValues(value: unknown): readonly string[] {
-  if (typeof value === "string") return [value];
+function configExtendsValues(value: unknown): ReadonlyArray<string> {
+  if (typeof value === "string") {
+    return [value];
+  }
   return stringArray(value) ?? [];
 }
 
@@ -453,8 +469,8 @@ async function writePackageManifest(
     name: project.packageName ?? "sewed-dev",
     version: project.packageVersion ?? "0.0.0",
     private: true,
-    ...(project.packageType === undefined ? {} : { type: project.packageType }),
-    ...(project.productName === undefined ? {} : { productName: project.productName }),
+    ...(project.packageType === undefined ? null : { type: project.packageType }),
+    ...(project.productName === undefined ? null : { productName: project.productName }),
     main,
   };
   await writeFile(join(stageDir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
@@ -480,19 +496,25 @@ function outputRelativePath(rootDir: string, sourcePath: string, jsx: string | u
 
 function includeRoot(pattern: string): string {
   const magic = pattern.search(/[*!?[\]{}()]/);
-  if (magic < 0) return pattern;
+  if (magic < 0) {
+    return pattern;
+  }
   const prefix = pattern.slice(0, magic);
   return prefix.endsWith(sep) ? prefix.slice(0, -1) : dirname(prefix);
 }
 
-function commonDirectory(files: readonly string[]): string {
+function commonDirectory(files: ReadonlyArray<string>): string {
   const first = files[0];
-  if (first === undefined) throw new Error("TypeScript returned no source files");
+  if (first === undefined) {
+    throw new Error("TypeScript returned no source files");
+  }
   let root = dirname(first);
   for (const file of files.slice(1)) {
     while (!isWithin(root, file)) {
       const parent = dirname(root);
-      if (parent === root) throw new Error("TypeScript sources do not share a filesystem root");
+      if (parent === root) {
+        throw new Error("TypeScript sources do not share a filesystem root");
+      }
       root = parent;
     }
   }
@@ -526,16 +548,18 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function recordValue(value: unknown): Record<string, unknown> | undefined {
+function recordValue(value: unknown): JsonObject | undefined {
   return isRecord(value) ? value : undefined;
 }
 
-function stringArray(value: unknown): readonly string[] | undefined {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return undefined;
+function stringArray(value: unknown): ReadonlyArray<string> | undefined {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+    return undefined;
+  }
   return value.filter((item): item is string => typeof item === "string");
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -546,15 +570,20 @@ function stripJsonComments(source: string): string {
   let mode: "Code" | "String" | "LineComment" | "BlockComment" = "Code";
   let comma = -1;
   for (let i = 0; i < source.length; i++) {
-    const ch = source[i]!;
+    const ch = source.charAt(i);
     if (mode === "String") {
-      if (ch === "\\") i++;
-      else if (ch === '"') mode = "Code";
+      if (ch === "\\") {
+        i++;
+      } else if (ch === '"') {
+        mode = "Code";
+      }
       continue;
     }
     if (mode !== "Code") {
       if (ch === "\n" || ch === "\r") {
-        if (mode === "LineComment") mode = "Code";
+        if (mode === "LineComment") {
+          mode = "Code";
+        }
       } else {
         output[i] = " ";
         if (mode === "BlockComment" && ch === "*" && source[i + 1] === "/") {
@@ -570,10 +599,16 @@ function stripJsonComments(source: string): string {
       output[++i] = " ";
       continue;
     }
-    if (comma !== -1 && /\s/.test(ch)) continue;
-    if (comma !== -1 && (ch === "}" || ch === "]")) output[comma] = "";
+    if (comma !== -1 && /\s/.test(ch)) {
+      continue;
+    }
+    if (comma !== -1 && (ch === "}" || ch === "]")) {
+      output[comma] = "";
+    }
     comma = ch === "," ? i : -1;
-    if (ch === '"') mode = "String";
+    if (ch === '"') {
+      mode = "String";
+    }
   }
   return output.join("");
 }

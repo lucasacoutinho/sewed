@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Context, Deferred, Effect, Fiber, Schema, Stream } from "effect";
-import * as CloseGate from "../lib/internal/CloseGate.js";
-import * as Decidables from "../lib/Decidables.js";
-import * as Decision from "../lib/Decision.js";
-import * as Registry from "../lib/internal/DecisionRegistry.js";
-import * as AppRuntime from "../lib/internal/AppRuntime.js";
+import { make as closeGateMake } from "../lib/internal/CloseGate.js";
+import { App } from "../lib/Decidables.js";
+import { decidable, async as decisionAsync, sync, Pass } from "../lib/Decision.js";
+import {
+  make as registryMake,
+  decide as registryDecide,
+} from "../lib/internal/DecisionRegistry.js";
+import { make as appRuntimeMake } from "../lib/internal/AppRuntime.js";
 import { main } from "../lib/Testing.js";
 import { waitUntil } from "./wait.ts";
 
-const Close = Decision.decidable({
+const Close = decidable({
   key: "contents/test-close-gate",
   owner: "contents",
   event: Schema.Struct({}),
@@ -26,7 +29,7 @@ const firstWins = (calls: Array<number | undefined>) => (code?: number) => {
   return calls.length === 1;
 };
 
-test("close gates resolve through the registry, coalescing concurrent requests into one resolution, and approve only on the approving answer", async () => {
+void test("close gates resolve through the registry, coalescing concurrent requests into one resolution, and approve only on the approving answer", async () => {
   class Permission extends Context.Service<Permission, { readonly allowed: boolean }>()(
     "test/ClosePermission",
   ) {}
@@ -37,11 +40,11 @@ test("close gates resolve through the registry, coalescing concurrent requests i
         let calls = 0;
         const started = yield* Deferred.make<void>();
         const answer = yield* Deferred.make<typeof Close.answer.Type>();
-        const registry = Registry.make({ owner: "contents" });
-        const decide = Registry.decide(registry, { isClosed: () => false });
+        const registry = registryMake({ owner: "contents" });
+        const decide = registryDecide(registry, { isClosed: () => false });
         yield* decide(
           Close,
-          Decision.async(() =>
+          decisionAsync(() =>
             Effect.gen(function* () {
               const permission = yield* Permission;
               calls++;
@@ -51,7 +54,7 @@ test("close gates resolve through the registry, coalescing concurrent requests i
             }),
           ),
         ).pipe(Effect.provideService(Permission, { allowed: true }), Effect.provide(main));
-        const gate = CloseGate.make(
+        const gate = closeGateMake(
           () => {
             approved++;
           },
@@ -73,21 +76,21 @@ test("close gates resolve through the registry, coalescing concurrent requests i
   );
 });
 
-test("close gates deny without approving, and a request after close does not resolve or approve", async () => {
+void test("close gates deny without approving, and a request after close does not resolve or approve", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         let approved = 0;
         let calls = 0;
-        const registry = Registry.make({ owner: "contents" });
+        const registry = registryMake({ owner: "contents" });
         registry.install(
           Close,
-          Decision.async(() => {
+          decisionAsync(() => {
             calls++;
             return Effect.succeed("deny");
           }),
         );
-        const gate = CloseGate.make(
+        const gate = closeGateMake(
           () => {
             approved++;
           },
@@ -115,7 +118,7 @@ test("close gates deny without approving, and a request after close does not res
   );
 });
 
-test("close gates interrupt a pending resolution on close, before it can approve", async () => {
+void test("close gates interrupt a pending resolution on close, before it can approve", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -126,10 +129,10 @@ test("close gates interrupt a pending resolution on close, before it can approve
         // because CloseGate's own resolution continuation also checks "closed" before approving.
         let resolved = false;
         const started = yield* Deferred.make<void>();
-        const registry = Registry.make({ owner: "contents" });
+        const registry = registryMake({ owner: "contents" });
         registry.install(
           Close,
-          Decision.async(() =>
+          decisionAsync(() =>
             Effect.gen(function* () {
               yield* Deferred.succeed(started, undefined);
               yield* Effect.sleep(20);
@@ -138,7 +141,7 @@ test("close gates interrupt a pending resolution on close, before it can approve
             }),
           ),
         );
-        const gate = CloseGate.make(() => {}, registry, Close, {}, "allow");
+        const gate = closeGateMake(() => {}, registry, Close, {}, "allow");
         gate.request();
         yield* Deferred.await(started);
         yield* gate.close();
@@ -155,12 +158,12 @@ test("close gates interrupt a pending resolution on close, before it can approve
 // around test code can reach it. Bounded to one test by the finally block; node --test gives each test
 // file its own process regardless.
 const captureConsole = async (
-  body: (lines: readonly string[]) => Promise<void>,
-): Promise<readonly string[]> => {
-  const lines: string[] = [];
+  body: (lines: ReadonlyArray<string>) => Promise<void>,
+): Promise<ReadonlyArray<string>> => {
+  const lines: Array<string> = [];
   const originalLog = console.log;
   const originalError = console.error;
-  const record = (...args: readonly unknown[]) => {
+  const record = (...args: ReadonlyArray<unknown>) => {
     lines.push(args.map(String).join(" "));
   };
   console.log = record;
@@ -174,14 +177,14 @@ const captureConsole = async (
   return lines;
 };
 
-test("a throwing approve() is logged, not swallowed", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a throwing approve() is logged, not swallowed", async () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Close,
-    Decision.async(() => Effect.succeed("allow")),
+    decisionAsync(() => Effect.succeed("allow")),
   );
   const lines = await captureConsole(async (logged) => {
-    const gate = CloseGate.make(
+    const gate = closeGateMake(
       () => {
         throw new Error("approve boom");
       },
@@ -201,12 +204,12 @@ test("a throwing approve() is logged, not swallowed", async () => {
   assert.ok(joined.includes("approve boom"), joined);
 });
 
-test("closing a gate mid-resolution logs nothing: interruption does not reach the failure report", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("closing a gate mid-resolution logs nothing: interruption does not reach the failure report", async () => {
+  const registry = registryMake({ owner: "contents" });
   const started = Deferred.makeUnsafe<void>();
   registry.install(
     Close,
-    Decision.async(() =>
+    decisionAsync(() =>
       Effect.gen(function* () {
         yield* Deferred.succeed(started, undefined);
         return yield* Effect.never;
@@ -215,7 +218,7 @@ test("closing a gate mid-resolution logs nothing: interruption does not reach th
   );
   const lines = await captureConsole(async () => {
     let approved = 0;
-    const gate = CloseGate.make(
+    const gate = closeGateMake(
       () => {
         approved++;
       },
@@ -239,7 +242,7 @@ test("closing a gate mid-resolution logs nothing: interruption does not reach th
 // this observable through a gate at all: a resolution reaching CloseGate's fallback because a decider
 // was missed looks exactly like "nothing is installed", which is indistinguishable from a real
 // approval unless the fallback and the installed decider's answer disagree.
-const QuitLike = Decision.decidable({
+const QuitLike = decidable({
   key: "contents/test-adv8-quit-like",
   owner: "contents",
   event: Schema.Struct({}),
@@ -250,19 +253,19 @@ const QuitLike = Decision.decidable({
   order: ["deny", "allow"],
 });
 
-test("ADV8: a decider installed immediately after request(), on a decidable that has never had one before, is still consulted", async () => {
+void test("ADV8: a decider installed immediately after request(), on a decidable that has never had one before, is still consulted", async () => {
   // Warm: this decidable's entry list already exists (something was installed and removed earlier),
   // so the gate's call-time resolveAsync() and the resolution's own lazy read are the same array
   // either way. This half is the control — it must pass regardless of the fix.
-  const warmRegistry = Registry.make({ owner: "contents" });
+  const warmRegistry = registryMake({ owner: "contents" });
   const removeNoop = warmRegistry.install(
     QuitLike,
-    Decision.sync(() => Decision.Pass),
+    sync(() => Pass),
   );
   removeNoop();
   let warmApproved = 0;
   let warmDenyCalls = 0;
-  const warmGate = CloseGate.make(
+  const warmGate = closeGateMake(
     () => {
       warmApproved++;
     },
@@ -274,7 +277,7 @@ test("ADV8: a decider installed immediately after request(), on a decidable that
   warmGate.request();
   warmRegistry.install(
     QuitLike,
-    Decision.async(() => {
+    decisionAsync(() => {
       warmDenyCalls += 1;
       return Effect.succeed("deny");
     }),
@@ -286,10 +289,10 @@ test("ADV8: a decider installed immediately after request(), on a decidable that
   // Before the fix, request()'s own call to resolveAsync() captured a disconnected empty array at
   // that moment, and the decider installed a line later landed in a different array the resolution's
   // lazy snapshot never saw.
-  const coldRegistry = Registry.make({ owner: "contents" });
+  const coldRegistry = registryMake({ owner: "contents" });
   let coldApproved = 0;
   let coldDenyCalls = 0;
-  const coldGate = CloseGate.make(
+  const coldGate = closeGateMake(
     () => {
       coldApproved++;
     },
@@ -301,7 +304,7 @@ test("ADV8: a decider installed immediately after request(), on a decidable that
   coldGate.request();
   coldRegistry.install(
     QuitLike,
-    Decision.async(() => {
+    decisionAsync(() => {
       coldDenyCalls += 1;
       return Effect.succeed("deny");
     }),
@@ -316,9 +319,9 @@ test("ADV8: a decider installed immediately after request(), on a decidable that
   );
 });
 
-test("the application gate is wired to App.Quit: no decider approves, a deny decider does not", async () => {
+void test("the application gate is wired to App.Quit: no decider approves, a deny decider does not", async () => {
   let approved = 0;
-  const owner = AppRuntime.make(() => {
+  const owner = appRuntimeMake(() => {
     approved++;
     return true;
   });
@@ -330,9 +333,9 @@ test("the application gate is wired to App.Quit: no decider approves, a deny dec
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Registry.decide(owner.registry, { isClosed: owner.isClosed })(
-          Decidables.App.Quit,
-          Decision.async(() => Effect.succeed("deny")),
+        yield* registryDecide(owner.registry, { isClosed: owner.isClosed })(
+          App.Quit,
+          decisionAsync(() => Effect.succeed("deny")),
         );
         owner.gate.request();
         yield* Effect.sleep(10);
@@ -343,16 +346,16 @@ test("the application gate is wired to App.Quit: no decider approves, a deny dec
   await Effect.runPromise(owner.close());
 });
 
-test("owner.exit(code) bypasses the quit decider, approves with that code, and answers that a later exit lost", async () => {
+void test("owner.exit(code) bypasses the quit decider, approves with that code, and answers that a later exit lost", async () => {
   const calls: Array<number | undefined> = [];
-  const owner = AppRuntime.make(firstWins(calls));
+  const owner = appRuntimeMake(firstWins(calls));
   let decided = 0;
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Registry.decide(owner.registry, { isClosed: owner.isClosed })(
-          Decidables.App.Quit,
-          Decision.async(() => {
+        yield* registryDecide(owner.registry, { isClosed: owner.isClosed })(
+          App.Quit,
+          decisionAsync(() => {
             decided++;
             return Effect.succeed("deny");
           }),
@@ -373,18 +376,18 @@ test("owner.exit(code) bypasses the quit decider, approves with that code, and a
   await Effect.runPromise(owner.close());
 });
 
-test("owner.gate.request() still approves with no code", async () => {
+void test("owner.gate.request() still approves with no code", async () => {
   const calls: Array<number | undefined> = [];
-  const owner = AppRuntime.make(firstWins(calls));
+  const owner = appRuntimeMake(firstWins(calls));
   owner.gate.request();
   await waitUntil(() => calls.length === 1, "the gate's fallback approval");
   assert.deepEqual(calls, [undefined]);
   await Effect.runPromise(owner.close());
 });
 
-test("owner.exit refuses a non-integer or an out-of-range code", async () => {
+void test("owner.exit refuses a non-integer or an out-of-range code", async () => {
   const calls: Array<number | undefined> = [];
-  const owner = AppRuntime.make(firstWins(calls));
+  const owner = appRuntimeMake(firstWins(calls));
   assert.equal(owner.exit(3.5), false);
   assert.equal(owner.exit(-1), false);
   assert.equal(owner.exit(256), false);
@@ -394,27 +397,27 @@ test("owner.exit refuses a non-integer or an out-of-range code", async () => {
   await Effect.runPromise(owner.close());
 });
 
-test("owner.exit accepts the 0 and 255 boundary codes", async () => {
+void test("owner.exit accepts the 0 and 255 boundary codes", async () => {
   const low: Array<number | undefined> = [];
-  const lowOwner = AppRuntime.make(firstWins(low));
+  const lowOwner = appRuntimeMake(firstWins(low));
   assert.equal(lowOwner.exit(0), true);
   await Effect.runPromise(Effect.sleep(5));
   assert.deepEqual(low, [0]);
   await Effect.runPromise(lowOwner.close());
 
   const high: Array<number | undefined> = [];
-  const highOwner = AppRuntime.make(firstWins(high));
+  const highOwner = appRuntimeMake(firstWins(high));
   assert.equal(highOwner.exit(255), true);
   await Effect.runPromise(Effect.sleep(5));
   assert.deepEqual(high, [255]);
   await Effect.runPromise(highOwner.close());
 });
 
-test("an exit requested by a finalizer once shutdown has begun is refused, and the scope still closes with the first code", async () => {
+void test("an exit requested by a finalizer once shutdown has begun is refused, and the scope still closes with the first code", async () => {
   // App.run's loop, with no Electron: the program races the deferred every shutdown door settles.
   const quitRequested = Deferred.makeUnsafe<number | undefined>();
-  const owner = AppRuntime.make((code) => Deferred.doneUnsafe(quitRequested, Effect.succeed(code)));
-  const answers: boolean[] = [];
+  const owner = appRuntimeMake((code) => Deferred.doneUnsafe(quitRequested, Effect.succeed(code)));
+  const answers: Array<boolean> = [];
   const program = Effect.gen(function* () {
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -435,11 +438,11 @@ test("an exit requested by a finalizer once shutdown has begun is refused, and t
   await Effect.runPromise(owner.close());
 });
 
-test("launch requests retain early delivery, have one consumer, and survive observer interruption", async () => {
+void test("launch requests retain early delivery, have one consumer, and survive observer interruption", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const owner = AppRuntime.make(() => true);
+        const owner = appRuntimeMake(() => true);
         owner.offer({ kind: "url", url: "sewed://early" });
         const first = yield* owner.launches.pipe(Stream.take(1), Stream.runCollect);
         assert.deepEqual(first, [{ kind: "url", url: "sewed://early" }]);
@@ -465,13 +468,15 @@ test("launch requests retain early delivery, have one consumer, and survive obse
   );
 });
 
-test("launch queues report overflow and malformed native input explicitly", async () => {
-  const owner = AppRuntime.make(() => true);
-  for (let index = 0; index < 129; index++) owner.offer({ kind: "url", url: `sewed://${index}` });
+void test("launch queues report overflow and malformed native input explicitly", async () => {
+  const owner = appRuntimeMake(() => true);
+  for (let index = 0; index < 129; index++) {
+    owner.offer({ kind: "url", url: `sewed://${index}` });
+  }
   const overflow = await Effect.runPromise(owner.launches.pipe(Stream.runDrain, Effect.flip));
   assert.equal(overflow.code, "Limit");
   await Effect.runPromise(owner.close());
-  const invalid = AppRuntime.make(() => true);
+  const invalid = appRuntimeMake(() => true);
   invalid.offer({ kind: "file", path: 12 });
   const failure = await Effect.runPromise(invalid.launches.pipe(Stream.runDrain, Effect.flip));
   assert.equal(failure.code, "Protocol");

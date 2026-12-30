@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { Session } from "electron";
 import { Effect, Exit, Scope } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
-import * as Testing from "../src/Testing.ts";
-import * as Native from "../src/internal/Session.ts";
+import { Session as DecidablesSession } from "../src/Decidables.ts";
+import { sync } from "../src/Decision.ts";
+import { main } from "../src/Testing.ts";
+import { fromNative } from "../src/internal/Session.ts";
+import { sessionDouble } from "./electron-doubles.ts";
 
 const fakeSession = () =>
   Object.assign(new EventEmitter(), {
@@ -28,19 +28,18 @@ const preconnectPrevented = (session: EventEmitter) => {
   return state.prevented;
 };
 
-test("sessions allow preconnect with no decider installed, and a decider's own scope governs it", async () => {
+void test("sessions allow preconnect with no decider installed, and a decider's own scope governs it", async () => {
   const fake = fakeSession();
-  // Test-only bridge: the adapter reads these members structurally.
-  const handle = Native.fromNative(fake as unknown as Session);
+  const handle = fromNative(sessionDouble(fake));
   assert.equal(preconnectPrevented(fake), false, "the decidable's own fallback allows it");
   const scope = await Effect.runPromise(Scope.make());
   await Effect.runPromise(
     handle
       .decide(
-        Decidables.Session.Preconnect,
-        Decision.sync(() => "deny"),
+        DecidablesSession.Preconnect,
+        sync(() => "deny"),
       )
-      .pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+      .pipe(Scope.provide(scope), Effect.provide(main)),
   );
   assert.equal(preconnectPrevented(fake), true, "an installed deny decider prevents it");
   await Effect.runPromise(Scope.close(scope, Exit.void));

@@ -1,20 +1,36 @@
 import type { Session } from "electron";
 import { Effect, Schema } from "effect";
-import type { Scope } from "effect";
-import type { Stream } from "effect";
-import * as Decidables from "../Decidables.ts";
-import type * as Decision from "../Decision.ts";
+import type { Scope, Stream } from "effect";
+import { Session as DecidablesSession } from "../Decidables.ts";
+import type { Decidable, Composition, Decider } from "../Decision.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as WebRequest from "../WebRequest.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
-import type * as Registry from "./DecisionRegistry.ts";
-import * as NativeAnswer from "./NativeAnswer.ts";
-import * as Observation from "./Observation.ts";
-import * as RequestStages from "./RequestStages.ts";
-import { protocolError } from "./RequestStages.ts";
+import { Filter, ReadBodyOptions, compilePattern } from "../WebRequest.ts";
+import type {
+  Event as WebRequestEvent,
+  Request,
+  BodyFilter,
+  Body,
+  UploadPart,
+  ReadBody,
+  RequestEvent,
+  RequestHeaders,
+  Response,
+} from "../WebRequest.ts";
+import { handleIdOf } from "./ContentsRegistry.ts";
+import type { Resolver, Registry } from "./DecisionRegistry.ts";
+import { run as nativeAnswerRun } from "./NativeAnswer.ts";
+import { listen } from "./Observation.ts";
+import {
+  unionFilter,
+  door,
+  answerOf,
+  filtered as requestStagesFiltered,
+  protocolError,
+} from "./RequestStages.ts";
+import type { Stage as RequestStagesStage } from "./RequestStages.ts";
 
-type Stage = RequestStages.Stage;
+type Stage = RequestStagesStage;
 
 /**
  * One installed decider's *scope*, which is all the union filter needs from it. The decider itself
@@ -23,15 +39,15 @@ type Stage = RequestStages.Stage;
  */
 interface Install {
   readonly stage: Stage;
-  readonly urls: readonly string[];
-  readonly types: readonly string[] | undefined;
+  readonly urls: ReadonlyArray<string>;
+  readonly types: ReadonlyArray<string> | undefined;
 }
 
 interface Tap {
   readonly matches: (url: URL, type: string) => boolean;
-  readonly urls: readonly string[];
-  readonly types: readonly string[] | undefined;
-  readonly offer: (event: WebRequest.Event) => void;
+  readonly urls: ReadonlyArray<string>;
+  readonly types: ReadonlyArray<string> | undefined;
+  readonly offer: (event: WebRequestEvent) => void;
 }
 
 /**
@@ -45,7 +61,7 @@ interface Wiring {
   readonly taps: Set<Tap>;
   readonly gates: Set<Gate>;
   /** The registry the request listeners were last wired for; none until a decider is installed. */
-  registry: Registry.Resolver<"requests"> | undefined;
+  registry: Resolver<"requests"> | undefined;
 }
 
 /**
@@ -60,11 +76,13 @@ export type Gate = (request: {
 const gateFilter = { urls: ["<all_urls>"], types: ["mainFrame"] };
 
 const wirings = new WeakMap<Session, Wiring>();
-const decodeFilter = Schema.decodeUnknownSync(WebRequest.Filter);
+const decodeFilter = Schema.decodeUnknownSync(Filter);
 
 const wiringOf = (native: Session): Wiring => {
   const existing = wirings.get(native);
-  if (existing !== undefined) return existing;
+  if (existing !== undefined) {
+    return existing;
+  }
   const wiring: Wiring = {
     native,
     installs: new Set(),
@@ -80,8 +98,8 @@ type Details = Pick<
   Electron.OnBeforeRequestListenerDetails,
   "id" | "url" | "method" | "resourceType" | "referrer" | "timestamp" | "webContentsId"
 >;
-const requestOf = (details: Details): WebRequest.Request => {
-  const sourceId = ContentsRegistry.handleIdOf(details.webContentsId);
+const requestOf = (details: Details): Request => {
+  const sourceId = handleIdOf(details.webContentsId);
   return {
     id: details.id,
     url: details.url,
@@ -89,8 +107,8 @@ const requestOf = (details: Details): WebRequest.Request => {
     resourceType: details.resourceType,
     referrer: details.referrer,
     timestamp: details.timestamp,
-    ...(details.webContentsId === undefined ? {} : { webContentsId: details.webContentsId }),
-    ...(sourceId === undefined ? {} : { sourceId }),
+    ...(details.webContentsId === undefined ? null : { webContentsId: details.webContentsId }),
+    ...(sourceId === undefined ? null : { sourceId }),
   };
 };
 
@@ -98,11 +116,11 @@ type UploadData = Pick<Electron.UploadData, "bytes" | "file" | "blobUUID">;
 
 /** A part is kept only when it fits the remaining budget; the first that does not ends the body. */
 export const assembleBody = async (
-  parts: readonly UploadData[],
-  filter: WebRequest.BodyFilter,
+  parts: ReadonlyArray<UploadData>,
+  filter: BodyFilter,
   blob: (id: string) => Promise<Uint8Array>,
-): Promise<WebRequest.Body> => {
-  const kept: WebRequest.UploadPart[] = [];
+): Promise<Body> => {
+  const kept: Array<UploadPart> = [];
   let bytes = 0;
   for (const part of parts) {
     if (part.file !== undefined) {
@@ -115,7 +133,9 @@ export const assembleBody = async (
     }
     const data =
       part.blobUUID === undefined ? new Uint8Array(part.bytes) : await blob(part.blobUUID);
-    if (bytes + data.byteLength > filter.maxBytes) return { parts: kept, bytes, truncated: true };
+    if (bytes + data.byteLength > filter.maxBytes) {
+      return { parts: kept, bytes, truncated: true };
+    }
     bytes += data.byteLength;
     // A resolved blob keeps its id beside its bytes: a rule that would refuse the blob by id can
     // still recognize it after resolution instead of seeing an anonymous `"bytes"` part.
@@ -130,7 +150,7 @@ export const assembleBody = async (
 
 /** What one request carried, for the installs whose filter asked for a body. */
 interface Upload {
-  readonly parts: readonly UploadData[];
+  readonly parts: ReadonlyArray<UploadData>;
   /** Reads a blob at most once per request, however many installs go on to ask for one. */
   readonly blob: (id: string) => Promise<Uint8Array>;
 }
@@ -153,8 +173,8 @@ const noUpload: Upload = {
 const uploadFor = (event: unknown): Upload =>
   (typeof event === "object" && event !== null ? uploads.get(event) : undefined) ?? noUpload;
 
-const defaultBodyOptions: WebRequest.BodyFilter = { maxBytes: 3_000_000, blobs: "reference" };
-const decodeReadBodyOptions = Schema.decodeUnknownSync(WebRequest.ReadBodyOptions);
+const defaultBodyOptions: BodyFilter = { maxBytes: 3_000_000, blobs: "reference" };
+const decodeReadBodyOptions = Schema.decodeUnknownSync(ReadBodyOptions);
 
 /**
  * `request.readBody(options?)`'s own implementation, one per install: assembled lazily, field by
@@ -165,7 +185,7 @@ const decodeReadBodyOptions = Schema.decodeUnknownSync(WebRequest.ReadBodyOption
  * one for the whole thing.
  */
 const readBodyFor =
-  (carried: Upload, installed: WebRequest.BodyFilter | undefined): WebRequest.ReadBody =>
+  (carried: Upload, installed: BodyFilter | undefined): ReadBody =>
   (options) =>
     Effect.gen(function* () {
       const given = yield* Effect.try({
@@ -173,7 +193,7 @@ const readBodyFor =
         catch: (cause) => protocolError("Invalid read-body options", cause),
       });
       const defaults = installed ?? defaultBodyOptions;
-      const resolved: WebRequest.BodyFilter = {
+      const resolved: BodyFilter = {
         maxBytes: given.maxBytes ?? defaults.maxBytes,
         blobs: given.blobs ?? defaults.blobs,
       };
@@ -182,11 +202,12 @@ const readBodyFor =
         catch: (cause) =>
           new SewedError({ code: "Native", message: "Could not read the request body", cause }),
       });
-      if (assembled.truncated)
+      if (assembled.truncated) {
         return yield* new SewedError({
           code: "Limit",
           message: `Request body exceeds ${resolved.maxBytes} bytes`,
         });
+      }
       return assembled;
     });
 
@@ -196,7 +217,7 @@ const readBodyFor =
  * widens it to every type, exactly as an install naming no types does.
  */
 const stageFilter = (wiring: Wiring, stage: Stage) =>
-  RequestStages.unionFilter([...wiring.installs].filter((install) => install.stage === stage));
+  unionFilter([...wiring.installs].filter((install) => install.stage === stage));
 
 const observedOf = <D extends Details & { readonly fromCache: boolean }>(details: D) => ({
   ...requestOf(details),
@@ -205,11 +226,17 @@ const observedOf = <D extends Details & { readonly fromCache: boolean }>(details
 
 const reinstallTaps = (wiring: Wiring) => {
   const { webRequest } = wiring.native;
-  const filter = RequestStages.unionFilter([...wiring.taps]);
-  const dispatch = (url: string, type: string, event: WebRequest.Event) => {
+  const filter = unionFilter([...wiring.taps]);
+  const dispatch = (url: string, type: string, event: WebRequestEvent) => {
     const parsed = URL.parse(url);
-    if (parsed === null) return;
-    for (const tap of wiring.taps) if (tap.matches(parsed, type)) tap.offer(event);
+    if (parsed === null) {
+      return;
+    }
+    for (const tap of wiring.taps) {
+      if (tap.matches(parsed, type)) {
+        tap.offer(event);
+      }
+    }
   };
   if (filter === undefined) {
     webRequest.onSendHeaders(null);
@@ -281,9 +308,9 @@ const reinstallTaps = (wiring: Wiring) => {
 const restoreAfterRefusal = (label: string, reinstallSurvivors: () => void): void => {
   try {
     reinstallSurvivors();
-  } catch (restoreCause) {
+  } catch (error) {
     Effect.runFork(
-      Effect.logError(`Could not restore ${label} after a refused registration`, restoreCause),
+      Effect.logError(`Could not restore ${label} after a refused registration`, error),
     );
   }
 };
@@ -295,13 +322,13 @@ const restoreAfterRefusal = (label: string, reinstallSurvivors: () => void): voi
  */
 export const observe = (
   native: Session,
-  filter: WebRequest.Filter,
-): Stream.Stream<WebRequest.Event, SewedError, MainContext> =>
-  Observation.listen<WebRequest.Event>("Request", (offer) =>
+  filter: Filter,
+): Stream.Stream<WebRequestEvent, SewedError, MainContext> =>
+  listen<WebRequestEvent>("Request", (offer) =>
     Effect.try({
       try: () => {
         const settings = decodeFilter(filter);
-        const patterns = settings.urls.map(WebRequest.compilePattern);
+        const patterns = settings.urls.map(compilePattern);
         const types = settings.types === undefined ? undefined : new Set<string>(settings.types);
         const tap: Tap = {
           matches: (url, type) =>
@@ -314,7 +341,7 @@ export const observe = (
         wiring.taps.add(tap);
         try {
           reinstallTaps(wiring);
-        } catch (cause) {
+        } catch (error) {
           // Both halves or neither, exactly as `intercept`'s own acquire path below: a tap
           // registered without its native listener is a tap nothing ever offers an event to, and
           // leaving it in `wiring.taps` would also poison every later `reinstallTaps` call with a
@@ -328,14 +355,14 @@ export const observe = (
           throw new SewedError({
             code: "Native",
             message: "Could not register the native listener for a request observer",
-            cause,
+            cause: error,
           });
         }
         return () => {
           wiring.taps.delete(tap);
           try {
             reinstallTaps(wiring);
-          } catch (cause) {
+          } catch (error) {
             // Every url pattern and type in the narrowed filter was validated by an earlier
             // successful registration, and narrowing cannot reintroduce either refusal cause: a
             // literal "other" never reaches Electron, and removing a tap drops patterns rather
@@ -349,7 +376,7 @@ export const observe = (
             Effect.runFork(
               Effect.logError(
                 "Could not reinstall the request taps after removing an observer",
-                cause,
+                error,
               ),
             );
           }
@@ -371,26 +398,29 @@ export const observe = (
  * `{ cancel: true }`: a resolution that cannot settle must not leave a request hanging, and a
  * request nobody could decide is one nobody established was safe to make.
  */
-const reinstall = (wiring: Wiring, registry: Registry.Resolver<"requests"> | undefined) => {
+const reinstall = (wiring: Wiring, registry: Resolver<"requests"> | undefined) => {
   wiring.registry = registry;
   const { webRequest } = wiring.native;
   const decided = stageFilter(wiring, "request");
   const requests =
     wiring.gates.size === 0
       ? decided
-      : RequestStages.unionFilter([
+      : unionFilter([
           ...[...wiring.installs].filter((install) => install.stage === "request"),
           gateFilter,
         ]);
-  if (requests === undefined) webRequest.onBeforeRequest(null);
-  else
+  if (requests === undefined) {
+    webRequest.onBeforeRequest(null);
+  } else {
     webRequest.onBeforeRequest(requests, (details, callback) => {
-      if (details.resourceType === "mainFrame")
-        for (const refuses of wiring.gates)
+      if (details.resourceType === "mainFrame") {
+        for (const refuses of wiring.gates) {
           if (refuses({ url: details.url, webContentsId: details.webContentsId })) {
             callback({ cancel: true });
             return;
           }
+        }
+      }
       // Only a gate brought this request here: nobody installed a decider to ask.
       if (registry === undefined || decided === undefined) {
         callback({});
@@ -402,7 +432,9 @@ const reinstall = (wiring: Wiring, registry: Registry.Resolver<"requests"> | und
         parts: details.uploadData ?? [],
         blob: (id) => {
           const existing = read.get(id);
-          if (existing !== undefined) return existing;
+          if (existing !== undefined) {
+            return existing;
+          }
           const reading = wiring.native.getBlobData(id).then((buffer) => new Uint8Array(buffer));
           read.set(id, reading);
           return reading;
@@ -413,11 +445,11 @@ const reinstall = (wiring: Wiring, registry: Registry.Resolver<"requests"> | und
       // wrapper below replaces it with one bound to the install's own option, only for the installs
       // that named one; the WeakMap is keyed by this exact object, which is also what every entry's
       // `.decide` receives, so `uploadFor` finds the same `carried` from either readBody.
-      const event: WebRequest.RequestEvent = { ...base, readBody: readBodyFor(carried, undefined) };
+      const event: RequestEvent = { ...base, readBody: readBodyFor(carried, undefined) };
       uploads.set(event, carried);
-      NativeAnswer.run({
-        label: Decidables.Session.Request.key,
-        resolution: registry.resolveAsync(Decidables.Session.Request, event),
+      nativeAnswerRun({
+        label: DecidablesSession.Request.key,
+        resolution: registry.resolveAsync(DecidablesSession.Request, event),
         reply: (answer) =>
           callback(
             answer.kind === "block"
@@ -429,17 +461,19 @@ const reinstall = (wiring: Wiring, registry: Registry.Resolver<"requests"> | und
         failed: () => callback({ cancel: true }),
       });
     });
+  }
   const sending = stageFilter(wiring, "requestHeaders");
-  if (sending === undefined || registry === undefined) webRequest.onBeforeSendHeaders(null);
-  else
+  if (sending === undefined || registry === undefined) {
+    webRequest.onBeforeSendHeaders(null);
+  } else {
     webRequest.onBeforeSendHeaders(sending, (details, callback) => {
-      const event: WebRequest.RequestHeaders = {
+      const event: RequestHeaders = {
         ...requestOf(details),
         headers: { ...details.requestHeaders },
       };
-      NativeAnswer.run({
-        label: Decidables.Session.RequestHeaders.key,
-        resolution: registry.resolveChain(Decidables.Session.RequestHeaders, event),
+      nativeAnswerRun({
+        label: DecidablesSession.RequestHeaders.key,
+        resolution: registry.resolveChain(DecidablesSession.RequestHeaders, event),
         // `stop` holds `"block"` alone, so a stopped chain is a cancelled request. The identity
         // check is what lets a chain nobody changed answer Electron's own "no change" form instead
         // of handing the headers straight back: `resolveChain` returns the exact object it was
@@ -455,22 +489,28 @@ const reinstall = (wiring: Wiring, registry: Registry.Resolver<"requests"> | und
         failed: () => callback({ cancel: true }),
       });
     });
+  }
   const receiving = stageFilter(wiring, "responseHeaders");
-  if (receiving === undefined || registry === undefined) webRequest.onHeadersReceived(null);
-  else
+  if (receiving === undefined || registry === undefined) {
+    webRequest.onHeadersReceived(null);
+  } else {
     webRequest.onHeadersReceived(receiving, (details, callback) => {
-      const event: WebRequest.Response = {
+      const event: Response = {
         ...requestOf(details),
         statusLine: details.statusLine,
         statusCode: details.statusCode,
         headers: { ...(details.responseHeaders ?? {}) },
       };
-      NativeAnswer.run({
-        label: Decidables.Session.ResponseHeaders.key,
-        resolution: registry.resolveChain(Decidables.Session.ResponseHeaders, event),
+      nativeAnswerRun({
+        label: DecidablesSession.ResponseHeaders.key,
+        resolution: registry.resolveChain(DecidablesSession.ResponseHeaders, event),
         reply: (outcome) => {
-          if (outcome.kind === "stopped") return callback({ cancel: true });
-          if (outcome.event === event) return callback({});
+          if (outcome.kind === "stopped") {
+            return callback({ cancel: true });
+          }
+          if (outcome.event === event) {
+            return callback({});
+          }
           callback({
             responseHeaders: Object.fromEntries(
               Object.entries(outcome.event.headers).map(([name, values]) => [name, [...values]]),
@@ -481,6 +521,7 @@ const reinstall = (wiring: Wiring, registry: Registry.Resolver<"requests"> | und
         failed: () => callback({ cancel: true }),
       });
     });
+  }
 };
 
 /** Holds `refuses` over `native`'s top-level document requests until the returned function runs. */
@@ -523,24 +564,18 @@ export const gate = (native: Session, refuses: Gate): (() => void) => {
  */
 export const intercept = <Event, Answer, R>(
   native: Session,
-  registry: Registry.Registry<"requests">,
-  decidable: Decision.Decidable<Event, Answer, "async", Decision.Composition, "requests">,
-  filter: WebRequest.Filter,
-  decider: Decision.Decider<NoInfer<Event>, NoInfer<Answer>, R>,
+  registry: Registry<"requests">,
+  decidable: Decidable<Event, Answer, "async", Composition, "requests">,
+  filter: Filter,
+  decider: Decider<NoInfer<Event>, NoInfer<Answer>, R>,
 ): Effect.Effect<void, SewedError, MainContext | Scope.Scope | R> =>
   Effect.gen(function* () {
     // Native callbacks run their Effects with the services this program was given.
     const surrounding = yield* Effect.context<never>();
     yield* MainContext;
-    const {
-      ops,
-      selects,
-      urls,
-      types,
-      body: wanted,
-    } = yield* RequestStages.door(decidable, filter);
-    const answer = RequestStages.answerOf(decider);
-    const filtered = RequestStages.filtered<Event, Answer, R>(
+    const { ops, selects, urls, types, body: wanted } = yield* door(decidable, filter);
+    const answer = answerOf(decider);
+    const filtered = requestStagesFiltered<Event, Answer, R>(
       ops,
       selects,
       // `ops.stage !== "request"` covers the two header stages, where `RequestStages.door` already
@@ -578,7 +613,7 @@ export const intercept = <Event, Answer, R>(
           wiring.installs.add(install);
           try {
             reinstall(wiring, registry);
-          } catch (cause) {
+          } catch (error) {
             // Both halves or neither: a decider registered without its stage's native listener is
             // a decider nothing consults, which is the failure the whole wave exists to end. But
             // rolling this install back is not enough on its own: `reinstall` above may already
@@ -589,14 +624,14 @@ export const intercept = <Event, Answer, R>(
             restoreAfterRefusal(`the "${ops.stage}" stage's request listeners`, () =>
               reinstall(wiring, registry),
             );
-            throw cause;
+            throw error;
           }
           return () => {
             remove();
             wiring.installs.delete(install);
             try {
               reinstall(wiring, registry);
-            } catch (cause) {
+            } catch (error) {
               // Every url pattern and type in the narrowed filter was validated by an earlier
               // successful registration, and narrowing cannot reintroduce either refusal cause: a
               // literal "other" never reaches Electron, and removing an install drops patterns
@@ -610,7 +645,7 @@ export const intercept = <Event, Answer, R>(
               Effect.runForkWith(surrounding)(
                 Effect.logError(
                   `Could not reinstall the "${ops.stage}" stage's request listeners after removing a decider`,
-                  cause,
+                  error,
                 ),
               );
             }

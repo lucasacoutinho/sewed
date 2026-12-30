@@ -4,8 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { Effect } from "effect";
 import type { MainContext } from "../src/RuntimeContext.ts";
-import * as Testing from "../src/Testing.ts";
-import * as SessionDownloads from "../src/internal/SessionDownloads.ts";
+import { main } from "../src/Testing.ts";
+import { resume as sessionDownloadsResume } from "../src/internal/SessionDownloads.ts";
 
 class FakeItem extends EventEmitter {
   constructor(readonly savePath: string) {
@@ -34,11 +34,11 @@ class FakeItem extends EventEmitter {
 
 const target = path.resolve("/downloads/big.iso");
 const run = <A, E>(effect: Effect.Effect<A, E, MainContext>) =>
-  Effect.runPromise(Effect.provide(effect, Testing.main));
+  Effect.runPromise(Effect.provide(effect, main));
 
 /** A session that announces the recreated download the way Electron does: with no web contents. */
 const fakeSession = (announce: (emitter: EventEmitter, item: FakeItem) => void) => {
-  const created: unknown[] = [];
+  const created: Array<unknown> = [];
   const item = new FakeItem(target);
   const emitter = Object.assign(new EventEmitter(), {
     createInterruptedDownload: (options: unknown) => {
@@ -49,14 +49,14 @@ const fakeSession = (announce: (emitter: EventEmitter, item: FakeItem) => void) 
   return { emitter, created, item };
 };
 
-test("a resumed download is adopted from the session's own announcement", async () => {
+void test("a resumed download is adopted from the session's own announcement", async () => {
   const fake = fakeSession((emitter, item) => {
     emitter.emit("will-download", {}, new FakeItem(path.resolve("/downloads/other")), null);
     emitter.emit("will-download", {}, new FakeItem(target), { id: 7 });
     emitter.emit("will-download", {}, item, null);
   });
   const handle = await run(
-    SessionDownloads.resume(fake.emitter, {
+    sessionDownloadsResume(fake.emitter, {
       path: target,
       urlChain: ["https://example.com/big.iso"],
       offset: 5,
@@ -81,10 +81,10 @@ test("a resumed download is adopted from the session's own announcement", async 
   assert.equal(fake.item.resumed, true, "the adopted item is the one saved at the path");
 });
 
-test("an invalid interrupted download is refused before Electron sees it", async () => {
+void test("an invalid interrupted download is refused before Electron sees it", async () => {
   const fake = fakeSession(() => {});
-  const refused = async (options: Parameters<typeof SessionDownloads.resume>[1]) =>
-    (await run(Effect.flip(SessionDownloads.resume(fake.emitter, options)))).code;
+  const refused = async (options: Parameters<typeof sessionDownloadsResume>[1]) =>
+    (await run(Effect.flip(sessionDownloadsResume(fake.emitter, options)))).code;
   const valid = {
     path: target,
     urlChain: ["https://example.com/a"] as const,
@@ -98,7 +98,7 @@ test("an invalid interrupted download is refused before Electron sees it", async
   assert.deepEqual(fake.created, []);
 });
 
-test("a session that refuses the download fails Native and leaves no listener", async () => {
+void test("a session that refuses the download fails Native and leaves no listener", async () => {
   const emitter = Object.assign(new EventEmitter(), {
     createInterruptedDownload: () => {
       throw new Error("no such file");
@@ -106,7 +106,7 @@ test("a session that refuses the download fails Native and leaves no listener", 
   });
   const failure = await run(
     Effect.flip(
-      SessionDownloads.resume(emitter, {
+      sessionDownloadsResume(emitter, {
         path: target,
         urlChain: ["https://example.com/a"],
         offset: 0,

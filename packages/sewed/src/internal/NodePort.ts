@@ -1,6 +1,8 @@
-import { MessageChannel, type MessagePort } from "node:worker_threads";
+import { MessageChannel } from "node:worker_threads";
+import type { MessagePort } from "node:worker_threads";
 import { scopedConnection } from "../Runtime.ts";
 import { SewedError } from "../SewedError.ts";
+import { isArrayBuffer, isLocalBytes } from "./Bytes.ts";
 import type { Connection } from "./Transport.ts";
 
 export const connectPort = (transfer: (port: MessagePort) => void) =>
@@ -9,10 +11,10 @@ export const connectPort = (transfer: (port: MessagePort) => void) =>
     try {
       transfer(port2);
       return nodePort(port1);
-    } catch (cause) {
+    } catch (error) {
       port1.close();
       port2.close();
-      throw cause;
+      throw error;
     }
   });
 
@@ -23,15 +25,20 @@ export const nodePort = (port: MessagePort): Connection => {
   });
   return {
     send(message) {
-      if (closed) throw new SewedError({ code: "Closed", message: "Worker port is closed" });
+      if (closed) {
+        throw new SewedError({ code: "Closed", message: "Worker port is closed" });
+      }
       if (
-        message instanceof Uint8Array &&
+        typeof message !== "string" &&
+        isLocalBytes(message) &&
         message.byteOffset === 0 &&
         message.byteLength === message.buffer.byteLength &&
-        message.buffer instanceof ArrayBuffer
-      )
+        isArrayBuffer(message.buffer)
+      ) {
         port.postMessage(message, [message.buffer]);
-      else port.postMessage(message);
+      } else {
+        port.postMessage(message);
+      }
     },
     subscribe(receive, close) {
       const onClose = () =>
@@ -49,17 +56,19 @@ export const nodePort = (port: MessagePort): Connection => {
       const onMessage = (message: unknown) => {
         try {
           receive(message);
-        } catch (cause) {
+        } catch (error) {
           close(
             new SewedError({
               code: "Protocol",
               message: "Worker message could not be handled",
-              cause,
+              cause: error,
             }),
           );
         }
       };
-      if (closed) onClose();
+      if (closed) {
+        onClose();
+      }
       port.on("message", onMessage);
       port.on("close", onClose);
       port.on("messageerror", onError);

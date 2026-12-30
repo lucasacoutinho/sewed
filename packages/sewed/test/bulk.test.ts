@@ -1,14 +1,15 @@
+import { Predicate, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Schema } from "effect";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from "effect";
+import type { Scope } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binary, Binding, Capability, SewedError } from "../lib/index.js";
 import { makeBound, makeOwner } from "../lib/Binding.js";
 import { scopedConnection, server } from "../lib/Runtime.js";
 import { serveConnections } from "../lib/internal/BindingRelay.js";
-import * as Testing from "../lib/Testing.js";
-import * as Bulk from "../lib/internal/Bulk.js";
+import { layer as testingLayer, main } from "../lib/Testing.js";
+import { maxBulkBytes, boundsOf } from "../lib/internal/Bulk.js";
 import { isBytes } from "../lib/internal/Bytes.js";
 import {
   decodeClient,
@@ -18,9 +19,28 @@ import {
   minPartBytes,
   narrower,
   pair,
-  type Connection,
 } from "../lib/internal/Transport.js";
+import type { Connection } from "../lib/internal/Transport.js";
 import { waitUntil } from "./wait.ts";
+
+const part = (fields: {
+  readonly id: string | number;
+  readonly tag: string;
+  readonly bytes: string | Uint8Array;
+  readonly final: boolean;
+}) => encode({ _tag: "RequestPart", ...fields }, "binary");
+
+const ingest = (payload: { readonly command: string; readonly content: unknown }) =>
+  encode(
+    { _tag: "Request", id: 1, tag: "ingest", payload, headers: [] },
+    "binary",
+    4096 + maxMessageBytes,
+  );
+
+const refusal = (error: unknown) =>
+  error instanceof SewedError &&
+  error.code === "Protocol" &&
+  error.message === "A bulk operation needs a Binary.protocol: upload";
 
 const twelve = 12 * 1024 * 1024;
 const Ingest = Rpc.make("ingest", {
@@ -38,22 +58,27 @@ const Attachments = Capability.define("attachments", protocol);
 
 const checksum = (bytes: Uint8Array) => {
   let sum = 0;
-  for (let index = 0; index < bytes.byteLength; index += 4093)
-    sum = (sum + (bytes[index] ?? 0)) % 65521;
+  for (let index = 0; index < bytes.byteLength; index += 4093) {
+    sum = (sum + (bytes[index] ?? 0)) % 65_521;
+  }
   return sum;
 };
 const pattern = (size: number, seed = 31) => {
   const bytes = new Uint8Array(size);
-  for (let index = 0; index < size; index++) bytes[index] = (index * seed) % 251;
+  for (let index = 0; index < size; index++) {
+    bytes[index] = (index * seed) % 251;
+  }
   return bytes;
 };
 const failureOf = (exit: Exit.Exit<unknown, unknown>): SewedError | undefined => {
-  if (Exit.isSuccess(exit)) return undefined;
+  if (Exit.isSuccess(exit)) {
+    return undefined;
+  }
   const error: unknown = Cause.squash(exit.cause);
   return error instanceof SewedError ? error : undefined;
 };
 
-const handlers = (received: Uint8Array[]) =>
+const handlers = (received: Array<Uint8Array>) =>
   protocol.toLayer({
     ingest: ({ content }) =>
       Effect.sync(() => {
@@ -65,14 +90,14 @@ const handlers = (received: Uint8Array[]) =>
 
 const run = <A, E>(
   effect: Effect.Effect<A, E, typeof Attachments | Scope.Scope>,
-  received: Uint8Array[] = [],
+  received: Array<Uint8Array> = [],
 ) =>
   Effect.runPromiseExit(
     Effect.scoped(
       effect.pipe(
         Effect.provide(
           Capability.client(Attachments).pipe(
-            Layer.provide(Testing.layer(Attachments.slot, handlers(received))),
+            Layer.provide(testingLayer(Attachments.slot, handlers(received))),
           ),
         ),
       ),
@@ -81,14 +106,14 @@ const run = <A, E>(
 
 interface Tap {
   /** Every packet's tag, in the order it crossed the wire, both directions. */
-  readonly frames: string[];
+  readonly frames: Array<string>;
   /** Each packet the client sent, tagged with the request it belongs to, in order. */
-  readonly sent: string[];
+  readonly sent: Array<string>;
   /** The request identity of each `RequestPart`, in the order the parts were sent. */
-  readonly senders: string[];
+  readonly senders: Array<string>;
   /** The request identity of each `Exit` the owner answered with. */
-  readonly exits: string[];
-  readonly live: Connection[];
+  readonly exits: Array<string>;
+  readonly live: Array<Connection>;
   /** While true the owner's packets are recorded but withheld from the client. */
   hold: boolean;
   readonly release: () => void;
@@ -104,14 +129,14 @@ interface Tap {
  * next turn and the whole request is already delivered by the time the test looks. Withholding
  * the owner's packets leaves the client genuinely suspended on the part it just sent.
  */
-const tapped = (received: Uint8Array[]) =>
+const tapped = (received: Array<Uint8Array>) =>
   Effect.gen(function* () {
-    const frames: string[] = [];
-    const sent: string[] = [];
-    const senders: string[] = [];
-    const exits: string[] = [];
-    const live: Connection[] = [];
-    const held: (() => void)[] = [];
+    const frames: Array<string> = [];
+    const sent: Array<string> = [];
+    const senders: Array<string> = [];
+    const exits: Array<string> = [];
+    const live: Array<Connection> = [];
+    const held: Array<() => void> = [];
     const tap: Tap = {
       frames,
       sent,
@@ -120,7 +145,9 @@ const tapped = (received: Uint8Array[]) =>
       live,
       hold: false,
       release: () => {
-        for (const deliver of held.splice(0)) deliver();
+        for (const deliver of held.splice(0)) {
+          deliver();
+        }
       },
     };
     const services = yield* Layer.build(handlers(received));
@@ -145,16 +172,23 @@ const tapped = (received: Uint8Array[]) =>
                     ? `${packet._tag}(${String(packet.requestId)})`
                     : packet._tag,
               );
-              if (packet._tag === "RequestPart") senders.push(String(packet.id));
+              if (packet._tag === "RequestPart") {
+                senders.push(String(packet.id));
+              }
               client.send(message);
             },
             subscribe: (receive, close) =>
               client.subscribe((message) => {
                 const packet = decodeServer(message);
                 frames.push(packet._tag);
-                if (packet._tag === "Exit") exits.push(String(packet.requestId));
-                if (tap.hold) held.push(() => receive(message));
-                else receive(message);
+                if (packet._tag === "Exit") {
+                  exits.push(String(packet.requestId));
+                }
+                if (tap.hold) {
+                  held.push(() => receive(message));
+                } else {
+                  receive(message);
+                }
               }, close),
             close: () => client.close(),
           };
@@ -168,7 +202,7 @@ const tapped = (received: Uint8Array[]) =>
   });
 
 const overTap = <A, E>(
-  received: Uint8Array[],
+  received: Array<Uint8Array>,
   use: (tap: Tap) => Effect.Effect<A, E, typeof Attachments | Scope.Scope>,
 ) =>
   Effect.runPromiseExit(
@@ -182,7 +216,7 @@ const overTap = <A, E>(
                 Capability.client(Attachments),
                 Binding.layer([Binding.to(Attachments.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
@@ -201,7 +235,7 @@ const rawOwner = <Rpcs extends Rpc.Any>(
     const [client, accepted] = pair();
     runtime.accept(accepted);
     let closed = false;
-    const answers: string[] = [];
+    const answers: Array<string> = [];
     const unsubscribe = client.subscribe(
       (message) => {
         answers.push(decodeServer(message)._tag);
@@ -219,12 +253,12 @@ const rawOwner = <Rpcs extends Rpc.Any>(
     return { client, answers, closed: () => closed };
   });
 
-const bulkFrames = (frames: string[]) =>
+const bulkFrames = (frames: Array<string>) =>
   frames.filter((tag) => tag === "RequestPart" || tag === "PartAck");
 
-test("a field of exactly the bound reaches the handler intact through a bulk operation", async () => {
+void test("a field of exactly the bound reaches the handler intact through a bulk operation", async () => {
   const content = pattern(twelve);
-  const received: Uint8Array[] = [];
+  const received: Array<Uint8Array> = [];
   const exit = await run(
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -238,9 +272,9 @@ test("a field of exactly the bound reaches the handler intact through a bulk ope
   assert.deepEqual(received[0], content);
 });
 
-test("one byte over the bound fails Limit before anything is sent, and the handler never runs", async () => {
-  const received: Uint8Array[] = [];
-  const sent: string[] = [];
+void test("one byte over the bound fails Limit before anything is sent, and the handler never runs", async () => {
+  const received: Array<Uint8Array> = [];
+  const sent: Array<string> = [];
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -260,8 +294,8 @@ test("one byte over the bound fails Limit before anything is sent, and the handl
   assert.deepEqual(sent, []);
 });
 
-test("a request whose other fields exceed an envelope fails Limit beside its bulk field", async () => {
-  const received: Uint8Array[] = [];
+void test("a request whose other fields exceed an envelope fails Limit beside its bulk field", async () => {
+  const received: Array<Uint8Array> = [];
   const exit = await run(
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -279,7 +313,7 @@ test("a request whose other fields exceed an envelope fails Limit beside its bul
   assert.equal(received.length, 0);
 });
 
-test("an undeclared operation keeps the envelope limit", async () => {
+void test("an undeclared operation keeps the envelope limit", async () => {
   const exit = await run(
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -292,10 +326,10 @@ test("an undeclared operation keeps the envelope limit", async () => {
   assert.match(error?.message ?? "", /262144/);
 });
 
-test("a request under the envelope limit on a bulk operation is sent whole", async () => {
-  const received: Uint8Array[] = [];
+void test("a request under the envelope limit on a bulk operation is sent whole", async () => {
+  const received: Array<Uint8Array> = [];
   const content = pattern(1024);
-  const seen: string[] = [];
+  const seen: Array<string> = [];
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -310,10 +344,10 @@ test("a request under the envelope limit on a bulk operation is sent whole", asy
   assert.deepEqual(received, [content]);
 });
 
-test("parts are acknowledged one at a time, and a lost connection fails Closed before delivery", async () => {
-  const received: Uint8Array[] = [];
+void test("parts are acknowledged one at a time, and a lost connection fails Closed before delivery", async () => {
+  const received: Array<Uint8Array> = [];
   const content = pattern(600 * 1024);
-  const seen: string[] = [];
+  const seen: Array<string> = [];
   const delivered = await overTap(received, (tap) =>
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -337,7 +371,7 @@ test("parts are acknowledged one at a time, and a lost connection fails Closed b
   );
   assert.equal(parts.at(-1), "RequestPart");
 
-  const lost: Uint8Array[] = [];
+  const lost: Array<Uint8Array> = [];
   const exit = await overTap(lost, (tap) =>
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -363,25 +397,14 @@ test("parts are acknowledged one at a time, and a lost connection fails Closed b
   assert.equal(lost.length, 0);
 });
 
-test("a hostile part — undeclared tag, over the bound, second assembly — closes the connection", async () => {
+void test("a hostile part — undeclared tag, over the bound, second assembly — closes the connection", async () => {
   const tight = Binary.protocol(
     RpcGroup.make(Binary.bulk(Ingest, { field: "content", maxBytes: 4096 }), Small),
   );
-  const part = (fields: {
-    readonly id: string | number;
-    readonly tag: string;
-    readonly bytes: string | Uint8Array;
-    readonly final: boolean;
-  }) => encode({ _tag: "RequestPart", ...fields }, "binary");
-  const ingest = (payload: { readonly command: string; readonly content: unknown }) =>
-    encode(
-      { _tag: "Request", id: 1, tag: "ingest", payload, headers: [] },
-      "binary",
-      4096 + maxMessageBytes,
-    );
+
   const slices = (whole: Uint8Array) => {
     const size = Math.floor(maxMessageBytes / 2);
-    const out: Uint8Array[] = [];
+    const out: Array<Uint8Array> = [];
     for (let offset = 0; offset < whole.byteLength; offset += size) {
       const end = Math.min(offset + size, whole.byteLength);
       out.push(
@@ -395,7 +418,7 @@ test("a hostile part — undeclared tag, over the bound, second assembly — clo
     }
     return out;
   };
-  const hostile: readonly (readonly [string, readonly Uint8Array[]])[] = [
+  const hostile: ReadonlyArray<readonly [string, ReadonlyArray<Uint8Array>]> = [
     [
       "a part for an operation that declared no bound",
       [part({ id: 1, tag: "small", bytes: new Uint8Array(minPartBytes), final: false })],
@@ -475,7 +498,7 @@ test("a hostile part — undeclared tag, over the bound, second assembly — clo
     ["a whole request whose field is not bytes", [ingest({ command: "add", content: "text" })]],
   ];
   for (const [name, packets] of hostile) {
-    const received: Uint8Array[] = [];
+    const received: Array<Uint8Array> = [];
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -500,7 +523,7 @@ test("a hostile part — undeclared tag, over the bound, second assembly — clo
   const content = pattern(4096, 23);
   const whole = ingest({ command: "x".repeat(30_000), content });
   assert.ok(whole.byteLength > minPartBytes, `control packet is ${whole.byteLength} bytes`);
-  const accepted: Uint8Array[] = [];
+  const accepted: Array<Uint8Array> = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -525,10 +548,10 @@ test("a hostile part — undeclared tag, over the bound, second assembly — clo
   );
 });
 
-test("interrupting the caller between parts drops the assembly", async () => {
-  const received: Uint8Array[] = [];
+void test("interrupting the caller between parts drops the assembly", async () => {
+  const received: Array<Uint8Array> = [];
   const content = pattern(600 * 1024, 7);
-  let exits: string[] = [];
+  let exits: Array<string> = [];
   let delivered: string | undefined;
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {
@@ -556,11 +579,11 @@ test("interrupting the caller between parts drops the assembly", async () => {
   assert.deepEqual(exits, [delivered]);
 });
 
-test("a second bulk call sends no part while the first is suspended between two parts", async () => {
-  const received: Uint8Array[] = [];
+void test("a second bulk call sends no part while the first is suspended between two parts", async () => {
+  const received: Array<Uint8Array> = [];
   const first = pattern(600 * 1024, 13);
   const second = pattern(600 * 1024, 19);
-  let sendersWhileHeld: string[] = [];
+  let sendersWhileHeld: Array<string> = [];
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -602,13 +625,13 @@ test("a second bulk call sends no part while the first is suspended between two 
   assert.deepEqual(b, Exit.succeed({ id: String(second.byteLength), sum: checksum(second) }));
   assert.equal(received.length, 2);
   assert.deepEqual(
-    received.map((bytes) => checksum(bytes)).sort(),
-    [checksum(first), checksum(second)].sort(),
+    received.map((bytes) => checksum(bytes)).sort((a, b) => a - b),
+    [checksum(first), checksum(second)].sort((a, b) => a - b),
   );
 });
 
-test("ordinary requests cross a connection while a bulk transfer is suspended", async () => {
-  const received: Uint8Array[] = [];
+void test("ordinary requests cross a connection while a bulk transfer is suspended", async () => {
+  const received: Array<Uint8Array> = [];
   const big = pattern(600 * 1024, 11);
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {
@@ -645,9 +668,9 @@ test("ordinary requests cross a connection while a bulk transfer is suspended", 
   assert.equal(received.length, 2);
 });
 
-test("a bulk request still waiting on the gate fails Closed, having sent nothing", async () => {
-  const received: Uint8Array[] = [];
-  let sendersBefore: string[] = [];
+void test("a bulk request still waiting on the gate fails Closed, having sent nothing", async () => {
+  const received: Array<Uint8Array> = [];
+  let sendersBefore: Array<string> = [];
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -692,10 +715,10 @@ test("a bulk request still waiting on the gate fails Closed, having sent nothing
   assert.equal(received.length, 0);
 });
 
-test("an interrupted transfer's Interrupt reaches the owner before the next request's first part", async () => {
-  const received: Uint8Array[] = [];
+void test("an interrupted transfer's Interrupt reaches the owner before the next request's first part", async () => {
+  const received: Array<Uint8Array> = [];
   const second = pattern(600 * 1024, 19);
-  let sent: string[] = [];
+  let sent: Array<string> = [];
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -748,8 +771,8 @@ test("an interrupted transfer's Interrupt reaches the owner before the next requ
   );
 });
 
-test("a bulk request reaches its owner through a relay whose target connects late", async () => {
-  const received: Uint8Array[] = [];
+void test("a bulk request reaches its owner through a relay whose target connects late", async () => {
+  const received: Array<Uint8Array> = [];
   const content = pattern(twelve, 5);
   let sentBeforeConnect = 0;
   let parts = 0;
@@ -783,11 +806,17 @@ test("a bulk request reaches its owner through a relay whose target connects lat
             connect: scopedConnection(() => {
               const [client, relayEnd] = pair();
               const refused = serve(Attachments.slot.key, relayEnd);
-              if (refused !== undefined) throw refused;
+              if (refused !== undefined) {
+                throw refused;
+              }
               return {
                 send: (message) => {
-                  if (decodeClient(message)._tag === "RequestPart") parts++;
-                  if (!connected) sentBeforeConnect++;
+                  if (decodeClient(message)._tag === "RequestPart") {
+                    parts++;
+                  }
+                  if (!connected) {
+                    sentBeforeConnect++;
+                  }
                   client.send(message);
                 },
                 subscribe: client.subscribe,
@@ -819,7 +848,7 @@ test("a bulk request reaches its owner through a relay whose target connects lat
                 Capability.client(Attachments),
                 Binding.layer([Binding.to(Attachments.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
@@ -837,36 +866,30 @@ test("a bulk request reaches its owner through a relay whose target connects lat
   assert.deepEqual(received[0], content);
 });
 
-test("a bulk operation outside a Binary.protocol is refused where its slot is declared", () => {
+void test("a bulk operation outside a Binary.protocol is refused where its slot is declared", () => {
   const Upload = Rpc.make("upload", {
     payload: { content: Schema.Uint8Array },
     success: Schema.Finite,
   });
   const text = RpcGroup.make(Binary.bulk(Upload, { field: "content", maxBytes: 1024 }));
-  const refusal = (error: unknown) =>
-    error instanceof SewedError &&
-    error.code === "Protocol" &&
-    error.message === "A bulk operation needs a Binary.protocol: upload";
+
   assert.throws(() => Binding.slot("json-bulk", text), refusal);
   assert.throws(() => Capability.define("json-bulk", text), refusal);
   // The same group in a Binary.protocol is fine; only the encoding was wrong.
   assert.equal(Binding.slot("binary-bulk", Binary.protocol(text)).key, "sewed/binding/binary-bulk");
 });
 
-test("Binary.bulk refuses a bound that is not a positive integer of at most 64 MiB", () => {
-  for (const maxBytes of [0, -1, 1.5, Bulk.maxBulkBytes + 1, Number.NaN]) {
+void test("Binary.bulk refuses a bound that is not a positive integer of at most 64 MiB", () => {
+  for (const maxBytes of [0, -1, 1.5, maxBulkBytes + 1, Number.NaN]) {
     assert.throws(
       () => Binary.bulk(Ingest, { field: "content", maxBytes }),
       (error: unknown) => error instanceof SewedError && error.code === "Protocol",
       String(maxBytes),
     );
   }
-  assert.equal(Bulk.maxBulkBytes, 64 * 1024 * 1024);
-  assert.deepEqual(
-    [...Bulk.boundsOf(protocol)],
-    [["ingest", { field: "content", maxBytes: twelve }]],
-  );
-  assert.deepEqual([...Bulk.boundsOf(RpcGroup.make(Small))], []);
+  assert.equal(maxBulkBytes, 64 * 1024 * 1024);
+  assert.deepEqual([...boundsOf(protocol)], [["ingest", { field: "content", maxBytes: twelve }]]);
+  assert.deepEqual([...boundsOf(RpcGroup.make(Small))], []);
 });
 
 /**
@@ -882,14 +905,14 @@ const fromAnotherRealm = (bytes: Uint8Array): Uint8Array => {
     length: bytes.byteLength,
   });
   assert.ok(isBytes(foreign));
-  assert.equal(foreign instanceof Uint8Array, false, "the premise: the view is not from here");
+  assert.equal(Predicate.isUint8Array(foreign), false, "the premise: the view is not from here");
   return foreign;
 };
 
-test("a bulk field another realm made crosses in parts and arrives intact", async () => {
+void test("a bulk field another realm made crosses in parts and arrives intact", async () => {
   const content = pattern(maxMessageBytes * 3);
-  const received: Uint8Array[] = [];
-  const seen: string[] = [];
+  const received: Array<Uint8Array> = [];
+  const seen: Array<string> = [];
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {
       const attachments = yield* Attachments;
@@ -906,8 +929,8 @@ test("a bulk field another realm made crosses in parts and arrives intact", asyn
   assert.deepEqual(received, [content]);
 });
 
-test("an owner handed a bulk field another realm made keeps the connection", async () => {
-  const received: Uint8Array[] = [];
+void test("an owner handed a bulk field another realm made keeps the connection", async () => {
+  const received: Array<Uint8Array> = [];
   const content = pattern(maxMessageBytes * 3);
   const exit = await run(
     Effect.gen(function* () {
@@ -923,12 +946,14 @@ test("an owner handed a bulk field another realm made keeps the connection", asy
   assert.deepEqual(received, [content]);
 });
 
-test("a slice narrows by halves and stops at the floor the owner enforces", () => {
+void test("a slice narrows by halves and stops at the floor the owner enforces", () => {
   assert.equal(narrower(maxMessageBytes), maxMessageBytes / 2);
   let slice: number | undefined = Math.floor(maxMessageBytes / 2);
   const tried = [slice];
-  while ((slice = narrower(slice)) !== undefined) tried.push(slice);
-  assert.deepEqual(tried, [131072, 65536, 32768, minPartBytes]);
+  while ((slice = narrower(slice)) !== undefined) {
+    tried.push(slice);
+  }
+  assert.deepEqual(tried, [131_072, 65_536, 32_768, minPartBytes]);
   // The clamp is what keeps a halving that would step past the floor from landing under it, and
   // answering `undefined` at the floor is what ends the attempt in a Protocol failure.
   assert.equal(narrower(minPartBytes + 1), minPartBytes);
@@ -938,7 +963,7 @@ test("a slice narrows by halves and stops at the floor the owner enforces", () =
   assert.equal(narrower(1), undefined);
 });
 
-test("the in-process path applies no bound", async () => {
+void test("the in-process path applies no bound", async () => {
   const layer = Capability.fromHandlers(Attachments, (implement) =>
     implement({
       ingest: ({ content }) => Effect.succeed({ id: "x", sum: checksum(content) }),
@@ -970,8 +995,8 @@ test("the in-process path applies no bound", async () => {
 // what lets a test land a connection loss inside that exact gap: releasing the final part's own
 // ack, then closing the connection with no `yield*` in between, puts the loss as early as this
 // suite can put it relative to the send it is racing.
-test("closing the connection the instant the final part's ack is released still answers Unknown, not Closed", async () => {
-  const received: Uint8Array[] = [];
+void test("closing the connection the instant the final part's ack is released still answers Unknown, not Closed", async () => {
+  const received: Array<Uint8Array> = [];
   // Three parts at the default 128 KiB slice (two acknowledged, non-final; the third, final):
   // sized so the second acknowledged part's release drives `fragment` straight through the third.
   const content = pattern(300 * 1024, 23);
@@ -1016,8 +1041,8 @@ test("closing the connection the instant the final part's ack is released still 
   assert.equal(error?.reason, "transport/lost-after-send");
 });
 
-test("closing the connection right after an earlier, non-final part's ack still answers Closed", async () => {
-  const received: Uint8Array[] = [];
+void test("closing the connection right after an earlier, non-final part's ack still answers Closed", async () => {
+  const received: Array<Uint8Array> = [];
   const content = pattern(300 * 1024, 23);
   const exit = await overTap(received, (tap) =>
     Effect.gen(function* () {

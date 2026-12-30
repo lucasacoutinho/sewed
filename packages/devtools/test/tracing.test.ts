@@ -3,11 +3,12 @@ import { test } from "node:test";
 import { Effect, Layer, Schema, Tracer } from "effect";
 import { DevToolsClient } from "effect/devtools";
 import { Diagnostics } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
-import * as DevTools from "../lib/index.js";
+import { main as testingMain } from "@sewed/core/testing";
+import { checkHealth, make as devToolsMake, assertHealthy } from "../lib/index.js";
+import type { Snapshot } from "../lib/index.js";
 import { observeAttributes, traceStore } from "../lib/tracing.js";
 
-test("an unfinished upstream RPC span exposes its binding attributes", async () => {
+void test("an unfinished upstream RPC span exposes its binding attributes", async () => {
   const store = traceStore(16);
   const layer = Layer.effect(
     Tracer.Tracer,
@@ -33,7 +34,7 @@ test("an unfinished upstream RPC span exposes its binding attributes", async () 
   );
 });
 
-test("the upstream Effect tracer preserves parentage and exposes only selected metadata", async () => {
+void test("the upstream Effect tracer preserves parentage and exposes only selected metadata", async () => {
   const store = traceStore(16);
   const layer = Layer.effect(
     Tracer.Tracer,
@@ -59,7 +60,9 @@ test("the upstream Effect tracer preserves parentage and exposes only selected m
   );
   const result = store.snapshot();
   assert.equal(result.spans.length, 2);
-  for (const span of result.spans) Schema.decodeSync(Diagnostics.TraceSpan)(span);
+  for (const span of result.spans) {
+    Schema.decodeSync(Diagnostics.TraceSpan)(span);
+  }
   const parent = result.spans.find((span) => span.name === "parent");
   const child = result.spans.find((span) => span.name === "child");
   assert.ok(parent);
@@ -75,7 +78,7 @@ test("the upstream Effect tracer preserves parentage and exposes only selected m
   assert.equal(JSON.stringify(result).includes("private"), false);
 });
 
-test("span retention is bounded and reports eviction", async () => {
+void test("span retention is bounded and reports eviction", async () => {
   const store = traceStore(2);
   const layer = Layer.effect(
     Tracer.Tracer,
@@ -94,7 +97,7 @@ test("span retention is bounded and reports eviction", async () => {
   assert.equal(store.health({ complete: true, dropped: 0 }).complete, false);
 });
 
-test("validated trace identifiers cannot alias another trace/span pair", () => {
+void test("validated trace identifiers cannot alias another trace/span pair", () => {
   const store = traceStore(8);
   const placement = { runtime: "worker" as const, runtimeId: "worker-1", threadId: 1 };
   for (const [traceId, spanId] of [
@@ -128,7 +131,7 @@ test("validated trace identifiers cannot alias another trace/span pair", () => {
   );
 });
 
-test("validated runtime and queue identifiers cannot alias another queue", () => {
+void test("validated runtime and queue identifiers cannot alias another queue", () => {
   const store = traceStore(8);
   for (const [runtimeId, queueId] of [
     ["runtime\u0000part", "queue"],
@@ -160,7 +163,7 @@ test("validated runtime and queue identifiers cannot alias another queue", () =>
   );
 });
 
-test("forwarded spans and events join by trace and span while preserving interleaved order", () => {
+void test("forwarded spans and events join by trace and span while preserving interleaved order", () => {
   const store = traceStore(8);
   const placement = { runtime: "worker" as const, runtimeId: "worker-7", threadId: 7 };
   store.sendObservation({
@@ -209,7 +212,7 @@ test("forwarded spans and events join by trace and span while preserving interle
   ]);
 });
 
-test("health and queue observations are latest-value bounded and clear on closure", () => {
+void test("health and queue observations are latest-value bounded and clear on closure", () => {
   const store = traceStore(1);
   const placement = { runtime: "utility" as const, runtimeId: "utility-1", threadId: 0 };
   store.sendObservation({ _tag: "RuntimeSample", delayMs: 1, intervalMs: 500, ...placement });
@@ -241,7 +244,7 @@ test("health and queue observations are latest-value bounded and clear on closur
   assert.equal(store.health({ complete: true, dropped: 0 }).queues.length, 0);
 });
 
-test("queue closure is scoped by runtime and owner closure clears ownerless client queues", () => {
+void test("queue closure is scoped by runtime and owner closure clears ownerless client queues", () => {
   const store = traceStore(8);
   const worker = { runtime: "worker" as const, runtimeId: "worker-1", threadId: 1 };
   const utility = { runtime: "utility" as const, runtimeId: "utility-1", threadId: 0 };
@@ -275,7 +278,7 @@ test("queue closure is scoped by runtime and owner closure clears ownerless clie
   assert.equal(queues.length, 0);
 });
 
-test("trace event drops count retained events and ended spans cannot regress", () => {
+void test("trace event drops count retained events and ended spans cannot regress", () => {
   const store = traceStore(1);
   const placement = { runtime: "worker" as const, runtimeId: "worker-1", threadId: 1 };
   store.sendObservation({
@@ -333,7 +336,7 @@ test("trace event drops count retained events and ended spans cannot regress", (
   assert.equal(snapshot.spans[0]?.outcome, "running");
 });
 
-test("diagnostic sequence gaps make health incomplete and report missing records", () => {
+void test("diagnostic sequence gaps make health incomplete and report missing records", () => {
   const store = traceStore(8);
   const placement = { runtime: "main" as const, runtimeId: "main", threadId: 0 };
   const sample = (delayMs: number) => ({
@@ -351,7 +354,7 @@ test("diagnostic sequence gaps make health incomplete and report missing records
   assert.equal(health.complete, false);
 });
 
-test("observation schema rejects unbounded labels and non-finite samples", () => {
+void test("observation schema rejects unbounded labels and non-finite samples", () => {
   assert.throws(() =>
     Schema.decodeSync(Diagnostics.TraceSpan)({
       _tag: "TraceSpan",
@@ -377,7 +380,7 @@ test("observation schema rejects unbounded labels and non-finite samples", () =>
   );
 });
 
-test("runtimeStats retain lag percentiles, blocking events, memory growth, and leak warnings", () => {
+void test("runtimeStats retain lag percentiles, blocking events, memory growth, and leak warnings", () => {
   const store = traceStore(16);
   const renderer = { runtime: "renderer" as const, runtimeId: "renderer:1/a", threadId: 0 };
   const main = { runtime: "main" as const, runtimeId: "main", threadId: 0 };
@@ -414,7 +417,7 @@ test("runtimeStats retain lag percentiles, blocking events, memory growth, and l
   store.consume([
     {
       sequence: 1,
-      timestamp: 1_000,
+      timestamp: 1000,
       event: {
         _tag: "RequestStarted",
         ownerId: "worker-1",
@@ -453,7 +456,7 @@ test("runtimeStats retain lag percentiles, blocking events, memory growth, and l
   assert.ok(leakKinds.has("memory-growth"));
   assert.ok(leakKinds.has("resource-pressure"));
 
-  const fakeSnapshot: DevTools.Snapshot = {
+  const fakeSnapshot: Snapshot = {
     capturedAt: 25_000,
     capacity: 16,
     diagnostics: {
@@ -474,7 +477,7 @@ test("runtimeStats retain lag percentiles, blocking events, memory growth, and l
     droppedTraceEvents: 0,
     health,
   };
-  const report = DevTools.checkHealth(fakeSnapshot, {
+  const report = checkHealth(fakeSnapshot, {
     maxRendererBlockingMs: 16,
     maxEventLoopP99Ms: 50,
     maxLeaks: 0,
@@ -483,11 +486,11 @@ test("runtimeStats retain lag percentiles, blocking events, memory growth, and l
   assert.ok(report.violations.some((v) => v.includes("parseHugeDocument")));
 });
 
-test("Diagnostics.instrument attributes synchronous blocking Effect turns to the active span", async () => {
+void test("Diagnostics.instrument attributes synchronous blocking Effect turns to the active span", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const tools = yield* DevTools.make({ capacity: 64, intervalMs: 500 });
+        const tools = yield* devToolsMake({ capacity: 64, intervalMs: 500 });
         yield* Diagnostics.instrument(
           Effect.gen(function* () {
             // Yield once so the heavy turn runs inside the instrumented scheduler's dispatcher.
@@ -512,12 +515,10 @@ test("Diagnostics.instrument attributes synchronous blocking Effect turns to the
         );
         assert.ok(turn.durationMs >= 10);
 
-        const failed = yield* DevTools.assertHealthy(snapshot, { maxMainBlockingMs: 5 }).pipe(
-          Effect.flip,
-        );
+        const failed = yield* assertHealthy(snapshot, { maxMainBlockingMs: 5 }).pipe(Effect.flip);
         assert.equal(failed.code, "Limit");
         assert.match(failed.message, /heavySyncCompute/);
-      }).pipe(Effect.provide(Testing.main)),
+      }).pipe(Effect.provide(testingMain)),
     ),
   );
 });

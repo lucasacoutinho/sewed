@@ -3,20 +3,20 @@ import { test } from "node:test";
 import { threadId } from "node:worker_threads";
 import { Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 import { Binding, SewedError } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { Worker, main } from "@sewed/core/testing";
 import { Workspace, WorkspaceProtocol } from "../src/shared/workspace.ts";
 
-const entry = Testing.Worker.entry(
+const entry = Worker.entry(
   new URL("../dist/worker/workspace.js", import.meta.url),
   WorkspaceProtocol,
   { bindings: [] },
 );
 
-test("independent client environments share one worker without sharing their lifetimes", async () => {
+void test("independent client environments share one worker without sharing their lifetimes", async () => {
   const owner = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const owner = yield* Testing.Worker.spawn(entry);
+        const owner = yield* Worker.spawn(entry);
         const root = yield* Effect.scope;
         const firstScope = yield* Scope.fork(root);
         const secondScope = yield* Scope.fork(root);
@@ -57,8 +57,7 @@ test("independent client environments share one worker without sharing their lif
         const closed = yield* Effect.flip(first.increment()).pipe(
           Effect.provideContext(firstContext),
         );
-        assert.ok(closed instanceof SewedError);
-        assert.equal(closed.code, "Closed");
+        assert.ok(SewedError.isCode("Closed")(closed));
         assert.equal(yield* second.current().pipe(Effect.provideContext(secondContext)), 1);
         assert.equal(yield* second.increment().pipe(Effect.provideContext(secondContext)), 2);
         assert.equal(
@@ -72,7 +71,7 @@ test("independent client environments share one worker without sharing their lif
         assert.equal(yield* later.thread().pipe(Effect.provideContext(context)), firstThread);
         return owner;
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
-  assert.equal(await Effect.runPromise(owner.awaitExit.pipe(Effect.provide(Testing.main))), 0);
+  assert.equal(await Effect.runPromise(owner.awaitExit.pipe(Effect.provide(main))), 0);
 });

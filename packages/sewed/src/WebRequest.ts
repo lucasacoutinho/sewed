@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import type { Effect } from "effect";
-import * as Binary from "./Binary.ts";
+import { Bytes } from "./Binary.ts";
 import type { SewedError } from "./SewedError.ts";
 
 export const ResourceType = Schema.Literals([
@@ -22,7 +22,7 @@ export type ResourceType = typeof ResourceType.Type;
 
 const patternSyntax =
   /^(\*|[a-z][a-z0-9+.-]*):\/\/(\*|\*\.[^/*:]+|[^/*:]*)(?::(\*|\d{1,5}))?(\/.*)$/;
-const escape = (text: string) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+const escape = (text: string) => text.replaceAll(/[.+?^${}()|[\]\\]/g, String.raw`\$&`);
 const defaultPorts = new Map([
   ["http:", "80"],
   ["https:", "443"],
@@ -38,12 +38,17 @@ const defaultPorts = new Map([
  * 0-65535; explicit default ports match URLs whose parser has omitted that port.
  */
 export const compilePattern = (pattern: string): ((url: URL) => boolean) => {
-  if (pattern === "<all_urls>") return () => true;
+  if (pattern === "<all_urls>") {
+    return () => true;
+  }
   const match = patternSyntax.exec(pattern);
-  if (match === null) throw new TypeError(`Invalid URL pattern: ${pattern}`);
+  if (match === null) {
+    throw new TypeError(`Invalid URL pattern: ${pattern}`);
+  }
   const [, scheme = "", host = "", port, path = ""] = match;
-  if (host === "" && scheme !== "file")
+  if (host === "" && scheme !== "file") {
     throw new TypeError(`URL pattern needs a host unless its scheme is file: ${pattern}`);
+  }
   const schemes = scheme === "*" ? ["http:", "https:"] : [`${scheme}:`];
   const hostname = host.toLowerCase();
   const matchHost =
@@ -52,8 +57,9 @@ export const compilePattern = (pattern: string): ((url: URL) => boolean) => {
       : hostname.startsWith("*.")
         ? (value: string) => value === hostname.slice(2) || value.endsWith(hostname.slice(1))
         : (value: string) => value === hostname;
-  if (port !== undefined && port !== "*" && Number(port) > 65535)
+  if (port !== undefined && port !== "*" && Number(port) > 65_535) {
     throw new TypeError(`Invalid URL pattern port: ${pattern}`);
+  }
   const expectedPort = port === undefined || port === "*" ? undefined : String(Number(port));
   const matchPort = (url: URL) =>
     expectedPort === undefined || (url.port || defaultPorts.get(url.protocol)) === expectedPort;
@@ -70,8 +76,8 @@ export const Pattern = Schema.String.check(
     try {
       compilePattern(pattern);
       return true;
-    } catch (cause) {
-      return cause instanceof Error ? cause.message : "Invalid URL pattern";
+    } catch (error) {
+      return error instanceof Error ? error.message : "Invalid URL pattern";
     }
   }),
 );
@@ -83,7 +89,7 @@ export const Pattern = Schema.String.check(
  * recognize the same blob after resolution instead of losing its identity to a bare `"bytes"` kind.
  */
 export const UploadPart = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("bytes"), bytes: Binary.Bytes }),
+  Schema.Struct({ kind: Schema.Literal("bytes"), bytes: Bytes }),
   Schema.Struct({
     kind: Schema.Literal("file"),
     path: Schema.String,
@@ -94,7 +100,7 @@ export const UploadPart = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("blob"),
     id: Schema.String,
-    bytes: Schema.optionalKey(Binary.Bytes),
+    bytes: Schema.optionalKey(Bytes),
   }),
 ]);
 export type UploadPart = typeof UploadPart.Type;

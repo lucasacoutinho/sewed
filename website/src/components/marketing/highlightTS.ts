@@ -40,7 +40,7 @@ const token =
   /(\/\/[^\n]*)|(\/\*[\s\S]*?\*\/)|("(?:[^"\\]|\\.)*")|('(?:[^'\\]|\\.)*')|(`(?:[^`\\]|\\.)*`)|\b([A-Za-z_$][a-zA-Z0-9_$]*)\b|\b(\d+)\b/g;
 
 const escape = (text: string): string =>
-  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 const span = (kind: string, text: string): string => `<span class="sw-tok-${kind}">${text}</span>`;
 
@@ -49,17 +49,24 @@ export const highlightTS = (source: string): string => {
   let last = 0;
   token.lastIndex = 0;
   for (let match = token.exec(source); match !== null; match = token.exec(source)) {
-    if (match.index > last) out += escape(source.slice(last, match.index));
+    if (match.index > last) {
+      out += escape(source.slice(last, match.index));
+    }
     const [text, lineComment, blockComment, dq, sq, template, identifier, number] = match;
-    if (lineComment !== undefined || blockComment !== undefined) out += span("c", escape(text));
-    else if (dq !== undefined || sq !== undefined || template !== undefined) {
+    if (lineComment !== undefined || blockComment !== undefined) {
+      out += span("c", escape(text));
+    } else if (dq !== undefined || sq !== undefined || template !== undefined) {
       out += span("s", escape(text));
     } else if (identifier !== undefined) {
       const kind = keywords.has(identifier) ? "k" : /^[A-Z]/.test(identifier) ? "t" : "v";
       out += span(kind, identifier);
-    } else if (number !== undefined) out += span("n", text);
+    } else if (number !== undefined) {
+      out += span("n", text);
+    }
     last = token.lastIndex;
   }
-  if (last < source.length) out += escape(source.slice(last));
+  if (last < source.length) {
+    out += escape(source.slice(last));
+  }
   return out;
 };

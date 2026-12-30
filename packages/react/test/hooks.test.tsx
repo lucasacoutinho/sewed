@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as React from "react";
+import React from "react";
 import { renderToString } from "react-dom/server";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding, SewedError } from "@sewed/core";
-import * as Action from "../src/internal/Action.ts";
-import type * as Connection from "../src/internal/Connection.ts";
+import { make as actionMake } from "../src/internal/Action.ts";
+import type { RuntimeStore } from "../src/internal/Connection.ts";
 import { RuntimeProvider, useAction, useClient, useResource, useStream } from "../src/index.ts";
 import { emptyRuntime, sourceOf } from "./runtime.ts";
 
@@ -17,10 +17,14 @@ const Protocol = RpcGroup.make(
 const Slot = Binding.slot("hooks-test", Protocol);
 
 const waitFor = async (predicate: () => boolean, description: string): Promise<void> => {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + 2000;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
-    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${description}`);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2);
+    });
   }
 };
 
@@ -45,18 +49,22 @@ const renderedHooks = () => {
   return captured;
 };
 
-const Probe = () => {
+const Probe = ({
+  onRender,
+}: {
+  readonly onRender: (value: { readonly client: Binding.Client<ProtocolRpcs> }) => void;
+}) => {
   const client = useClient(Slot);
   const action = useAction((key: string) => client.read({ key }));
   const stream = useStream(() => client.changes(), [client]);
   const resource = useResource(() => client.read({ key: "resource" }), [client]);
-  captured = { client };
+  onRender({ client });
   return (
     <div data-action={action.status} data-stream={stream.status} data-resource={resource.status} />
   );
 };
 
-const neverStore: Connection.RuntimeStore = {
+const neverStore: RuntimeStore = {
   subscribe: () => () => {},
   getSnapshot: () => ({ status: "connecting" }),
   close: () => {},
@@ -65,11 +73,15 @@ const neverStore: Connection.RuntimeStore = {
   run: () => new Promise(() => {}),
 };
 
-test("renders without throwing while the runtime is connecting: idle and loading", () => {
+void test("renders without throwing while the runtime is connecting: idle and loading", () => {
   captured = undefined;
   const html = renderToString(
     <RuntimeProvider store={neverStore}>
-      <Probe />
+      <Probe
+        onRender={(value) => {
+          captured = value;
+        }}
+      />
     </RuntimeProvider>,
   );
   assert.match(html, /data-action="idle"/);
@@ -78,10 +90,10 @@ test("renders without throwing while the runtime is connecting: idle and loading
   assert.ok(captured);
 });
 
-test("renders without throwing while the runtime is unavailable: the same idle/loading marks, and useClient fails Closed", async () => {
+void test("renders without throwing while the runtime is unavailable: the same idle/loading marks, and useClient fails Closed", async () => {
   captured = undefined;
   const cause = Cause.fail(new Error("no runtime"));
-  const unavailableStore: Connection.RuntimeStore = {
+  const unavailableStore: RuntimeStore = {
     subscribe: () => () => {},
     getSnapshot: () => ({ status: "unavailable", cause }),
     close: () => {},
@@ -93,12 +105,20 @@ test("renders without throwing while the runtime is unavailable: the same idle/l
   };
   const connectingHtml = renderToString(
     <RuntimeProvider store={neverStore}>
-      <Probe />
+      <Probe
+        onRender={(value) => {
+          captured = value;
+        }}
+      />
     </RuntimeProvider>,
   );
   const unavailableHtml = renderToString(
     <RuntimeProvider store={unavailableStore}>
-      <Probe />
+      <Probe
+        onRender={(value) => {
+          captured = value;
+        }}
+      />
     </RuntimeProvider>,
   );
   // Same component, same props, two different runtime stores: an identical render proves no
@@ -121,9 +141,9 @@ test("renders without throwing while the runtime is unavailable: the same idle/l
   }
 });
 
-test("useAction's run fails Closed when the runtime it was memoized on is unavailable", async () => {
+void test("useAction's run fails Closed when the runtime it was memoized on is unavailable", async () => {
   const closed = new SewedError({ code: "Closed", message: "The Sewed runtime is unavailable" });
-  const store = Action.make<number, never>(sourceOf(Effect.fail(closed)));
+  const store = actionMake<number, never>(sourceOf(Effect.fail(closed)));
   const unsubscribe = store.subscribe(() => undefined);
   store.run(() => Effect.succeed(1), "latest");
   await waitFor(() => store.getSnapshot().status === "failure", "action Closed failure");

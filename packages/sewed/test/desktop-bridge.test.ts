@@ -4,11 +4,11 @@ import { Effect, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { Binding, Decidables, Decision, Renderer, SewedError } from "../src/index.ts";
 import { App, BrowserWindow, DesktopBridge, host } from "../src/desktop.ts";
-import * as Testing from "../src/Testing.ts";
+import { main, desktop } from "../src/Testing.ts";
 import { resolveUtilityRuntime } from "../src/internal/SubprocessUtilityHost.ts";
 import { pair } from "../src/internal/Transport.ts";
 
-test("Renderer.view validates views:// paths and rejects traversal", () => {
+void test("Renderer.view validates views:// paths and rejects traversal", () => {
   const valid = Renderer.view("mainview/index.html");
   assert.equal(valid.url.href, "views://mainview/index.html");
   assert.throws(() => Renderer.view("../secret/index.html"), /Invalid view path/);
@@ -17,7 +17,7 @@ test("Renderer.view validates views:// paths and rejects traversal", () => {
   assert.throws(() => Renderer.view("mainview/../other/index.html"), /Invalid view path/);
 });
 
-test("DesktopBridge enforces bound document, same-document navigation, and teardown", async () => {
+void test("DesktopBridge enforces bound document, same-document navigation, and teardown", async () => {
   const Ping = RpcGroup.make(Rpc.make("ping", { success: Schema.String, error: SewedError }));
   const Slot = Binding.slot("bridge-ping", Ping);
 
@@ -68,12 +68,12 @@ test("DesktopBridge enforces bound document, same-document navigation, and teard
         });
         clientConn.close();
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
 });
 
-test("Testing.desktop supports App.decide quit veto and Window.Close veto", async () => {
-  const memory = Testing.desktop({ appName: "veto-test" });
+void test("Testing.desktop supports App.decide quit veto and Window.Close veto", async () => {
+  const memory = desktop({ appName: "veto-test" });
 
   await Effect.runPromise(
     Effect.scoped(
@@ -109,7 +109,7 @@ test("Testing.desktop supports App.decide quit veto and Window.Close veto", asyn
   );
 });
 
-test("resolveUtilityRuntime prefers sibling bun interpreter over BUN_BE_BUN in compiled AOT launchers", () => {
+void test("resolveUtilityRuntime prefers sibling bun interpreter over BUN_BE_BUN in compiled AOT launchers", () => {
   assert.deepEqual(
     resolveUtilityRuntime({
       execPath: "/usr/bin/node",
@@ -132,24 +132,24 @@ test("resolveUtilityRuntime prefers sibling bun interpreter over BUN_BE_BUN in c
 
   assert.deepEqual(
     resolveUtilityRuntime({
-      execPath: "C:\\App\\bin\\BUN.EXE",
+      execPath: String.raw`C:\App\bin\BUN.EXE`,
       platform: "win32",
       versions: { bun: "1.5.0" },
       fileExists: () => true,
     }),
-    { execPath: "C:\\App\\bin\\BUN.EXE", bunBeBun: false },
+    { execPath: String.raw`C:\App\bin\BUN.EXE`, bunBeBun: false },
   );
 
   // Bun 1.5 native AOT launcher with pruneInterpreter: false ships sibling bun(.exe).
   assert.deepEqual(
     resolveUtilityRuntime({
-      execPath: "C:\\Users\\demo\\AppData\\Local\\Programs\\lbot\\bin\\launcher.exe",
+      execPath: String.raw`C:\Users\demo\AppData\Local\Programs\lbot\bin\launcher.exe`,
       platform: "win32",
       versions: { bun: "1.5.0" },
-      fileExists: (p) => p === "C:\\Users\\demo\\AppData\\Local\\Programs\\lbot\\bin\\bun.exe",
+      fileExists: (p) => p === String.raw`C:\Users\demo\AppData\Local\Programs\lbot\bin\bun.exe`,
     }),
     {
-      execPath: "C:\\Users\\demo\\AppData\\Local\\Programs\\lbot\\bin\\bun.exe",
+      execPath: String.raw`C:\Users\demo\AppData\Local\Programs\lbot\bin\bun.exe`,
       bunBeBun: false,
     },
   );
@@ -167,11 +167,11 @@ test("resolveUtilityRuntime prefers sibling bun interpreter over BUN_BE_BUN in c
   // Single-file bytecode launcher without sibling bun falls back to BUN_BE_BUN=1.
   assert.deepEqual(
     resolveUtilityRuntime({
-      execPath: "C:\\App\\bin\\launcher.exe",
+      execPath: String.raw`C:\App\bin\launcher.exe`,
       platform: "win32",
       versions: { bun: "1.4.4" },
       fileExists: () => false,
     }),
-    { execPath: "C:\\App\\bin\\launcher.exe", bunBeBun: true },
+    { execPath: String.raw`C:\App\bin\launcher.exe`, bunBeBun: true },
   );
 });

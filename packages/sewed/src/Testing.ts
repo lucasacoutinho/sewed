@@ -1,14 +1,18 @@
 import { Cause, Effect, Layer, Queue, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import type { Rpc } from "effect/rpc";
-import { clientContext, factoryOf, makeBound, to, type Slot } from "./Binding.ts";
-import * as Capability from "./Capability.ts";
-import * as Decision from "./Decision.ts";
+import { clientContext, factoryOf, makeBound, to } from "./Binding.ts";
+import type { Slot } from "./Binding.ts";
+import { client as capabilityClient } from "./Capability.ts";
+import type { Handlers, Capability } from "./Capability.ts";
+import type { OwnerKind, Owner, Decidable, Requests, ChainOutcome } from "./Decision.ts";
 import { host } from "./Host.ts";
-import * as ContentsPosture from "./internal/ContentsPosture.ts";
-import * as Registry from "./internal/DecisionRegistry.ts";
-import * as RequestStages from "./internal/RequestStages.ts";
-import { tampered, type Tamper } from "./internal/Tamper.ts";
+import { rendererFallbacks, guestFallbacks } from "./internal/ContentsPosture.ts";
+import { decide as registryDecide, make as registryMake } from "./internal/DecisionRegistry.ts";
+import type { Registry } from "./internal/DecisionRegistry.ts";
+import { door, filtered, answerOf, protocolError } from "./internal/RequestStages.ts";
+import { tampered } from "./internal/Tamper.ts";
+import type { Tamper } from "./internal/Tamper.ts";
 import {
   ClientContext,
   MainContext,
@@ -18,7 +22,8 @@ import {
 } from "./RuntimeContext.ts";
 import type { InputPolicy } from "./GuestView.ts";
 import { SewedError } from "./SewedError.ts";
-import * as WebRequestData from "./WebRequest.ts";
+import { Filter, compilePattern } from "./WebRequest.ts";
+import type { Event as WebRequestDataEvent } from "./WebRequest.ts";
 
 export const main = Layer.succeed(MainContext, mainIdentity);
 export const renderer = Layer.succeed(RendererContext, rendererIdentity);
@@ -52,10 +57,10 @@ export * as Shell from "./internal/ShellMemory.ts";
  * so on any other owner each would be a member nothing fits. They live on {@link RequestsOwner}
  * alone.
  */
-export interface DecisionOwner<O extends Decision.OwnerKind> extends Decision.Owner<O> {
+export interface DecisionOwner<O extends OwnerKind> extends Owner<O> {
   /** What the real owner would answer for `event`, given the deciders installed on this stand-in. */
   readonly resolve: <Event, Answer, Timing extends "sync" | "async">(
-    decidable: Decision.Decidable<Event, Answer, Timing, "first" | "restrictive", O>,
+    decidable: Decidable<Event, Answer, Timing, "first" | "restrictive", O>,
     event: NoInfer<Event>,
   ) => Effect.Effect<Answer>;
 }
@@ -71,17 +76,17 @@ export interface DecisionOwner<O extends Decision.OwnerKind> extends Decision.Ow
  * It carries both resolutions because its three decidables need both: `Session.Request` ranks its
  * answers and the two header stages fold theirs.
  */
-export interface RequestsOwner extends Decision.Requests {
+export interface RequestsOwner extends Requests {
   /** What the session would answer for `event`, given the deciders installed on this stand-in. */
   readonly resolve: <Event, Answer>(
-    decidable: Decision.Decidable<Event, Answer, "async", "first" | "restrictive", "requests">,
+    decidable: Decidable<Event, Answer, "async", "first" | "restrictive", "requests">,
     event: NoInfer<Event>,
   ) => Effect.Effect<Answer>;
   /** The same, for a chain decidable: the stopping answer, or the event every decider folded into. */
   readonly resolveChain: <Event, Answer>(
-    decidable: Decision.Decidable<Event, Answer, "async", "chain", "requests">,
+    decidable: Decidable<Event, Answer, "async", "chain", "requests">,
     event: NoInfer<Event>,
-  ) => Effect.Effect<Decision.ChainOutcome<Event, Answer>>;
+  ) => Effect.Effect<ChainOutcome<Event, Answer>>;
   /**
    * Subscribes to what {@link emit} pushes, selected by the same filter vocabulary and the same
    * selection `session.requests` applies — `urls` match patterns, an optional `types` list — over
@@ -99,9 +104,9 @@ export interface RequestsOwner extends Decision.Requests {
    * registration scope closing does.
    */
   readonly observe: (
-    filter: WebRequestData.Filter,
+    filter: Filter,
   ) => Effect.Effect<
-    Stream.Stream<WebRequestData.Event, SewedError>,
+    Stream.Stream<WebRequestDataEvent, SewedError>,
     SewedError,
     MainContext | Scope.Scope
   >;
@@ -111,14 +116,12 @@ export interface RequestsOwner extends Decision.Requests {
    * plainly: `requests.emit({ stage: "completed", … })`. Throws a `Protocol` `SewedError` for a
    * `url` that does not parse so typos in test events fail immediately rather than silently dropping.
    */
-  readonly emit: (event: WebRequestData.Event) => void;
+  readonly emit: (event: WebRequestDataEvent) => void;
 }
 
 /** The two members a {@link DecisionOwner} has, over whichever registry its constructor built. */
-const standIn = <O extends Decision.OwnerKind>(
-  registry: Registry.Registry<O>,
-): DecisionOwner<O> => ({
-  decide: Registry.decide(registry, { isClosed: () => false }),
+const standIn = <O extends OwnerKind>(registry: Registry<O>): DecisionOwner<O> => ({
+  decide: registryDecide(registry, { isClosed: () => false }),
   resolve: (decidable, event) => registry.resolveAsync(decidable, event),
 });
 
@@ -146,9 +149,9 @@ const standIn = <O extends Decision.OwnerKind>(
  * installs are invisible to every other test and there is nothing to reset between them. A stand-in
  * has no closed state, so an install never fails the way a closed window's does.
  */
-export const owner = <O extends Exclude<Decision.OwnerKind, "contents" | "requests">>(
+export const owner = <O extends Exclude<OwnerKind, "contents" | "requests">>(
   kind: O,
-): DecisionOwner<O> => standIn(Registry.make({ owner: kind }));
+): DecisionOwner<O> => standIn(registryMake({ owner: kind }));
 
 /**
  * The stand-in for a web contents, which is the one owner kind with no posture-free form: a
@@ -164,21 +167,18 @@ export const contents = (
   of: { readonly of: "window" } | { readonly of: "guest"; readonly input?: InputPolicy },
 ): DecisionOwner<"contents"> =>
   standIn(
-    Registry.make({
+    registryMake({
       owner: "contents",
-      fallbacks:
-        of.of === "window"
-          ? ContentsPosture.rendererFallbacks()
-          : ContentsPosture.guestFallbacks(of.input),
+      fallbacks: of.of === "window" ? rendererFallbacks() : guestFallbacks(of.input),
     }),
   );
 
-const decodeRequestFilter = Schema.decodeUnknownSync(WebRequestData.Filter);
+const decodeRequestFilter = Schema.decodeUnknownSync(Filter);
 
 /** One `observe` subscriber's own filter, compiled once at subscription time, matching `internal/WebRequest.ts`'s own `Tap`. */
 interface RequestTap {
   readonly matches: (url: URL, type: string) => boolean;
-  readonly offer: (event: WebRequestData.Event) => void;
+  readonly offer: (event: WebRequestDataEvent) => void;
 }
 
 /**
@@ -193,13 +193,13 @@ interface RequestTap {
  * event synchronously to every open `observe` stream whose compiled filter selects it.
  */
 export const requests = (): RequestsOwner => {
-  const registry = Registry.make({ owner: "requests" });
-  const install = Registry.decide(registry, { isClosed: () => false });
+  const registry = registryMake({ owner: "requests" });
+  const install = registryDecide(registry, { isClosed: () => false });
   const taps = new Set<RequestTap>();
   return {
     intercept: (decidable, filter, decider) =>
-      Effect.flatMap(RequestStages.door(decidable, filter), ({ ops, selects }) =>
-        install(decidable, RequestStages.filtered(ops, selects, RequestStages.answerOf(decider))),
+      Effect.flatMap(door(decidable, filter), ({ ops, selects }) =>
+        install(decidable, filtered(ops, selects, answerOf(decider))),
       ),
     resolve: (decidable, event) => registry.resolveAsync(decidable, event),
     resolveChain: (decidable, event) => registry.resolveChain(decidable, event),
@@ -209,18 +209,16 @@ export const requests = (): RequestsOwner => {
         const settings = yield* Effect.try({
           try: () => decodeRequestFilter(filter),
           catch: (cause) =>
-            cause instanceof SewedError
-              ? cause
-              : RequestStages.protocolError("Invalid request filter", cause),
+            cause instanceof SewedError ? cause : protocolError("Invalid request filter", cause),
         });
-        const patterns = settings.urls.map(WebRequestData.compilePattern);
+        const patterns = settings.urls.map(compilePattern);
         const types = settings.types === undefined ? undefined : new Set<string>(settings.types);
         // Bounded the same way `Observation.listen`'s own queue is: overflow fails this
         // subscription with `Limit` and leaves every other observer untouched. `Cause.Done`
         // joins the error channel so the release step below can end the queue outright, the
         // same shape `internal/Observers.ts`'s own per-subscriber queue carries; `Stream.fromQueue`
         // excludes it from what `observe` answers, so a caller never sees it.
-        const queue = yield* Queue.bounded<WebRequestData.Event, SewedError | Cause.Done>(128);
+        const queue = yield* Queue.bounded<WebRequestDataEvent, SewedError | Cause.Done>(128);
         const tap: RequestTap = {
           matches: (url, type) =>
             (types === undefined || types.has(type)) && patterns.some((allows) => allows(url)),
@@ -255,11 +253,14 @@ export const requests = (): RequestsOwner => {
       }),
     emit: (event) => {
       const parsed = URL.parse(event.url);
-      if (parsed === null)
-        throw RequestStages.protocolError(
-          `Testing.requests().emit was given an unparseable url: ${event.url}`,
-        );
-      for (const tap of taps) if (tap.matches(parsed, event.resourceType)) tap.offer(event);
+      if (parsed === null) {
+        throw protocolError(`Testing.requests().emit was given an unparseable url: ${event.url}`);
+      }
+      for (const tap of taps) {
+        if (tap.matches(parsed, event.resourceType)) {
+          tap.offer(event);
+        }
+      }
     },
   };
 };
@@ -276,7 +277,7 @@ export interface Options {
 
 export const layer = <Rpcs extends Rpc.Any, E, R>(
   slot: Slot<Rpcs>,
-  handlers: Capability.Handlers<Rpcs, E, R>,
+  handlers: Handlers<Rpcs, E, R>,
   options: Options = {},
 ): Layer.Layer<ClientContext, E | SewedError, R> =>
   Layer.effect(
@@ -305,8 +306,8 @@ export const layer = <Rpcs extends Rpc.Any, E, R>(
  * `Capability.fromHandlers` dispatches in process and proves behaviour only.
  */
 export const client = <Rpcs extends Rpc.Any, Key extends string, E, R>(
-  capability: Capability.Capability<Rpcs, Key>,
-  handlers: Capability.Handlers<Rpcs, E, R>,
+  capability: Capability<Rpcs, Key>,
+  handlers: Handlers<Rpcs, E, R>,
   options: Options = {},
-): Layer.Layer<Capability.Capability<Rpcs, Key>, E | SewedError, R> =>
-  Capability.client(capability).pipe(Layer.provide(layer(capability.slot, handlers, options)));
+): Layer.Layer<Capability<Rpcs, Key>, E | SewedError, R> =>
+  capabilityClient(capability).pipe(Layer.provide(layer(capability.slot, handlers, options)));

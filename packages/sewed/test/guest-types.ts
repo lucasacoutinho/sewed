@@ -1,5 +1,7 @@
-import { Effect, Layer, Schema, Scope, Stream } from "effect";
-import { Binding, Decidables, Decision, MainContext, SewedError, WebContents } from "@sewed/core";
+import type { Layer, Scope } from "effect";
+import { Effect, Schema, Stream } from "effect";
+import type { MainContext, SewedError, WebContents } from "@sewed/core";
+import { Binding, Decidables, Decision } from "@sewed/core";
 import { BrowserWindow, Capability, GuestView, WebContentsView } from "@sewed/core/main";
 
 const usage: Effect.Effect<void, SewedError, MainContext | Scope.Scope> = Effect.gen(function* () {
@@ -45,11 +47,11 @@ void usage;
 const declared = Effect.gen(function* () {
   const guest = yield* GuestView.make({ navigation: [], automation: { evaluate: true } });
   // @ts-expect-error setNavigationPolicy is gone: a guest's navigation policy is fixed at creation.
-  yield* guest.setNavigationPolicy([]);
+  void guest.setNavigationPolicy;
   // @ts-expect-error devtools was not declared, so the member does not exist.
-  yield* guest.automation.devtools("Runtime.evaluate", undefined, Schema.Unknown);
+  void guest.automation.devtools;
   // @ts-expect-error input was not declared, so the member does not exist.
-  yield* guest.automation.input({ type: "keyDown", keyCode: "a" });
+  void guest.automation.input;
   const narrow = yield* GuestView.make({
     navigation: [],
     automation: { devtools: ["Runtime.evaluate"] },
@@ -58,7 +60,7 @@ const declared = Effect.gen(function* () {
   yield* narrow.automation.devtools("Runtime.callFunctionOn", undefined, Schema.Unknown);
   const plain = yield* GuestView.make({ navigation: [] });
   // @ts-expect-error No automation was declared.
-  yield* plain.automation.evaluate("1", Schema.Unknown);
+  void plain.automation.evaluate;
 });
 void declared;
 
@@ -68,9 +70,9 @@ const separation = Effect.gen(function* () {
   yield* guest.webContents.load;
   const view = yield* WebContentsView.make();
   // @ts-expect-error A renderer view has no navigate.
-  yield* view.navigate("https://example.com/");
+  void view.navigate;
   // @ts-expect-error A renderer view has no automation.
-  view.automation;
+  void view.automation;
 });
 void separation;
 
@@ -91,7 +93,7 @@ const inputPolicy = Effect.gen(function* () {
   );
   // @ts-expect-error setInputPolicy is gone: a guest's input policy is fixed at construction and
   // decided further only through webContents.decide, matching setNavigationPolicy's own removal.
-  yield* guest.setInputPolicy("allow");
+  void guest.setInputPolicy;
 });
 void inputPolicy;
 
@@ -104,7 +106,7 @@ const hosted = Effect.gen(function* () {
   const bound = Binding.to(GuestView.capability.slot, owner);
   void bound;
   // @ts-expect-error The removed hosted owner is gone; a guest has no host member.
-  yield* guest.host({ navigate: true, capture: false });
+  void guest.host;
   // @ts-expect-error A host policy names both gates.
   GuestView.native(guest, { navigate: true });
 });

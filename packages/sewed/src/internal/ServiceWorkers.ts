@@ -1,23 +1,21 @@
 import { Effect, Stream } from "effect";
 import type { Scope } from "effect";
-import { MainContext } from "../RuntimeContext.ts";
+import type { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as ServiceWorker from "../ServiceWorker.ts";
-import * as Observation from "./Observation.ts";
+import type { Info, Started, Event } from "../ServiceWorker.ts";
+import { fromEmitter } from "./Observation.ts";
 import type { SessionIdentity as Handle } from "./SessionRegistry.ts";
 import { asynchronous, operation, resolved } from "./SessionSettings.ts";
 
 export interface ServiceWorkers {
-  readonly running: Effect.Effect<readonly ServiceWorker.Info[], SewedError, MainContext>;
+  readonly running: Effect.Effect<ReadonlyArray<Info>, SewedError, MainContext>;
   /** One worker by its version id, or `null` when no worker has it. */
-  readonly info: (
-    versionId: number,
-  ) => Effect.Effect<ServiceWorker.Info | null, SewedError, MainContext>;
+  readonly info: (versionId: number) => Effect.Effect<Info | null, SewedError, MainContext>;
   /**
    * Starts the worker registered for a scope, or answers the one already running, as its version
    * id, scope and script. Electron marks this experimental.
    */
-  readonly start: (scope: string) => Effect.Effect<ServiceWorker.Started, SewedError, MainContext>;
+  readonly start: (scope: string) => Effect.Effect<Started, SewedError, MainContext>;
   /**
    * Keeps a running worker from being stopped for idleness, for the scope's lifetime. Fails
    * `Protocol` for a version id no running worker has. Electron marks this experimental.
@@ -26,7 +24,7 @@ export interface ServiceWorkers {
     versionId: number,
   ) => Effect.Effect<void, SewedError, MainContext | Scope.Scope>;
   /** Every observer owns its listeners and a queue of 128 events; overflow fails it with `Limit`. */
-  readonly events: Stream.Stream<ServiceWorker.Event, SewedError, MainContext>;
+  readonly events: Stream.Stream<Event, SewedError, MainContext>;
 }
 
 export const serviceWorkers = (handle: Handle): ServiceWorkers => ({
@@ -49,10 +47,11 @@ export const serviceWorkers = (handle: Handle): ServiceWorkers => ({
           scope: found.scope,
           renderProcessId: found.renderProcessId,
         };
-      } catch (cause) {
-        if (cause instanceof Error && cause.message.includes("Could not find service worker"))
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("Could not find service worker")) {
           return null;
-        throw cause;
+        }
+        throw error;
       }
     }),
   start: (scope) =>
@@ -65,11 +64,12 @@ export const serviceWorkers = (handle: Handle): ServiceWorkers => ({
       Effect.acquireRelease(
         operation(handle, "Could not keep the service worker alive", (native) => {
           const worker = native.serviceWorkers.getWorkerFromVersionID(versionId);
-          if (worker === undefined)
+          if (worker === undefined) {
             throw new SewedError({
               code: "Protocol",
               message: "No running service worker has this version id",
             });
+          }
           return worker.startTask();
         }),
         (task) => Effect.sync(() => task.end()),
@@ -77,7 +77,7 @@ export const serviceWorkers = (handle: Handle): ServiceWorkers => ({
     ),
   events: Stream.unwrap(
     Effect.map(resolved(handle), (native) =>
-      Observation.fromEmitter<ServiceWorker.Event>("Service worker", () => native.serviceWorkers, [
+      fromEmitter<Event>("Service worker", () => native.serviceWorkers, [
         [
           "registration-completed",
           (_event: unknown, details: { readonly scope: string }) => ({

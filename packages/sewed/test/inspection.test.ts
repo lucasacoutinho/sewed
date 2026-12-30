@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Binding from "../src/Binding.ts";
-import * as Binary from "../src/Binary.ts";
-import * as Diagnostics from "../src/Diagnostics.ts";
-import * as Remote from "../src/Remote.ts";
-import * as Testing from "../src/Testing.ts";
+import { slot as bindingSlot, layer as bindingLayer, to as bindingTo } from "../src/Binding.ts";
+import { protocol as binaryProtocol, Bytes } from "../src/Binary.ts";
+import { make as diagnosticsMake } from "../src/Diagnostics.ts";
+import { make as remoteMake, layer as remoteLayer, acquire } from "../src/Remote.ts";
+import { host, main } from "../src/Testing.ts";
 import { Sink } from "../src/internal/Diagnostics.ts";
 import { encodeChunks } from "../src/internal/Transport.ts";
 
@@ -16,19 +16,21 @@ class AcquisitionFailure extends Schema.TaggedError<AcquisitionFailure>()(
 ) {}
 
 const Methods = RpcGroup.make(Rpc.make("read", { success: Schema.String }));
-const Reader = Remote.make({
+const Reader = remoteMake({
   payload: Schema.Struct({ path: Schema.String }),
   protocol: Methods,
   error: AcquisitionFailure,
 });
-const Readers = Binding.slot("inspection/readers", Reader.protocol);
+const Readers = bindingSlot("inspection/readers", Reader.protocol);
 
-test("resource diagnostics cover ready, failed, cancelled and released leases", async () => {
+void test("resource diagnostics cover ready, failed, cancelled and released leases", async () => {
   const pendingStarted = Deferred.makeUnsafe<void>();
-  const handlers = Remote.layer(Reader, ({ path }) =>
+  const handlers = remoteLayer(Reader, ({ path }) =>
     Methods.toLayer(
       Effect.gen(function* () {
-        if (path === "reject") return yield* new AcquisitionFailure({ message: "private failure" });
+        if (path === "reject") {
+          return yield* new AcquisitionFailure({ message: "private failure" });
+        }
         if (path === "pending") {
           yield* Deferred.succeed(pendingStarted, undefined);
           return yield* Effect.never;
@@ -41,12 +43,12 @@ test("resource diagnostics cover ready, failed, cancelled and released leases", 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const diagnostics = yield* Diagnostics.make({ capacity: 64 });
+        const diagnostics = yield* diagnosticsMake({ capacity: 64 });
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const owner = yield* Testing.host(Reader.protocol, handlers);
+            const owner = yield* host(Reader.protocol, handlers);
             yield* Effect.gen(function* () {
-              const handle = yield* Remote.acquire(Reader, Readers, { path: "private-path" });
+              const handle = yield* acquire(Reader, Readers, { path: "private-path" });
               const ready = yield* diagnostics.snapshot;
               const resource = ready.resources[0];
               assert.ok(resource);
@@ -78,9 +80,7 @@ test("resource diagnostics cover ready, failed, cancelled and released leases", 
                 ),
               );
 
-              const failed = yield* Effect.exit(
-                Remote.acquire(Reader, Readers, { path: "reject" }),
-              );
+              const failed = yield* Effect.exit(acquire(Reader, Readers, { path: "reject" }));
               assert.equal(failed._tag, "Failure");
               const failedSnapshot = yield* diagnostics.snapshot;
               assert.ok(
@@ -92,7 +92,7 @@ test("resource diagnostics cover ready, failed, cancelled and released leases", 
                 ),
               );
 
-              const pending = yield* Remote.acquire(Reader, Readers, { path: "pending" }).pipe(
+              const pending = yield* acquire(Reader, Readers, { path: "pending" }).pipe(
                 Effect.forkScoped,
               );
               yield* Deferred.await(pendingStarted);
@@ -100,7 +100,9 @@ test("resource diagnostics cover ready, failed, cancelled and released leases", 
               const pendingExit = yield* Fiber.await(pending);
               assert.equal(pendingExit._tag, "Failure");
               for (let attempt = 0; attempt < 20; attempt++) {
-                if ((yield* diagnostics.snapshot).resources.length === 0) break;
+                if ((yield* diagnostics.snapshot).resources.length === 0) {
+                  break;
+                }
                 yield* Effect.sleep(5);
               }
               const cancelled = yield* diagnostics.snapshot;
@@ -110,18 +112,18 @@ test("resource diagnostics cover ready, failed, cancelled and released leases", 
                   ({ event }) => event._tag === "ResourceClosed" && event.outcome === "interrupted",
                 ),
               );
-            }).pipe(Effect.provide(Binding.layer([Binding.to(Readers, owner)])));
+            }).pipe(Effect.provide(bindingLayer([bindingTo(Readers, owner)])));
           }),
-        ).pipe(Effect.provide([Testing.main, diagnostics.layer]));
+        ).pipe(Effect.provide([main, diagnostics.layer]));
       }),
     ),
   );
 });
 
-test("resource diagnostics report finalizer defects after delayed release cleanup", async () => {
+void test("resource diagnostics report finalizer defects after delayed release cleanup", async () => {
   const cleanupStarted = Deferred.makeUnsafe<void>();
   const allowCleanup = Deferred.makeUnsafe<void>();
-  const handlers = Remote.layer(Reader, ({ path }) => {
+  const handlers = remoteLayer(Reader, ({ path }) => {
     const resource = Layer.effectDiscard(
       Effect.acquireRelease(Effect.void, () =>
         Deferred.succeed(cleanupStarted, undefined).pipe(
@@ -136,12 +138,12 @@ test("resource diagnostics report finalizer defects after delayed release cleanu
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const diagnostics = yield* Diagnostics.make({ capacity: 64 });
+        const diagnostics = yield* diagnosticsMake({ capacity: 64 });
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const owner = yield* Testing.host(Reader.protocol, handlers);
+            const owner = yield* host(Reader.protocol, handlers);
             yield* Effect.gen(function* () {
-              const handle = yield* Remote.acquire(Reader, Readers, { path: "delayed" });
+              const handle = yield* acquire(Reader, Readers, { path: "delayed" });
               const ready = yield* diagnostics.snapshot;
               const resource = ready.resources.find(({ ownerId }) => ownerId === owner.id);
               assert.ok(resource);
@@ -178,16 +180,16 @@ test("resource diagnostics report finalizer defects after delayed release cleanu
                     event.reason === "release",
                 ),
               );
-            }).pipe(Effect.provide(Binding.layer([Binding.to(Readers, owner)])));
+            }).pipe(Effect.provide(bindingLayer([bindingTo(Readers, owner)])));
           }),
-        ).pipe(Effect.provide([Testing.main, diagnostics.layer]));
+        ).pipe(Effect.provide([main, diagnostics.layer]));
       }),
     ),
   );
 });
 
-test("resource acquisition diagnostics retain cleanup defects with typed acquisition failures", async () => {
-  const handlers = Remote.layer(Reader, () => {
+void test("resource acquisition diagnostics retain cleanup defects with typed acquisition failures", async () => {
+  const handlers = remoteLayer(Reader, () => {
     const resource = Layer.effectDiscard(
       Effect.acquireRelease(Effect.void, () => Effect.die(new Error("acquisition cleanup failed"))),
     );
@@ -199,13 +201,13 @@ test("resource acquisition diagnostics retain cleanup defects with typed acquisi
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const diagnostics = yield* Diagnostics.make({ capacity: 64 });
-        const owner = yield* Testing.host(Reader.protocol, handlers).pipe(
-          Effect.provide([Testing.main, diagnostics.layer]),
+        const diagnostics = yield* diagnosticsMake({ capacity: 64 });
+        const owner = yield* host(Reader.protocol, handlers).pipe(
+          Effect.provide([main, diagnostics.layer]),
         );
         yield* Effect.gen(function* () {
           const result = yield* Effect.exit(
-            Remote.acquire(Reader, Readers, { path: "acquisition-defect" }),
+            acquire(Reader, Readers, { path: "acquisition-defect" }),
           );
           assert.equal(result._tag, "Failure");
           const snapshot = yield* diagnostics.snapshot;
@@ -213,21 +215,23 @@ test("resource acquisition diagnostics retain cleanup defects with typed acquisi
             ({ event }) => event._tag === "ResourceClosed" && event.reason === "acquisition",
           );
           assert.ok(closed);
-          if (closed?.event._tag !== "ResourceClosed") return;
+          if (closed?.event._tag !== "ResourceClosed") {
+            return;
+          }
           assert.equal(closed.event.outcome, "failure");
         }).pipe(
-          Effect.provide(Binding.layer([Binding.to(Readers, owner)])),
-          Effect.provide([Testing.main, diagnostics.layer]),
+          Effect.provide(bindingLayer([bindingTo(Readers, owner)])),
+          Effect.provide([main, diagnostics.layer]),
         );
       }),
     ),
   );
 });
 
-test("resource diagnostics observe automatic scope cleanup after finalizers finish", async () => {
+void test("resource diagnostics observe automatic scope cleanup after finalizers finish", async () => {
   const cleanupStarted = Deferred.makeUnsafe<void>();
   const allowCleanup = Deferred.makeUnsafe<void>();
-  const handlers = Remote.layer(Reader, ({ path }) => {
+  const handlers = remoteLayer(Reader, ({ path }) => {
     const resource = Layer.effectDiscard(
       Effect.acquireRelease(Effect.void, () =>
         Deferred.succeed(cleanupStarted, undefined).pipe(
@@ -241,15 +245,13 @@ test("resource diagnostics observe automatic scope cleanup after finalizers fini
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const diagnostics = yield* Diagnostics.make({ capacity: 64 });
+        const diagnostics = yield* diagnosticsMake({ capacity: 64 });
         const ownerScope = yield* Scope.fork(yield* Effect.scope, "sequential");
         const owner = yield* Scope.provide(ownerScope)(
-          Testing.host(Reader.protocol, handlers).pipe(
-            Effect.provide([Testing.main, diagnostics.layer]),
-          ),
+          host(Reader.protocol, handlers).pipe(Effect.provide([main, diagnostics.layer])),
         );
         yield* Effect.gen(function* () {
-          yield* Remote.acquire(Reader, Readers, { path: "automatic" });
+          yield* acquire(Reader, Readers, { path: "automatic" });
           const ready = yield* diagnostics.snapshot;
           const resource = ready.resources.find(({ ownerId }) => ownerId === owner.id);
           assert.ok(resource);
@@ -279,23 +281,23 @@ test("resource diagnostics observe automatic scope cleanup after finalizers fini
           );
           assert.ok(ownerClosed);
         }).pipe(
-          Effect.provide(Binding.layer([Binding.to(Readers, owner)])),
-          Effect.provide([Testing.main, diagnostics.layer]),
+          Effect.provide(bindingLayer([bindingTo(Readers, owner)])),
+          Effect.provide([main, diagnostics.layer]),
         );
       }),
     ),
   );
 });
 
-const StreamProtocol = Binary.protocol(
+const StreamProtocol = binaryProtocol(
   RpcGroup.make(
-    Rpc.make("bytes", { success: Binary.Bytes, stream: true }),
-    Rpc.make("pending", { success: Binary.Bytes, stream: true }),
+    Rpc.make("bytes", { success: Bytes, stream: true }),
+    Rpc.make("pending", { success: Bytes, stream: true }),
   ),
 );
-const Streams = Binding.slot("inspection/streams", StreamProtocol);
+const Streams = bindingSlot("inspection/streams", StreamProtocol);
 
-test("stream diagnostics count encoded frames and wire bytes and flush cancellation", async () => {
+void test("stream diagnostics count encoded frames and wire bytes and flush cancellation", async () => {
   const values = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6, 7])] as const;
   const handlers = StreamProtocol.toLayer({
     bytes: () => Stream.make(...values),
@@ -305,10 +307,10 @@ test("stream diagnostics count encoded frames and wire bytes and flush cancellat
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const diagnostics = yield* Diagnostics.make({ capacity: 128 });
+        const diagnostics = yield* diagnosticsMake({ capacity: 128 });
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const owner = yield* Testing.host(StreamProtocol, handlers);
+            const owner = yield* host(StreamProtocol, handlers);
             yield* Effect.gen(function* () {
               const client = yield* Streams();
               const received = yield* client.bytes().pipe(
@@ -326,7 +328,9 @@ test("stream diagnostics count encoded frames and wire bytes and flush cancellat
                   (event) => event._tag === "TransferProgress" && event.ownerId === owner.id,
                 );
               assert.ok(progress);
-              if (progress?._tag !== "TransferProgress") return;
+              if (progress?._tag !== "TransferProgress") {
+                return;
+              }
               const request = {
                 _tag: "Chunk" as const,
                 requestId: Number.isNaN(Number(progress.requestId))
@@ -380,20 +384,20 @@ test("stream diagnostics count encoded frames and wire bytes and flush cancellat
                     event.terminal,
                 ),
               );
-            }).pipe(Effect.provide(Binding.layer([Binding.to(Streams, owner)])));
+            }).pipe(Effect.provide(bindingLayer([bindingTo(Streams, owner)])));
           }),
-        ).pipe(Effect.provide([Testing.main, diagnostics.layer]));
+        ).pipe(Effect.provide([main, diagnostics.layer]));
       }),
     ),
   );
 });
 
-const FramedProtocol = Binary.protocol(
-  RpcGroup.make(Rpc.make("framed", { success: Binary.Bytes, stream: true })),
+const FramedProtocol = binaryProtocol(
+  RpcGroup.make(Rpc.make("framed", { success: Bytes, stream: true })),
 );
-const FramedStreams = Binding.slot("inspection/framed-streams", FramedProtocol);
+const FramedStreams = bindingSlot("inspection/framed-streams", FramedProtocol);
 
-test("stream diagnostics keep blocked streams active and finish once after all encoded frames", async () => {
+void test("stream diagnostics keep blocked streams active and finish once after all encoded frames", async () => {
   const values = [
     new Uint8Array([0]),
     new Uint8Array([1]),
@@ -419,10 +423,10 @@ test("stream diagnostics keep blocked streams active and finish once after all e
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const diagnostics = yield* Diagnostics.make({ capacity: 256 });
+        const diagnostics = yield* diagnosticsMake({ capacity: 256 });
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const owner = yield* Testing.host(FramedProtocol, handlers);
+            const owner = yield* host(FramedProtocol, handlers);
             yield* Effect.gen(function* () {
               const client = yield* FramedStreams();
               let received = 0;
@@ -430,8 +434,12 @@ test("stream diagnostics keep blocked streams active and finish once after all e
                 Stream.runForEach(() =>
                   Effect.sync(() => {
                     received += 1;
-                    if (received === 1) Deferred.doneUnsafe(firstReceived, Effect.void);
-                    if (received === 2) Deferred.doneUnsafe(secondReceived, Effect.void);
+                    if (received === 1) {
+                      Deferred.doneUnsafe(firstReceived, Effect.void);
+                    }
+                    if (received === 2) {
+                      Deferred.doneUnsafe(secondReceived, Effect.void);
+                    }
                   }),
                 ),
                 Effect.forkScoped,
@@ -443,11 +451,14 @@ test("stream diagnostics keep blocked streams active and finish once after all e
                 ({ event }) => event._tag === "RequestStarted" && event.procedure === "framed",
               );
               assert.ok(started);
-              if (!started || started.event._tag !== "RequestStarted") return;
+              if (!started || started.event._tag !== "RequestStarted") {
+                return;
+              }
               const requestId = started.event.requestId;
               for (let attempt = 0; attempt < 20; attempt++) {
-                if (beforeSecond.transfers.some((transfer) => transfer.requestId === requestId))
+                if (beforeSecond.transfers.some((transfer) => transfer.requestId === requestId)) {
                   break;
+                }
                 yield* Effect.sleep(5);
                 beforeSecond = yield* diagnostics.snapshot;
               }
@@ -501,7 +512,9 @@ test("stream diagnostics keep blocked streams active and finish once after all e
                 ({ event }) => event._tag === "TransferProgress" && event.terminal,
               );
               assert.ok(terminal);
-              if (!terminal || terminal.event._tag !== "TransferProgress") return;
+              if (!terminal || terminal.event._tag !== "TransferProgress") {
+                return;
+              }
               const encodedRequestId = Number.isNaN(Number(requestId))
                 ? requestId
                 : Number(requestId);
@@ -524,21 +537,23 @@ test("stream diagnostics keep blocked streams active and finish once after all e
                 ({ event }) => event._tag === "RequestEnded" && event.requestId === requestId,
               );
               assert.ok(requestEnd);
-              if (!requestEnd) return;
+              if (!requestEnd) {
+                return;
+              }
               assert.ok(terminalSequence < requestEnd.sequence);
-            }).pipe(Effect.provide(Binding.layer([Binding.to(FramedStreams, owner)])));
+            }).pipe(Effect.provide(bindingLayer([bindingTo(FramedStreams, owner)])));
           }),
-        ).pipe(Effect.provide([Testing.main, diagnostics.layer]));
+        ).pipe(Effect.provide([main, diagnostics.layer]));
       }),
     ),
   );
 });
 
-test("inspection active maps expose resource and transfer eviction", async () => {
+void test("inspection active maps expose resource and transfer eviction", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const diagnostics = yield* Diagnostics.make({ capacity: 1 });
+        const diagnostics = yield* diagnosticsMake({ capacity: 1 });
         yield* Effect.gen(function* () {
           const sink = yield* Sink;
           const placement = { runtime: "main" as const, threadId: 0, runtimeId: "owner" };

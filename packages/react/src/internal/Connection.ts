@@ -1,8 +1,8 @@
-import { Cause, Deferred, Effect, Exit, type Fiber } from "effect";
-import type { Context, Scope } from "effect";
+import { Cause, Deferred, Effect, Exit } from "effect";
+import type { Fiber, Context, Scope } from "effect";
 import { Renderer, SewedError } from "@sewed/core";
 import type { ClientContext, RendererContext } from "@sewed/core";
-import * as Store from "./Store.ts";
+import { subscribers } from "./Store.ts";
 
 /** Where a renderer runtime is: still binding, ready for hooks, or unavailable with its cause. */
 export type RuntimeState =
@@ -54,16 +54,22 @@ export const watchUnavailable = (
 ): (() => void) => {
   let phase: "Watching" | "Notified" | "Stopped" = "Watching";
   const check = (): void => {
-    if (phase !== "Watching") return;
+    if (phase !== "Watching") {
+      return;
+    }
     const state = store.getSnapshot();
-    if (state.status !== "unavailable") return;
+    if (state.status !== "unavailable") {
+      return;
+    }
     phase = "Notified";
     onUnavailable(state.cause);
   };
   const unsubscribe = store.subscribe(check);
   check();
   return () => {
-    if (phase === "Stopped") return;
+    if (phase === "Stopped") {
+      return;
+    }
     phase = "Stopped";
     unsubscribe();
   };
@@ -98,14 +104,19 @@ export const forkWith = <A, E, R>(
     state = "Lost";
     // Observers read the loss cause when interruption settles the fiber.
     onLost(cause);
-    if (typeof running !== "string") running.interruptUnsafe();
+    if (typeof running !== "string") {
+      running.interruptUnsafe();
+    }
   });
   const forked = Effect.runFork(
     Effect.suspend(() => (lost() ? Effect.interrupt : Effect.flatMap(source.runtime, work))),
   );
   // Work can lose the runtime synchronously before runFork returns the fiber.
-  if (lost()) forked.interruptUnsafe();
-  else state = forked;
+  if (lost()) {
+    forked.interruptUnsafe();
+  } else {
+    state = forked;
+  }
   return { fiber: forked, stop };
 };
 
@@ -134,14 +145,19 @@ export const runWith = <A, E, R>(
     const onAbort = () => running.fiber.interruptUnsafe();
     signal?.addEventListener("abort", onAbort, { once: true });
     // Startup may have aborted before the listener was installed.
-    if (signal?.aborted) onAbort();
+    if (signal?.aborted) {
+      onAbort();
+    }
     running.fiber.addObserver((exit) => {
       running.stop();
       signal?.removeEventListener("abort", onAbort);
-      if (lost !== undefined && (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)))
+      if (lost !== undefined && (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause))) {
         reject(unavailable(lost));
-      else if (Exit.isSuccess(exit)) resolve(exit.value);
-      else reject(Cause.squash(exit.cause));
+      } else if (Exit.isSuccess(exit)) {
+        resolve(exit.value);
+      } else {
+        reject(Cause.squash(exit.cause));
+      }
     });
   });
 
@@ -185,7 +201,7 @@ let connectedStore: RuntimeStore | undefined;
  * exactly that entry, wherever it sits, rather than unwinding a fixed slot that assumes its caller
  * closes in reverse order.
  */
-const standIns: RuntimeStore[] = [];
+const standIns: Array<RuntimeStore> = [];
 
 /**
  * The document's one runtime store: the last stand-in still open, or whatever `connect` last
@@ -193,7 +209,7 @@ const standIns: RuntimeStore[] = [];
  * answers. `RuntimeProvider` reads this when it is given no `store` prop.
  */
 export const documentStore = (): RuntimeStore =>
-  standIns[standIns.length - 1] ?? connectedStore ?? documentUnavailable;
+  standIns.at(-1) ?? connectedStore ?? documentUnavailable;
 
 /**
  * Registers `store` as the document's own connection, closing whatever `connect` had registered
@@ -221,7 +237,9 @@ export const standIn = (store: RuntimeStore): (() => void) => {
   standIns.push(store);
   return () => {
     const index = standIns.indexOf(store);
-    if (index !== -1) standIns.splice(index, 1);
+    if (index !== -1) {
+      standIns.splice(index, 1);
+    }
   };
 };
 
@@ -242,7 +260,7 @@ export const connect = (entry: Renderer.Entry): RuntimeStore => {
   let connection: Resolved | { readonly snapshot: { readonly status: "connecting" } } = {
     snapshot: { status: "connecting" },
   };
-  const listeners = Store.subscribers();
+  const listeners = subscribers();
   const settled = Deferred.makeUnsafe<void>();
   const publish = (next: Resolved) => {
     connection = next;
@@ -251,9 +269,12 @@ export const connect = (entry: Renderer.Entry): RuntimeStore => {
   };
   const runtime: Effect.Effect<Context.Context<Services>, SewedError> = Effect.suspend(
     (): Effect.Effect<Context.Context<Services>, SewedError> => {
-      if ("context" in connection) return Effect.succeed(connection.context);
-      if (connection.snapshot.status === "unavailable")
+      if ("context" in connection) {
+        return Effect.succeed(connection.context);
+      }
+      if (connection.snapshot.status === "unavailable") {
         return Effect.fail(unavailable(connection.snapshot.cause));
+      }
       return Effect.andThen(Deferred.await(settled), runtime);
     },
   );

@@ -14,7 +14,7 @@ import {
 } from "effect";
 import { Rpc, RpcClient, RpcGroup } from "effect/rpc";
 import { Binary, Binding, ClientContext, Diagnostics, SewedError } from "@sewed/core";
-import * as Testing from "@sewed/core/testing";
+import { layer as testingLayer, main } from "@sewed/core/testing";
 import { makeOwner } from "../lib/Binding.js";
 import { scopedConnection, server } from "../lib/Runtime.js";
 import { isPlainStructuralSchema, isPureSyncSchema } from "../lib/internal/SyncSchema.js";
@@ -51,7 +51,7 @@ const owner = Effect.gen(function* () {
 const echo = (client: Binding.Client<RpcGroup.Rpcs<typeof Protocol>>, value: string) =>
   Effect.scoped(client.echo({ value }));
 
-test("Binding.pending parks a call until its context resolves, then dispatches", async () => {
+void test("Binding.pending parks a call until its context resolves, then dispatches", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -77,12 +77,12 @@ test("Binding.pending parks a call until its context resolves, then dispatches",
 
         assert.equal(yield* Fiber.join(call), "later");
         assert.equal(client.echo, echoBeforeResolution, "one operations object serves every state");
-      }).pipe(Effect.provide(Testing.layer(Tasks, handlers))),
+      }).pipe(Effect.provide(testingLayer(Tasks, handlers))),
     ),
   );
 });
 
-test("Binding.pending fails every call Closed when its context Effect has already failed", async () => {
+void test("Binding.pending fails every call Closed when its context Effect has already failed", async () => {
   const closed = new SewedError({ code: "Closed", message: "no runtime yet" });
   const client = Binding.pending(Tasks, { context: Effect.fail(closed) });
 
@@ -93,12 +93,12 @@ test("Binding.pending fails every call Closed when its context Effect has alread
         const second = yield* Effect.flip(client.echo({ value: "b" }));
         assert.equal(first, closed);
         assert.equal(second, closed);
-      }).pipe(Effect.provide(Testing.layer(Tasks, handlers))),
+      }).pipe(Effect.provide(testingLayer(Tasks, handlers))),
     ),
   );
 });
 
-test("a per-call connection works through Binding.pending, one connection per call", async () => {
+void test("a per-call connection works through Binding.pending, one connection per call", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -122,9 +122,7 @@ test("a per-call connection works through Binding.pending, one connection per ca
             "each call through pending opens its own connection",
           );
         }).pipe(
-          Effect.provide(
-            Layer.provideMerge(Binding.layer([Binding.to(Tasks, handle)]), Testing.main),
-          ),
+          Effect.provide(Layer.provideMerge(Binding.layer([Binding.to(Tasks, handle)]), main)),
         );
       }),
     ),
@@ -132,13 +130,13 @@ test("a per-call connection works through Binding.pending, one connection per ca
 });
 
 for (const connection of ["shared", "per-call"] as const) {
-  test(`${connection} pending calls re-evaluate context when an Effect or Stream is reused`, async () => {
+  void test(`${connection} pending calls re-evaluate context when an Effect or Stream is reused`, async () => {
     const protocol = RpcGroup.make(
       Rpc.make("check", { payload: { value: Schema.String }, success: Schema.String }),
       Rpc.make("values", { success: Schema.String, stream: true }),
     );
     const slot = Binding.slot(`pending/reused-${connection}`, protocol);
-    const handled: string[] = [];
+    const handled: Array<string> = [];
     const handlers = protocol.toLayer({
       check: ({ value }) =>
         Effect.sync(() => {
@@ -186,13 +184,13 @@ for (const connection of ["shared", "per-call"] as const) {
           assert.equal(yield* request, "accepted:item");
           assert.deepEqual(yield* read, ["first", "last"]);
           assert.deepEqual(handled, ["check:item", "values", "check:item", "values"]);
-        }).pipe(Effect.provide(Testing.layer(slot, handlers))),
+        }).pipe(Effect.provide(testingLayer(slot, handlers))),
       ),
     );
   });
 }
 
-test("direct unary fast path preserves headers, interruption, defects, and late tracer fallback", async () => {
+void test("direct unary fast path preserves headers, interruption, defects, and late tracer fallback", async () => {
   const plainStruct = Schema.Struct({ n: Schema.Int, text: Schema.String });
   const effectfulString = Schema.String.pipe(
     Schema.decodeTo(Schema.String, {
@@ -234,7 +232,7 @@ test("direct unary fast path preserves headers, interruption, defects, and late 
       ),
   });
 
-  const spans: string[] = [];
+  const spans: Array<string> = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -254,9 +252,7 @@ test("direct unary fast path preserves headers, interruption, defects, and late 
         assert.ok(Exit.isFailure(defectExit) && Cause.hasDies(defectExit.cause));
 
         // Payload refusal path
-        const badPayload = yield* Effect.flip(
-          client.echo({ n: 1.5, text: "bad" } as { readonly n: number; readonly text: string }),
-        );
+        const badPayload = yield* Effect.flip(client.echo({ n: 1.5, text: "bad" }));
         assert.equal(badPayload.code, "Protocol");
         assert.equal(badPayload.reason, undefined);
 
@@ -279,7 +275,7 @@ test("direct unary fast path preserves headers, interruption, defects, and late 
           ),
         );
         assert.deepEqual(traced, { n: 9, text: "traced", header: "" });
-      }).pipe(Effect.provide(Testing.layer(FastSlot, fastHandlers))),
+      }).pipe(Effect.provide(testingLayer(FastSlot, fastHandlers))),
     ),
   );
   assert.ok(spans.includes("RpcClient.echo"));

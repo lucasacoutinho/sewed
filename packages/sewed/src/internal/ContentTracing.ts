@@ -2,18 +2,23 @@ import path from "node:path";
 import { contentTracing } from "electron";
 import { Effect, Schema } from "effect";
 import type { Scope } from "effect";
-import * as ContentTracing from "../ContentTracing.ts";
+import { Options as ContentTracingOptions } from "../ContentTracing.ts";
+import type { BufferUsage as ContentTracingBufferUsage } from "../ContentTracing.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as TracingRecording from "./TracingRecording.ts";
+import { make as tracingRecordingMake } from "./TracingRecording.ts";
 import { nativeError } from "./NativeOperation.ts";
 
 export { BufferUsage, Mode, NativeHeapProfiling, Options } from "../ContentTracing.ts";
 
-const decodeOptions = Schema.decodeUnknownSync(ContentTracing.Options);
-const recorder = TracingRecording.make(contentTracing);
+const decodeOptions = Schema.decodeUnknownSync(ContentTracingOptions);
+const recorder = tracingRecordingMake(contentTracing);
 
-export const categories: Effect.Effect<readonly string[], SewedError, MainContext> = Effect.andThen(
+export const categories: Effect.Effect<
+  ReadonlyArray<string>,
+  SewedError,
+  MainContext
+> = Effect.andThen(
   MainContext,
   Effect.tryPromise({
     try: () => contentTracing.getCategories(),
@@ -21,7 +26,7 @@ export const categories: Effect.Effect<readonly string[], SewedError, MainContex
   }),
 );
 
-export const bufferUsage: Effect.Effect<ContentTracing.BufferUsage, SewedError, MainContext> =
+export const bufferUsage: Effect.Effect<ContentTracingBufferUsage, SewedError, MainContext> =
   Effect.andThen(
     MainContext,
     Effect.tryPromise({
@@ -44,14 +49,15 @@ export interface Handle {
  */
 export const record = (
   file: string,
-  options: ContentTracing.Options = {},
+  options: ContentTracingOptions = {},
 ): Effect.Effect<Handle, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
     const settings = yield* Effect.try({
       try: () => {
-        if (!path.isAbsolute(file))
+        if (!path.isAbsolute(file)) {
           throw new SewedError({ code: "Protocol", message: "Trace path must be absolute" });
+        }
         return { file: path.resolve(file), ...decodeOptions(options) };
       },
       catch: (cause) =>
@@ -60,15 +66,15 @@ export const record = (
           : new SewedError({ code: "Protocol", message: "Invalid trace options", cause }),
     });
     const handle = yield* recorder.record(settings.file, {
-      ...(settings.included === undefined ? {} : { included_categories: [...settings.included] }),
-      ...(settings.excluded === undefined ? {} : { excluded_categories: [...settings.excluded] }),
-      ...(settings.mode === undefined ? {} : { recording_mode: settings.mode }),
-      ...(settings.bufferKb === undefined ? {} : { trace_buffer_size_in_kb: settings.bufferKb }),
+      ...(settings.included === undefined ? null : { included_categories: [...settings.included] }),
+      ...(settings.excluded === undefined ? null : { excluded_categories: [...settings.excluded] }),
+      ...(settings.mode === undefined ? null : { recording_mode: settings.mode }),
+      ...(settings.bufferKb === undefined ? null : { trace_buffer_size_in_kb: settings.bufferKb }),
       ...(settings.argumentFilter === undefined
-        ? {}
+        ? null
         : { enable_argument_filter: settings.argumentFilter }),
       ...(settings.nativeHeapProfiling === undefined
-        ? {}
+        ? null
         : { nativeHeapProfiling: { ...settings.nativeHeapProfiling } }),
     });
     return {

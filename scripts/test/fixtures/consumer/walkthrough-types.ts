@@ -1,10 +1,10 @@
 import { Context, Effect } from "effect";
 import type { Scope } from "effect";
-import { MainContext, RendererContext, SewedError } from "@sewed/core";
+import type { MainContext, RendererContext, SewedError } from "@sewed/core";
 import { BrowserWindow } from "@sewed/core/main";
 import { attempt } from "../src/shared/attempt.ts";
 import type { Attempt } from "../src/shared/attempt.ts";
-import { Rejected } from "./recovery-protocol.ts";
+import type { Rejected } from "./recovery-protocol.ts";
 
 class Caller extends Context.Service<Caller, { readonly value: string }>()("guide/Caller") {}
 
@@ -14,9 +14,9 @@ const required: Effect.Effect<Attempt<string>, SewedError, Caller | Scope.Scope>
 void required;
 
 // @ts-expect-error Recovery cannot erase the caller's own service.
-Effect.runPromise(Effect.scoped(observed));
+void Effect.runPromise(Effect.scoped(observed));
 // @ts-expect-error Providing the caller does not erase the program's scope.
-Effect.runPromise(observed.pipe(Effect.provideService(Caller, { value: "caller" })));
+void Effect.runPromise(observed.pipe(Effect.provideService(Caller, { value: "caller" })));
 
 const provided = observed.pipe(Effect.provideService(Caller, { value: "caller" }), Effect.scoped);
 const executable: Effect.Effect<Attempt<string>, SewedError> = provided;

@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Exit, Fiber, Schema, Scope, Stream } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
-import * as Testing from "../src/Testing.ts";
-import * as ContentsRegistry from "../src/internal/ContentsRegistry.ts";
-import * as Native from "../src/internal/Session.ts";
-import * as NativeRequests from "../src/internal/WebRequest.ts";
+import { Session } from "../src/Decidables.ts";
+import { sync, Pass, pass, async as decisionAsync, decidable } from "../src/Decision.ts";
+import type { Decider } from "../src/Decision.ts";
+import { main } from "../src/Testing.ts";
+import { register as contentsRegistryRegister } from "../src/internal/ContentsRegistry.ts";
+import { fromNative } from "../src/internal/Session.ts";
+import type { Handle } from "../src/internal/Session.ts";
+import { gate } from "../src/internal/WebRequest.ts";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import type { SewedError } from "../src/SewedError.ts";
-import type * as WebRequest from "../src/WebRequest.ts";
+import type {
+  Filter,
+  RequestEvent,
+  RequestDecision,
+  RequestHeaders,
+  RequestHeadersDecision,
+  Response,
+  ResponseDecision,
+  Event,
+} from "../src/WebRequest.ts";
 import { fakeSession } from "./fake-session.ts";
 import { waitUntil } from "./wait.ts";
 
@@ -29,20 +40,21 @@ const responseDetails = {
   statusCode: 200,
   responseHeaders: receivedHeaders,
 };
-const everything: WebRequest.Filter = { urls: ["<all_urls>"] };
+const everything: Filter = { urls: ["<all_urls>"] };
 
 /** Runs one scoped program against a fresh handle over a fresh structural session. */
 const withSession = <A, E>(
   fake: ReturnType<typeof fakeSession>,
-  body: (handle: Native.Handle) => Effect.Effect<A, E, MainContext | Scope.Scope>,
-) =>
-  Effect.runPromise(
-    Effect.scoped(body(Native.fromNative(fake.native))).pipe(Effect.provide(Testing.main)),
-  );
+  body: (handle: Handle) => Effect.Effect<A, E, MainContext | Scope.Scope>,
+) => Effect.runPromise(Effect.scoped(body(fromNative(fake.native))).pipe(Effect.provide(main)));
 
 /** Waits for a condition instead of a duration; node:test's own timeout is the only deadline. */
 const until = async (ready: () => boolean) => {
-  while (!ready()) await new Promise((resolve) => setImmediate(resolve));
+  while (!ready()) {
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+  }
 };
 
 /** The error a refused install failed with, or `undefined` if it was not refused at all. */
@@ -51,7 +63,7 @@ const refusal = <A>(install: Effect.Effect<A, SewedError, MainContext | Scope.Sc
     Effect.scoped(install).pipe(
       Effect.as(undefined),
       Effect.catch((error: SewedError) => Effect.succeed(error)),
-      Effect.provide(Testing.main),
+      Effect.provide(main),
     ),
   );
 
@@ -66,15 +78,15 @@ const refusal = <A>(install: Effect.Effect<A, SewedError, MainContext | Scope.Sc
  * express on its own.
  */
 const installRequest = (
-  handle: Native.Handle,
+  handle: Handle,
   scope: Scope.Scope,
-  filter: WebRequest.Filter,
-  decider: Decision.Decider<WebRequest.RequestEvent, WebRequest.RequestDecision, never>,
+  filter: Filter,
+  decider: Decider<RequestEvent, RequestDecision, never>,
 ) =>
   Effect.runPromise(
     handle
-      .intercept(Decidables.Session.Request, filter, decider)
-      .pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+      .intercept(Session.Request, filter, decider)
+      .pipe(Scope.provide(scope), Effect.provide(main)),
   );
 
 /**
@@ -85,12 +97,12 @@ const installRequest = (
  * `node --test` gives each test file its own process regardless.
  */
 const captureConsole = async (
-  body: (lines: readonly string[]) => Promise<void>,
-): Promise<readonly string[]> => {
-  const lines: string[] = [];
+  body: (lines: ReadonlyArray<string>) => Promise<void>,
+): Promise<ReadonlyArray<string>> => {
+  const lines: Array<string> = [];
   const originalLog = console.log;
   const originalError = console.error;
-  const record = (...args: readonly unknown[]) => {
+  const record = (...args: ReadonlyArray<unknown>) => {
     lines.push(args.map(String).join(" "));
   };
   console.log = record;
@@ -104,36 +116,37 @@ const captureConsole = async (
   return lines;
 };
 
-test("each request stage decides independently, and a stage nobody installed on has no native listener", async () => {
+void test("each request stage decides independently, and a stage nobody installed on has no native listener", async () => {
   const fake = fakeSession();
-  const seen: string[] = [];
+  const seen: Array<string> = [];
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         everything,
-        Decision.sync(() => {
+        sync(() => {
           seen.push("request");
           return { kind: "block" };
         }),
       );
-      // Loose on purpose. `reinstall` converges all three stages, so this reads `null` today rather
+      // `reinstall` converges all three stages, so this reads `null` today rather
       // than `undefined`, but "never registered" and "explicitly uninstalled" are the same fact to
       // Electron, and this test's own name is true under both — a stricter assertion would block a
       // `reinstall` that skipped unchanged stages without protecting anything. The strict `null`
       // lives in the union test below, where the 1→0 edge genuinely has to uninstall a listener
       // that was there.
+      const listener = fake.listeners.get("onBeforeSendHeaders");
       assert.ok(
-        fake.listeners.get("onBeforeSendHeaders") == null,
+        listener === null || listener === undefined,
         "a stage nobody installed on has no native listener",
       );
       assert.deepEqual(yield* Effect.promise(() => fake.fire("onBeforeRequest")), { cancel: true });
       yield* handle.intercept(
-        Decidables.Session.ResponseHeaders,
+        Session.ResponseHeaders,
         everything,
-        Decision.sync(() => {
+        sync(() => {
           seen.push("responseHeaders");
-          return Decision.Pass;
+          return Pass;
         }),
       );
       assert.deepEqual(
@@ -145,8 +158,8 @@ test("each request stage decides independently, and a stage nobody installed on 
   );
 });
 
-test("two request deciders compose restrictively, so block beats redirect beats allow", async (t) => {
-  const answers: Record<string, WebRequest.RequestDecision> = {
+void test("two request deciders compose restrictively, so block beats redirect beats allow", async (t) => {
+  const answers: Record<string, RequestDecision> = {
     block: { kind: "block" },
     redirect: { kind: "redirect", url: "https://elsewhere.example/" },
     allow: { kind: "allow" },
@@ -159,37 +172,39 @@ test("two request deciders compose restrictively, so block beats redirect beats 
     ["block then allow", "block", "allow", { cancel: true }],
     ["allow then allow", "allow", "allow", {}],
   ] as const;
-  for (const [label, first, second, expected] of cases)
+  for (const [label, first, second, expected] of cases) {
     await t.test(label, async () => {
       const fake = fakeSession();
       await withSession(fake, (handle) =>
         Effect.gen(function* () {
-          for (const which of [first, second])
+          for (const which of [first, second]) {
             yield* handle.intercept(
-              Decidables.Session.Request,
+              Session.Request,
               everything,
-              Decision.sync(() => answers[which] ?? { kind: "allow" }),
+              sync(() => answers[which] ?? { kind: "allow" }),
             );
+          }
           assert.deepEqual(yield* Effect.promise(() => fake.fire("onBeforeRequest")), expected);
         }),
       );
     });
+  }
 });
 
-test("two request-header deciders chain, so each sees the headers the previous one produced", async () => {
+void test("two request-header deciders chain, so each sees the headers the previous one produced", async () => {
   const fake = fakeSession();
-  const secondSaw: Record<string, string>[] = [];
+  const secondSaw: Array<Record<string, string>> = [];
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.RequestHeaders,
+        Session.RequestHeaders,
         everything,
-        Decision.sync(({ headers }) => ({ kind: "headers", headers: { ...headers, "x-a": "1" } })),
+        sync(({ headers }) => ({ kind: "headers", headers: { ...headers, "x-a": "1" } })),
       );
       yield* handle.intercept(
-        Decidables.Session.RequestHeaders,
+        Session.RequestHeaders,
         everything,
-        Decision.sync(({ headers }) => {
+        sync(({ headers }) => {
           secondSaw.push({ ...headers });
           return { kind: "headers", headers: { ...headers, "x-b": "2" } };
         }),
@@ -210,26 +225,27 @@ test("two request-header deciders chain, so each sees the headers the previous o
   );
 });
 
-test("a block from either header decider ends the chain, leaving the rest unconsulted", async (t) => {
+void test("a block from either header decider ends the chain, leaving the rest unconsulted", async (t) => {
   const cases = [
     ["the first decider blocks", 0, [0]],
     ["the second decider blocks", 1, [0, 1]],
   ] as const;
-  for (const [label, blocker, expected] of cases)
+  for (const [label, blocker, expected] of cases) {
     await t.test(label, async () => {
       const fake = fakeSession();
-      const consulted: number[] = [];
+      const consulted: Array<number> = [];
       await withSession(fake, (handle) =>
         Effect.gen(function* () {
-          for (const index of [0, 1] as const)
+          for (const index of [0, 1] as const) {
             yield* handle.intercept(
-              Decidables.Session.RequestHeaders,
+              Session.RequestHeaders,
               everything,
-              Decision.sync(({ headers }) => {
+              sync(({ headers }) => {
                 consulted.push(index);
                 return index === blocker ? { kind: "block" } : { kind: "headers", headers };
               }),
             );
+          }
           assert.deepEqual(
             yield* Effect.promise(() =>
               fake.fire("onBeforeSendHeaders", { requestHeaders: sentHeaders }),
@@ -244,25 +260,26 @@ test("a block from either header decider ends the chain, leaving the rest uncons
         }),
       );
     });
+  }
 });
 
-test("a response statusLine set by one decider survives a later decider that sets only headers", async () => {
+void test("a response statusLine set by one decider survives a later decider that sets only headers", async () => {
   const fake = fakeSession();
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.ResponseHeaders,
+        Session.ResponseHeaders,
         everything,
-        Decision.sync(({ headers }) => ({
+        sync(({ headers }) => ({
           kind: "headers",
           headers,
           statusLine: "HTTP/1.1 418 I am a teapot",
         })),
       );
       yield* handle.intercept(
-        Decidables.Session.ResponseHeaders,
+        Session.ResponseHeaders,
         everything,
-        Decision.sync(({ headers }) => ({
+        sync(({ headers }) => ({
           kind: "headers",
           headers: { ...headers, "x-b": ["2"] },
         })),
@@ -278,23 +295,23 @@ test("a response statusLine set by one decider survives a later decider that set
   );
 });
 
-test("a decider only sees the requests its own filter selects", async () => {
+void test("a decider only sees the requests its own filter selects", async () => {
   const fake = fakeSession();
-  const seen: string[] = [];
+  const seen: Array<string> = [];
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         { urls: ["https://a.example/*"] },
-        Decision.sync(({ url }) => {
+        sync(({ url }) => {
           seen.push(`urls:${url}`);
           return { kind: "block" };
         }),
       );
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         { urls: ["<all_urls>"], types: ["script"] },
-        Decision.sync(({ url }) => {
+        sync(({ url }) => {
           seen.push(`types:${url}`);
           return { kind: "block" };
         }),
@@ -325,16 +342,16 @@ test("a decider only sees the requests its own filter selects", async () => {
   );
 });
 
-test("one native listener per stage covers the union of the installed filters, recomputed on every install and removal", async () => {
+void test("one native listener per stage covers the union of the installed filters, recomputed on every install and removal", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const outer = Scope.makeUnsafe();
   const inner = Scope.makeUnsafe();
-  const install = (scope: Scope.Scope, filter: WebRequest.Filter) =>
+  const install = (scope: Scope.Scope, filter: Filter) =>
     Effect.runPromise(
       handle
-        .intercept(Decidables.Session.Request, filter, Decision.pass)
-        .pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+        .intercept(Session.Request, filter, pass)
+        .pipe(Scope.provide(scope), Effect.provide(main)),
     );
   assert.equal(fake.filterFor("onBeforeRequest"), undefined, "nothing installed, nothing set");
   await install(outer, { urls: ["https://a.example/*"], types: ["xhr"] });
@@ -362,20 +379,16 @@ test("one native listener per stage covers the union of the installed filters, r
   );
 });
 
-test("an install whose filter names no resource types widens the union to every type", async () => {
+void test("an install whose filter names no resource types widens the union to every type", async () => {
   const fake = fakeSession();
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         { urls: ["https://a.example/*"], types: ["xhr"] },
-        Decision.pass,
+        pass,
       );
-      yield* handle.intercept(
-        Decidables.Session.Request,
-        { urls: ["https://b.example/*"] },
-        Decision.pass,
-      );
+      yield* handle.intercept(Session.Request, { urls: ["https://b.example/*"] }, pass);
       assert.deepEqual(fake.filterFor("onBeforeRequest"), {
         urls: ["https://a.example/*", "https://b.example/*"],
       });
@@ -383,28 +396,28 @@ test("an install whose filter names no resource types widens the union to every 
   );
 });
 
-test("removing one stage's decider leaves another stage's installed, which one Rules bundle could not do", async () => {
+void test("removing one stage's decider leaves another stage's installed, which one Rules bundle could not do", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const blocking = Scope.makeUnsafe();
   const rewriting = Scope.makeUnsafe();
   await Effect.runPromise(
     handle
       .intercept(
-        Decidables.Session.Request,
+        Session.Request,
         everything,
-        Decision.sync(() => ({ kind: "block" })),
+        sync(() => ({ kind: "block" })),
       )
-      .pipe(Scope.provide(blocking), Effect.provide(Testing.main)),
+      .pipe(Scope.provide(blocking), Effect.provide(main)),
   );
   await Effect.runPromise(
     handle
       .intercept(
-        Decidables.Session.RequestHeaders,
+        Session.RequestHeaders,
         everything,
-        Decision.sync(({ headers }) => ({ kind: "headers", headers: { ...headers, "x-b": "1" } })),
+        sync(({ headers }) => ({ kind: "headers", headers: { ...headers, "x-b": "1" } })),
       )
-      .pipe(Scope.provide(rewriting), Effect.provide(Testing.main)),
+      .pipe(Scope.provide(rewriting), Effect.provide(main)),
   );
   assert.deepEqual(await fake.fire("onBeforeRequest"), { cancel: true });
   await Effect.runPromise(Scope.close(blocking, Exit.void));
@@ -417,15 +430,17 @@ test("removing one stage's decider leaves another stage's installed, which one R
   await Effect.runPromise(Scope.close(rewriting, Exit.void));
 });
 
-test("a decider that fails blocks its request on every stage", async (t) => {
+const nonsense = () => Effect.succeed({ kind: "nonsense" });
+
+void test("a decider that fails blocks its request on every stage", async (t) => {
   await t.test("request", async () => {
     const fake = fakeSession();
     const answer = await withSession(fake, (handle) =>
       Effect.gen(function* () {
         yield* handle.intercept(
-          Decidables.Session.Request,
+          Session.Request,
           everything,
-          Decision.sync(() => {
+          sync(() => {
             throw new Error("request decider boom");
           }),
         );
@@ -439,9 +454,9 @@ test("a decider that fails blocks its request on every stage", async (t) => {
     const answer = await withSession(fake, (handle) =>
       Effect.gen(function* () {
         yield* handle.intercept(
-          Decidables.Session.RequestHeaders,
+          Session.RequestHeaders,
           everything,
-          Decision.async(() => Effect.die(new Error("request header decider boom"))),
+          decisionAsync(() => Effect.die(new Error("request header decider boom"))),
         );
         return yield* Effect.promise(() =>
           fake.fire("onBeforeSendHeaders", { requestHeaders: sentHeaders }),
@@ -455,9 +470,9 @@ test("a decider that fails blocks its request on every stage", async (t) => {
     const answer = await withSession(fake, (handle) =>
       Effect.gen(function* () {
         yield* handle.intercept(
-          Decidables.Session.ResponseHeaders,
+          Session.ResponseHeaders,
           everything,
-          Decision.async(() => Effect.die(new Error("response header decider boom"))),
+          decisionAsync(() => Effect.die(new Error("response header decider boom"))),
         );
         return yield* Effect.promise(() => fake.fire("onHeadersReceived", responseDetails));
       }),
@@ -470,16 +485,15 @@ test("a decider that fails blocks its request on every stage", async (t) => {
   // fallback. The answer is off-schema, so the decider is annotated to the stage's own answer type
   // rather than inferred — the type refuses this spelling, which is exactly the point.
   await t.test("off-schema on every stage", async (inner) => {
-    const nonsense = () => Effect.succeed({ kind: "nonsense" });
     await inner.test("request", async () => {
       const fake = fakeSession();
       const answer = await withSession(fake, (handle) =>
         Effect.gen(function* () {
           yield* handle.intercept(
-            Decidables.Session.Request,
+            Session.Request,
             everything,
             // @ts-expect-error The request stage must reject an off-schema answer at runtime too.
-            Decision.async<WebRequest.RequestEvent, WebRequest.RequestDecision, never>(nonsense),
+            decisionAsync<RequestEvent, RequestDecision, never>(nonsense),
           );
           return yield* Effect.promise(() => fake.fire("onBeforeRequest"));
         }),
@@ -495,9 +509,9 @@ test("a decider that fails blocks its request on every stage", async (t) => {
       const answer = await withSession(fake, (handle) =>
         Effect.gen(function* () {
           yield* handle.intercept(
-            Decidables.Session.RequestHeaders,
+            Session.RequestHeaders,
             everything,
-            Decision.async<WebRequest.RequestHeaders, WebRequest.RequestHeadersDecision, never>(
+            decisionAsync<RequestHeaders, RequestHeadersDecision, never>(
               // @ts-expect-error The headers stage must reject an off-schema answer at runtime too.
               nonsense,
             ),
@@ -514,10 +528,10 @@ test("a decider that fails blocks its request on every stage", async (t) => {
       const answer = await withSession(fake, (handle) =>
         Effect.gen(function* () {
           yield* handle.intercept(
-            Decidables.Session.ResponseHeaders,
+            Session.ResponseHeaders,
             everything,
             // @ts-expect-error The response stage must reject an off-schema answer at runtime too.
-            Decision.async<WebRequest.Response, WebRequest.ResponseDecision, never>(nonsense),
+            decisionAsync<Response, ResponseDecision, never>(nonsense),
           );
           return yield* Effect.promise(() => fake.fire("onHeadersReceived", responseDetails));
         }),
@@ -527,13 +541,13 @@ test("a decider that fails blocks its request on every stage", async (t) => {
   });
 });
 
-test("a decider with no opinion passes, and the request reaches Electron unchanged", async () => {
+void test("a decider with no opinion passes, and the request reaches Electron unchanged", async () => {
   const fake = fakeSession();
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
-      yield* handle.intercept(Decidables.Session.Request, everything, Decision.pass);
-      yield* handle.intercept(Decidables.Session.RequestHeaders, everything, Decision.pass);
-      yield* handle.intercept(Decidables.Session.ResponseHeaders, everything, Decision.pass);
+      yield* handle.intercept(Session.Request, everything, pass);
+      yield* handle.intercept(Session.RequestHeaders, everything, pass);
+      yield* handle.intercept(Session.ResponseHeaders, everything, pass);
       assert.deepEqual(yield* Effect.promise(() => fake.fire("onBeforeRequest")), {});
       assert.deepEqual(
         yield* Effect.promise(() =>
@@ -550,18 +564,18 @@ test("a decider with no opinion passes, and the request reaches Electron unchang
   );
 });
 
-test("a request carries the Sewed handle id of the contents that issued it", async () => {
+void test("a request carries the Sewed handle id of the contents that issued it", async () => {
   const fake = fakeSession();
-  const release = ContentsRegistry.register(41, "guest-1");
-  const seen: unknown[] = [];
+  const release = contentsRegistryRegister(41, "guest-1");
+  const seen: Array<unknown> = [];
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         everything,
-        Decision.sync(({ sourceId }) => {
+        sync(({ sourceId }) => {
           seen.push(sourceId);
-          return Decision.Pass;
+          return Pass;
         }),
       );
       assert.deepEqual(
@@ -575,25 +589,25 @@ test("a request carries the Sewed handle id of the contents that issued it", asy
   release();
 });
 
-test("a request decider receives a body only when its own filter asked for one", async () => {
+void test("a request decider receives a body only when its own filter asked for one", async () => {
   const fake = fakeSession({ "blob-1": new Uint8Array(Buffer.from("hello")) });
-  const bodies: unknown[] = [];
+  const bodies: Array<unknown> = [];
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         { urls: ["<all_urls>"], body: { maxBytes: 1024, blobs: "resolve" } },
-        Decision.sync(({ body }) => {
+        sync(({ body }) => {
           bodies.push(body);
-          return Decision.Pass;
+          return Pass;
         }),
       );
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         everything,
-        Decision.sync(({ body }) => {
+        sync(({ body }) => {
           bodies.push(body);
-          return Decision.Pass;
+          return Pass;
         }),
       );
       yield* Effect.promise(() =>
@@ -618,17 +632,18 @@ test("a request decider receives a body only when its own filter asked for one",
   );
 });
 
-test("a blob is read once per request however many installs ask for a body", async () => {
+void test("a blob is read once per request however many installs ask for a body", async () => {
   const fake = fakeSession({ "blob-1": new Uint8Array(Buffer.from("hello")) });
   const upload = { uploadData: [{ bytes: Buffer.alloc(0), blobUUID: "blob-1" }] };
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
-      for (const _ of [0, 1])
+      for (const _ of [0, 1]) {
         yield* handle.intercept(
-          Decidables.Session.Request,
+          Session.Request,
           { urls: ["<all_urls>"], body: { maxBytes: 1024, blobs: "resolve" } },
-          Decision.pass,
+          pass,
         );
+      }
       yield* Effect.promise(() => fake.fire("onBeforeRequest", upload));
       assert.equal(fake.blobReads(), 1, "two installs asked for a body; the blob was read once");
       yield* Effect.promise(() => fake.fire("onBeforeRequest", upload));
@@ -637,14 +652,14 @@ test("a blob is read once per request however many installs ask for a body", asy
   );
 });
 
-test("a blob the session cannot read blocks the request like a failed decider", async () => {
+void test("a blob the session cannot read blocks the request like a failed decider", async () => {
   const fake = fakeSession();
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         { urls: ["<all_urls>"], body: { maxBytes: 1024, blobs: "resolve" } },
-        Decision.sync(() => ({ kind: "allow" })),
+        sync(() => ({ kind: "allow" })),
       );
       assert.deepEqual(
         yield* Effect.promise(() =>
@@ -658,18 +673,18 @@ test("a blob the session cannot read blocks the request like a failed decider", 
   );
 });
 
-test("readBody sees the parts under the default bound, even when the install named no body option", async () => {
+void test("readBody sees the parts under the default bound, even when the install named no body option", async () => {
   const fake = fakeSession({ "blob-1": new Uint8Array(Buffer.from("hello")) });
-  const seen: unknown[] = [];
+  const seen: Array<unknown> = [];
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         everything,
-        Decision.async((request) =>
-          Effect.map(request.readBody(), (body): Decision.Pass => {
+        decisionAsync((request) =>
+          Effect.map(request.readBody(), (body): Pass => {
             seen.push(body);
-            return Decision.Pass;
+            return Pass;
           }).pipe(Effect.orDie),
         ),
       );
@@ -687,18 +702,18 @@ test("readBody sees the parts under the default bound, even when the install nam
   );
 });
 
-test("readBody called with no options defaults to the install's own body filter, not the fixed default", async () => {
+void test("readBody called with no options defaults to the install's own body filter, not the fixed default", async () => {
   const fake = fakeSession({ "blob-1": new Uint8Array(Buffer.from("hi")) });
-  const seen: unknown[] = [];
+  const seen: Array<unknown> = [];
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         { urls: ["<all_urls>"], body: { maxBytes: 1024, blobs: "resolve" } },
-        Decision.async((request) =>
-          Effect.map(request.readBody(), (body): Decision.Pass => {
+        decisionAsync((request) =>
+          Effect.map(request.readBody(), (body): Pass => {
             seen.push(body);
-            return Decision.Pass;
+            return Pass;
           }).pipe(Effect.orDie),
         ),
       );
@@ -720,19 +735,21 @@ test("readBody called with no options defaults to the install's own body filter,
   );
 });
 
-test("readBody's own blobs option resolves or keeps a reference, independently of the install's", async () => {
+void test("readBody's own blobs option resolves or keeps a reference, independently of the install's", async () => {
   const fake = fakeSession({ "blob-1": new Uint8Array(Buffer.from("hi")) });
-  const seen: unknown[] = [];
+  const seen: Array<unknown> = [];
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         everything,
-        Decision.async((request) =>
+        decisionAsync((request) =>
           Effect.gen(function* () {
-            seen.push(yield* request.readBody({ maxBytes: 1024, blobs: "reference" }));
-            seen.push(yield* request.readBody({ maxBytes: 1024, blobs: "resolve" }));
-          }).pipe(Effect.as<Decision.Pass>(Decision.Pass), Effect.orDie),
+            seen.push(
+              yield* request.readBody({ maxBytes: 1024, blobs: "reference" }),
+              yield* request.readBody({ maxBytes: 1024, blobs: "resolve" }),
+            );
+          }).pipe(Effect.as<Pass>(Pass), Effect.orDie),
         ),
       );
       yield* Effect.promise(() =>
@@ -752,20 +769,20 @@ test("readBody's own blobs option resolves or keeps a reference, independently o
   );
 });
 
-test("readBody fails Limit when the assembled body would exceed the bound given", async () => {
+void test("readBody fails Limit when the assembled body would exceed the bound given", async () => {
   const fake = fakeSession();
   let failure: SewedError | undefined;
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         everything,
-        Decision.async((request) =>
+        decisionAsync((request) =>
           request.readBody({ maxBytes: 4 }).pipe(
-            Effect.as(Decision.Pass),
+            Effect.as(Pass),
             Effect.catch((error: SewedError) => {
               failure = error;
-              return Effect.succeed(Decision.Pass);
+              return Effect.succeed(Pass);
             }),
           ),
         ),
@@ -778,14 +795,14 @@ test("readBody fails Limit when the assembled body would exceed the bound given"
   assert.equal(failure?.code, "Limit");
 });
 
-test("a body option on a header stage is refused rather than ignored", async () => {
+void test("a body option on a header stage is refused rather than ignored", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const error = await refusal(
     handle.intercept(
-      Decidables.Session.RequestHeaders,
+      Session.RequestHeaders,
       { urls: ["<all_urls>"], body: { maxBytes: 16, blobs: "resolve" } },
-      Decision.pass,
+      pass,
     ),
   );
   assert.ok(error !== undefined, "a body a stage cannot carry is a refusal, not a no-op");
@@ -794,12 +811,12 @@ test("a body option on a header stage is refused rather than ignored", async () 
   assert.equal(fake.filterFor("onBeforeSendHeaders"), undefined, "and nothing was installed");
 });
 
-test("a decidable that is not one of the three request stages is refused", async () => {
+void test("a decidable that is not one of the three request stages is refused", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   // `owner: "requests"` and a `session/` key are all the type and the declaration check ask for, so
   // a fourth request decidable declares cleanly — and no native listener would ever resolve it.
-  const Invented = Decision.decidable({
+  const Invented = decidable({
     key: "session/invented-stage",
     owner: "requests",
     event: Schema.Struct({ url: Schema.String }),
@@ -814,7 +831,7 @@ test("a decidable that is not one of the three request stages is refused", async
     handle.intercept(
       Invented,
       everything,
-      Decision.sync(() => "block"),
+      sync(() => "block"),
     ),
   );
   assert.ok(
@@ -826,20 +843,22 @@ test("a decidable that is not one of the three request stages is refused", async
   assert.equal(fake.filterFor("onBeforeRequest"), undefined, "and nothing was installed");
 });
 
-test("the requests observation stream keeps working alongside interception", async () => {
+void test("the requests observation stream keeps working alongside interception", async () => {
   const fake = fakeSession();
   await withSession(fake, (handle) =>
     Effect.gen(function* () {
       const observing = yield* handle
         .requests(everything)
         .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
-      yield* Effect.promise(() => until(() => fake.listeners.get("onSendHeaders") != null));
+      yield* Effect.promise(() =>
+        until(() => typeof fake.listeners.get("onSendHeaders") === "function"),
+      );
       // Installed *after* the tap on purpose: the deciders and the taps share one session, and
       // recomputing one stage's listeners must not clear the other's.
       yield* handle.intercept(
-        Decidables.Session.Request,
+        Session.Request,
         everything,
-        Decision.sync(() => ({ kind: "block" })),
+        sync(() => ({ kind: "block" })),
       );
       assert.deepEqual(yield* Effect.promise(() => fake.fire("onBeforeRequest")), {
         cancel: true,
@@ -851,15 +870,15 @@ test("the requests observation stream keeps working alongside interception", asy
   );
 });
 
-test("(a) a refused install on the intercept path rolls back, and the decider it would have clobbered still decides", async () => {
+void test("(a) a refused install on the intercept path rolls back, and the decider it would have clobbered still decides", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const outer = Scope.makeUnsafe();
   await installRequest(
     handle,
     outer,
     everything,
-    Decision.sync(() => ({ kind: "block" })),
+    sync(() => ({ kind: "block" })),
   );
   let calls = 0;
   const refusedBy = new Error("Electron refused C's filter");
@@ -868,7 +887,7 @@ test("(a) a refused install on the intercept path rolls back, and the decider it
     return calls === 1 ? refusedBy : undefined;
   });
   const error = await refusal(
-    handle.intercept(Decidables.Session.Request, { urls: ["https://c.example/*"] }, Decision.pass),
+    handle.intercept(Session.Request, { urls: ["https://c.example/*"] }, pass),
   );
   assert.ok(error !== undefined, "the refused install must fail, not install inert");
   assert.equal(error.code, "Native");
@@ -885,19 +904,22 @@ test("(a) a refused install on the intercept path rolls back, and the decider it
     { urls: ["<all_urls>"] },
     "the restore re-registered A's own filter, not the refused union",
   );
-  assert.ok(fake.listeners.get("onBeforeRequest") != null, "A's native listener is back");
+  assert.ok(
+    typeof fake.listeners.get("onBeforeRequest") === "function",
+    "A's native listener is back",
+  );
   await Effect.runPromise(Scope.close(outer, Exit.void));
 });
 
-test("(b) a good install after a refused one joins the union, and both A and D decide", async () => {
+void test("(b) a good install after a refused one joins the union, and both A and D decide", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const outer = Scope.makeUnsafe();
   await installRequest(
     handle,
     outer,
     { urls: ["https://a.example/*"] },
-    Decision.sync(() => ({ kind: "block" })),
+    sync(() => ({ kind: "block" })),
   );
   let calls = 0;
   fake.refuse("onBeforeRequest", () => {
@@ -905,16 +927,16 @@ test("(b) a good install after a refused one joins the union, and both A and D d
     return calls === 1 ? new Error("Electron refused C's filter") : undefined;
   });
   const cError = await refusal(
-    handle.intercept(Decidables.Session.Request, { urls: ["https://c.example/*"] }, Decision.pass),
+    handle.intercept(Session.Request, { urls: ["https://c.example/*"] }, pass),
   );
   assert.ok(cError !== undefined, "C's install is refused, same as sequence (a)");
   const dScope = Scope.makeUnsafe();
-  const dDecided: string[] = [];
+  const dDecided: Array<string> = [];
   await installRequest(
     handle,
     dScope,
     { urls: ["https://d.example/*"] },
-    Decision.sync(({ url }) => {
+    sync(({ url }) => {
       dDecided.push(url);
       return { kind: "block" };
     }),
@@ -939,31 +961,31 @@ test("(b) a good install after a refused one joins the union, and both A and D d
   await Effect.runPromise(Scope.close(outer, Exit.void));
 });
 
-test("(c) a double failure still surfaces the original refusal, logs the restore's own failure, and the next install self-heals", async () => {
+void test("(c) a double failure still surfaces the original refusal, logs the restore's own failure, and the next install self-heals", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const outer = Scope.makeUnsafe();
   await installRequest(
     handle,
     outer,
     { urls: ["https://a.example/*"] },
-    Decision.sync(() => ({ kind: "block" })),
+    sync(() => ({ kind: "block" })),
   );
   let calls = 0;
   const refusedC = new Error("Electron refused C's filter");
   fake.refuse("onBeforeRequest", () => {
     calls += 1;
-    if (calls === 1) return refusedC;
-    if (calls === 2) return new Error("Electron refused the restore too");
+    if (calls === 1) {
+      return refusedC;
+    }
+    if (calls === 2) {
+      return new Error("Electron refused the restore too");
+    }
     return undefined;
   });
   const lines = await captureConsole(async (logged) => {
     const error = await refusal(
-      handle.intercept(
-        Decidables.Session.Request,
-        { urls: ["https://c.example/*"] },
-        Decision.pass,
-      ),
+      handle.intercept(Session.Request, { urls: ["https://c.example/*"] }, pass),
     );
     assert.ok(error !== undefined);
     assert.equal(error.code, "Native");
@@ -987,7 +1009,7 @@ test("(c) a double failure still surfaces the original refusal, logs the restore
     "the stage has no listener afterwards: logged, not silent",
   );
   const dScope = Scope.makeUnsafe();
-  await installRequest(handle, dScope, { urls: ["https://d.example/*"] }, Decision.pass);
+  await installRequest(handle, dScope, { urls: ["https://d.example/*"] }, pass);
   assert.deepEqual(
     fake.filterFor("onBeforeRequest"),
     { urls: ["https://a.example/*", "https://d.example/*"] },
@@ -1002,23 +1024,23 @@ test("(c) a double failure still surfaces the original refusal, logs the restore
   await Effect.runPromise(Scope.close(outer, Exit.void));
 });
 
-test("(d) a release's own reinstall failure is logged, not surfaced, and the next install self-heals the survivor", async () => {
+void test("(d) a release's own reinstall failure is logged, not surfaced, and the next install self-heals the survivor", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const scopeA = Scope.makeUnsafe();
   const scopeB = Scope.makeUnsafe();
   await installRequest(
     handle,
     scopeA,
     { urls: ["https://a.example/*"] },
-    Decision.sync(() => ({ kind: "block" })),
+    sync(() => ({ kind: "block" })),
   );
-  const bDecided: string[] = [];
+  const bDecided: Array<string> = [];
   await installRequest(
     handle,
     scopeB,
     { urls: ["https://b.example/*"] },
-    Decision.sync(({ url }) => {
+    sync(({ url }) => {
       bDecided.push(url);
       return { kind: "block" };
     }),
@@ -1042,7 +1064,7 @@ test("(d) a release's own reinstall failure is logged, not surfaced, and the nex
   assert.ok(joined.includes(`the "request" stage's request listeners`), joined);
   assert.ok(joined.includes("after removing a decider"), joined);
   const cScope = Scope.makeUnsafe();
-  await installRequest(handle, cScope, { urls: ["https://c.example/*"] }, Decision.pass);
+  await installRequest(handle, cScope, { urls: ["https://c.example/*"] }, pass);
   assert.deepEqual(
     fake.filterFor("onBeforeRequest"),
     { urls: ["https://b.example/*", "https://c.example/*"] },
@@ -1058,12 +1080,12 @@ test("(d) a release's own reinstall failure is logged, not surfaced, and the nex
   await Effect.runPromise(Scope.close(scopeB, Exit.void));
 });
 
-test("(e) a refused observe registration fails alone; observers installed before and after it both keep receiving", async () => {
+void test("(e) a refused observe registration fails alone; observers installed before and after it both keep receiving", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
-  const filter: WebRequest.Filter = { urls: ["https://a.example/*"] };
-  const firstEvents: WebRequest.Event[] = [];
-  const thirdEvents: WebRequest.Event[] = [];
+  const handle = fromNative(fake.native);
+  const filter: Filter = { urls: ["https://a.example/*"] };
+  const firstEvents: Array<Event> = [];
+  const thirdEvents: Array<Event> = [];
   let registrations = 0;
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -1075,7 +1097,9 @@ test("(e) a refused observe registration fails alone; observers installed before
         Effect.forkScoped,
         Scope.provide(scope1),
       );
-      yield* Effect.promise(() => until(() => fake.listeners.get("onSendHeaders") != null));
+      yield* Effect.promise(() =>
+        until(() => typeof fake.listeners.get("onSendHeaders") === "function"),
+      );
       fake.emit("onSendHeaders", { url: "https://a.example/one" });
       yield* Effect.promise(() => until(() => firstEvents.length >= 1));
 
@@ -1113,27 +1137,27 @@ test("(e) a refused observe registration fails alone; observers installed before
 
       yield* Scope.close(scope1, Exit.void);
       yield* Scope.close(scope3, Exit.void);
-    }).pipe(Effect.provide(Testing.main)),
+    }).pipe(Effect.provide(main)),
   );
 });
 
-test("(f) other and image share the native filter; closing the other-only scope narrows it and the image decider still decides", async () => {
+void test("(f) other and image share the native filter; closing the other-only scope narrows it and the image decider still decides", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const otherScope = Scope.makeUnsafe();
   const imageScope = Scope.makeUnsafe();
   await installRequest(
     handle,
     otherScope,
     { urls: ["<all_urls>"], types: ["other"] },
-    Decision.sync(() => ({ kind: "block" })),
+    sync(() => ({ kind: "block" })),
   );
-  const imageSeen: string[] = [];
+  const imageSeen: Array<string> = [];
   await installRequest(
     handle,
     imageScope,
     { urls: ["<all_urls>"], types: ["image"] },
-    Decision.sync(({ resourceType }) => {
+    sync(({ resourceType }) => {
       imageSeen.push(resourceType);
       return { kind: "block" };
     }),
@@ -1159,12 +1183,16 @@ test("(f) other and image share the native filter; closing the other-only scope 
   await Effect.runPromise(Scope.close(imageScope, Exit.void));
 });
 
-test("a gate the library holds refuses a top-level request ahead of any decider, and leaves the rest to them", async () => {
+void test("a gate the library holds refuses a top-level request ahead of any decider, and leaves the rest to them", async () => {
   const fake = fakeSession();
-  const handle = Native.fromNative(fake.native);
+  const handle = fromNative(fake.native);
   const scope = Scope.makeUnsafe();
-  const refused = { url: "https://gated.example/", resourceType: "mainFrame", webContentsId: 7 };
-  const ungate = NativeRequests.gate(
+  const refused = {
+    url: "https://gated.example/",
+    resourceType: "mainFrame",
+    webContentsId: 7,
+  } as const;
+  const ungate = gate(
     fake.native,
     (request) => request.webContentsId === 7 && request.url === refused.url,
   );
@@ -1180,18 +1208,18 @@ test("a gate the library holds refuses a top-level request ahead of any decider,
     {},
   );
   // A decider joins it: the gate still refuses first, and everything else is the decider's.
-  const asked: string[] = [];
+  const asked: Array<string> = [];
   await Effect.runPromise(
     handle
       .intercept(
-        Decidables.Session.Request,
+        Session.Request,
         { urls: ["https://a.example/*"], types: ["xhr"] },
-        Decision.sync((event) => {
+        sync((event) => {
           asked.push(event.url);
           return { kind: "block" };
         }),
       )
-      .pipe(Scope.provide(scope), Effect.provide(Testing.main)),
+      .pipe(Scope.provide(scope), Effect.provide(main)),
   );
   assert.deepEqual(fake.filterFor("onBeforeRequest"), {
     urls: ["https://a.example/*", "<all_urls>"],

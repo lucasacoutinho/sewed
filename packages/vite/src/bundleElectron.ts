@@ -8,13 +8,13 @@ export interface ElectronBundleOptions {
   /** Main process source, relative to the Vite config directory. */
   readonly main: string;
   /** Independently loaded worker and utility sources. */
-  readonly entries?: readonly string[];
+  readonly entries?: ReadonlyArray<string>;
   /** Source tree whose relative paths are preserved in the output. Defaults to src. */
   readonly rootDir?: string;
   /** ESM output directory. Defaults to dist. */
   readonly outDir?: string;
   /** Additional dependencies to load at runtime, such as native Node modules. */
-  readonly external?: readonly string[];
+  readonly external?: ReadonlyArray<string>;
   readonly tsconfig?: string;
   readonly cwd?: string;
 }
@@ -36,10 +36,11 @@ export function bundleElectron(options: ElectronBundleOptions): Plugin {
       const main = resolve(projectDir, options.main);
       const entries = [main, ...(options.entries ?? []).map((file) => resolve(projectDir, file))];
       for (const file of entries) {
-        if (!isWithin(root, file) || isWithin(out, file) || !/\.(?:[jt]sx?|m[jt]s)$/.test(file))
+        if (!isWithin(root, file) || isWithin(out, file) || !/\.(?:[jt]sx?|m[jt]s)$/.test(file)) {
           throw new Error(
             `Invalid Electron entry ${file}. Expected a source under ${root} outside ${out}.`,
           );
+        }
       }
       const preload = createRequire(join(projectDir, "package.json")).resolve(
         "@sewed/core/preload",
@@ -54,7 +55,7 @@ export function bundleElectron(options: ElectronBundleOptions): Plugin {
         platform: "node",
         format: "esm",
         external: ["electron", ...(options.external ?? [])],
-        ...(options.tsconfig === undefined ? {} : { tsconfig: options.tsconfig }),
+        ...(options.tsconfig === undefined ? null : { tsconfig: options.tsconfig }),
       });
       await copyFile(preload, join(out, relative(root, dirname(main)), "preload.cjs"));
     },

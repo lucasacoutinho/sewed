@@ -17,8 +17,12 @@ export const waitUntil = (condition: () => boolean, label: string): Promise<void
   new Promise((resolve, reject) => {
     const deadline = Date.now() + 5000;
     const poll = (): void => {
-      if (condition()) return resolve();
-      if (Date.now() > deadline) return reject(new Error(`Timed out waiting for ${label}`));
+      if (condition()) {
+        return resolve();
+      }
+      if (Date.now() > deadline) {
+        return reject(new Error(`Timed out waiting for ${label}`));
+      }
       setTimeout(poll, 2);
     };
     poll();

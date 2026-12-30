@@ -74,7 +74,7 @@ export type ElectrobunMenuItemConfig =
       readonly checked?: boolean;
       readonly hidden?: boolean;
       readonly tooltip?: string;
-      readonly submenu?: ElectrobunMenuItemConfig[];
+      readonly submenu?: Array<ElectrobunMenuItemConfig>;
     };
 
 export interface ElectrobunBrowserViewOptions {
@@ -150,6 +150,8 @@ export interface ElectrobunWGPUViewOptions {
   readonly startPassthrough?: boolean;
 }
 
+export type ElectrobunNativeHandle = number | bigint | object | null;
+
 export interface ElectrobunWGPUView {
   readonly id: number;
   readonly windowId: number;
@@ -160,7 +162,7 @@ export interface ElectrobunWGPUView {
   setAlphaBlending(enabled: boolean): void;
   setPassthrough(passthrough: boolean): void;
   setHidden(hidden: boolean): void;
-  getNativeHandle(): unknown;
+  getNativeHandle(): ElectrobunNativeHandle;
   remove(): void;
 }
 
@@ -170,7 +172,7 @@ export interface ElectrobunBrowserView {
   url: string | null;
   loadURL(url: string): void;
   loadHTML(html: string): void;
-  setNavigationRules(rules: string[]): void;
+  setNavigationRules(rules: Array<string>): void;
   findInPage(searchText: string, options?: { forward?: boolean; matchCase?: boolean }): void;
   stopFindInPage(): void;
   openDevTools(): void;
@@ -253,7 +255,7 @@ export interface ElectrobunTray {
   visible: boolean;
   setTitle(title: string): void;
   setImage(imgPath: string): void;
-  setMenu(menu: ElectrobunMenuItemConfig[]): void;
+  setMenu(menu: Array<ElectrobunMenuItemConfig>): void;
   setVisible(visible: boolean): void;
   getBounds(): ElectrobunRectangle;
   on(name: "tray-clicked", handler: (event: unknown) => void): void;
@@ -263,12 +265,12 @@ export interface ElectrobunTray {
 export interface ElectrobunSessionInstance {
   readonly partition: string;
   readonly cookies: {
-    get(filter?: ElectrobunCookieFilter): ElectrobunCookie[];
+    get(filter?: ElectrobunCookieFilter): Array<ElectrobunCookie>;
     set(cookie: ElectrobunCookie): boolean;
     remove(url: string, name: string): boolean;
     clear(): void;
   };
-  clearStorageData(types?: ElectrobunStorageType[] | "all"): void;
+  clearStorageData(types?: Array<ElectrobunStorageType> | "all"): void;
 }
 
 export interface ElectrobunPaths {
@@ -312,7 +314,7 @@ export interface ElectrobunUtils {
     readonly canChooseFiles?: boolean;
     readonly canChooseDirectory?: boolean;
     readonly allowsMultipleSelection?: boolean;
-  }): Promise<string[]>;
+  }): Promise<Array<string>>;
   saveFileDialog?: (opts?: {
     readonly startingFolder?: string;
     readonly defaultName?: string;
@@ -323,7 +325,7 @@ export interface ElectrobunUtils {
     readonly title?: string;
     readonly message?: string;
     readonly detail?: string;
-    readonly buttons?: string[];
+    readonly buttons?: Array<string>;
     readonly defaultId?: number;
     readonly cancelId?: number;
   }): Promise<{ readonly response: number }>;
@@ -332,13 +334,13 @@ export interface ElectrobunUtils {
   clipboardReadImage(): Uint8Array | null;
   clipboardWriteImage(pngData: Uint8Array): void;
   clipboardClear(): void;
-  clipboardAvailableFormats(): string[];
+  clipboardAvailableFormats(): Array<string>;
 }
 
 export interface ElectrobunEventEmitter {
-  on(event: string, listener: (event: unknown) => void): unknown;
-  off(event: string, listener: (event: unknown) => void): unknown;
-  removeListener?(event: string, listener: (event: unknown) => void): unknown;
+  on(event: string, listener: (event: unknown) => void): void;
+  off(event: string, listener: (event: unknown) => void): void;
+  removeListener?(event: string, listener: (event: unknown) => void): void;
 }
 
 export interface ElectrobunBuildConfig {
@@ -380,23 +382,23 @@ export interface ElectrobunModule {
   }) => ElectrobunTray;
   readonly Utils: ElectrobunUtils;
   readonly ApplicationMenu: {
-    setApplicationMenu(menu: ElectrobunMenuItemConfig[]): void;
+    setApplicationMenu(menu: Array<ElectrobunMenuItemConfig>): void;
     on(name: "application-menu-clicked", handler: (event: unknown) => void): void;
   };
   readonly ContextMenu: {
-    showContextMenu(menu: ElectrobunMenuItemConfig[]): void;
+    showContextMenu(menu: Array<ElectrobunMenuItemConfig>): void;
     on(name: "context-menu-clicked", handler: (event: unknown) => void): void;
   };
   readonly Dock: {
     isSupported(): boolean;
-    setMenu(menu: ElectrobunMenuItemConfig[] | null): boolean;
+    setMenu(menu: Array<ElectrobunMenuItemConfig> | null): boolean;
     setBadge(label: string): boolean;
     setProgress(progress: number | null): boolean;
     on(name: "dock-menu-clicked", handler: (event: unknown) => void): () => void;
   };
   readonly Screen: {
     getPrimaryDisplay(): ElectrobunDisplay;
-    getAllDisplays(): ElectrobunDisplay[];
+    getAllDisplays(): Array<ElectrobunDisplay>;
     getCursorScreenPoint(): ElectrobunPoint;
     captureRegion(rectangle: ElectrobunRectangle): Uint8Array | null;
     getMouseButtons(): bigint;

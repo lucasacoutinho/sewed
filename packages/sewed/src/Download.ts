@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import * as Dialog from "./Dialog.ts";
+import { SaveOptions } from "./Dialog.ts";
 import type { Effect, Stream } from "effect";
 import type { MainContext } from "./RuntimeContext.ts";
 import type { SewedError } from "./SewedError.ts";
@@ -65,7 +65,7 @@ export type Offer = typeof Offer.Type;
 export const Decision = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("deny") }),
   Schema.Struct({ kind: Schema.Literal("save"), path: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("prompt"), dialog: Schema.optionalKey(Dialog.SaveOptions) }),
+  Schema.Struct({ kind: Schema.Literal("prompt"), dialog: Schema.optionalKey(SaveOptions) }),
 ]);
 export type Decision = typeof Decision.Type;
 

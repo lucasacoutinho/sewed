@@ -1,10 +1,11 @@
 import { Effect, Schema } from "effect";
-import * as Clipboard from "../Clipboard.ts";
+import { Policy, Content } from "../Clipboard.ts";
+import type { Format } from "../Clipboard.ts";
 import type { SewedError } from "../SewedError.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
 
-const decodePolicy = Schema.decodeUnknownSync(Clipboard.Policy);
-const decodeContent = Schema.decodeUnknownSync(Clipboard.Content);
+const decodePolicy = Schema.decodeUnknownSync(Policy);
+const decodeContent = Schema.decodeUnknownSync(Content);
 
 /**
  * The platform calls a clipboard capability makes once its policy has allowed them. `native`
@@ -12,11 +13,9 @@ const decodeContent = Schema.decodeUnknownSync(Clipboard.Content);
  * requires, so the policy above it stays free of any runtime requirement of its own.
  */
 export interface Core<R> {
-  readonly read: (
-    format: Clipboard.Format,
-  ) => Effect.Effect<Clipboard.Content | null, SewedError, R>;
-  readonly write: (content: Clipboard.Content) => Effect.Effect<void, SewedError, R>;
-  readonly formats: Effect.Effect<readonly Clipboard.Format[], SewedError, R>;
+  readonly read: (format: Format) => Effect.Effect<Content | null, SewedError, R>;
+  readonly write: (content: Content) => Effect.Effect<void, SewedError, R>;
+  readonly formats: Effect.Effect<ReadonlyArray<Format>, SewedError, R>;
   readonly clear: Effect.Effect<void, SewedError, R>;
 }
 
@@ -27,6 +26,9 @@ export interface Core<R> {
  */
 export type Operations<R> = Core<R>;
 
+const denied = (format: string) =>
+  Effect.fail(protocolError(`Clipboard format ${format} is not allowed for this capability`));
+
 /**
  * Decodes the policy once and returns operations that check every format before the core runs.
  * This is the only place the clipboard's rules live, so the native Layer, a served renderer call,
@@ -35,7 +37,7 @@ export type Operations<R> = Core<R>;
  * than on the first call.
  */
 export const operations = <R>(
-  policy: Clipboard.Policy,
+  policy: Policy,
   core: Core<R>,
 ): Effect.Effect<Operations<R>, SewedError> =>
   Effect.map(
@@ -43,8 +45,6 @@ export const operations = <R>(
     (rules) => {
       const readable = new Set(rules.read);
       const writable = new Set(rules.write);
-      const denied = (format: string) =>
-        Effect.fail(protocolError(`Clipboard format ${format} is not allowed for this capability`));
       return {
         read: (format) => (readable.has(format) ? core.read(format) : denied(format)),
         write: (content) =>

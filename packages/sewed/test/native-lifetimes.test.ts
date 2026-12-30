@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
 
-test("native connection, callback, and acquisition lifetimes", async () => {
+void test("native connection, callback, and acquisition lifetimes", async () => {
   await promisify(execFile)(
     process.execPath,
     [
@@ -12,6 +12,6 @@ test("native connection, callback, and acquisition lifetimes", async () => {
       "--test-timeout=10000",
       fileURLToPath(new URL("./native-lifetimes-fixture.mjs", import.meta.url)),
     ],
-    { timeout: 20000 },
+    { timeout: 20_000 },
   );
 });

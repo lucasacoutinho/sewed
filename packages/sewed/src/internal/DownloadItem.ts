@@ -1,8 +1,8 @@
 import { Deferred, Effect, Stream } from "effect";
-import type * as Download from "../Download.ts";
+import type { Details, Handle, State, Outcome } from "../Download.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as Observers from "./Observers.ts";
+import { make as observersMake } from "./Observers.ts";
 import { nativeError } from "./NativeOperation.ts";
 
 type Phase = "progressing" | "interrupted";
@@ -10,10 +10,10 @@ type Terminal = "completed" | "cancelled" | "interrupted";
 
 /** The subset of Electron's DownloadItem the adopted handle drives. */
 export interface AdoptableItem {
-  on(event: "updated", listener: (event: unknown, state: Phase) => void): unknown;
-  on(event: "done", listener: (event: unknown, state: Terminal) => void): unknown;
-  off(event: "updated", listener: (event: unknown, state: Phase) => void): unknown;
-  off(event: "done", listener: (event: unknown, state: Terminal) => void): unknown;
+  on(event: "updated", listener: (event: unknown, state: Phase) => void): void;
+  on(event: "done", listener: (event: unknown, state: Terminal) => void): void;
+  off(event: "updated", listener: (event: unknown, state: Phase) => void): void;
+  off(event: "done", listener: (event: unknown, state: Terminal) => void): void;
   getReceivedBytes(): number;
   getTotalBytes(): number;
   getPercentComplete(): number;
@@ -54,7 +54,7 @@ export const detailsOf = (
     | "getLastModifiedTime"
     | "getInitiatorOrigin"
   >,
-): Download.Details => ({
+): Details => ({
   savePath: item.getSavePath(),
   startTime: item.getStartTime(),
   endTime: item.getEndTime(),
@@ -64,22 +64,26 @@ export const detailsOf = (
 });
 
 /** Wraps a native download Electron already started; the handle ends with the item. */
-export const adopt = (item: AdoptableItem): Download.Handle => {
-  const observers = Observers.make<Download.State>("Download", { replayLatest: true });
-  const done = Deferred.makeUnsafe<Download.Outcome, SewedError>();
-  let state: Download.State = { ...metrics(item), status: "active", phase: "progressing" };
-  let terminal: Download.Outcome | undefined;
-  const publish = (next: Download.State) => {
+export const adopt = (item: AdoptableItem): Handle => {
+  const observers = observersMake<State>("Download", { replayLatest: true });
+  const done = Deferred.makeUnsafe<Outcome, SewedError>();
+  let state: State = { ...metrics(item), status: "active", phase: "progressing" };
+  let terminal: Outcome | undefined;
+  const publish = (next: State) => {
     state = next;
     observers.publish(next);
   };
   const updated = (_event: unknown, phase: Phase) => {
-    if (terminal !== undefined) return;
+    if (terminal !== undefined) {
+      return;
+    }
     publish({ ...metrics(item), status: "active", phase });
   };
   const finished = (_event: unknown, outcome: Terminal) => {
-    if (terminal !== undefined) return;
-    const settled: Download.Outcome = { kind: outcome };
+    if (terminal !== undefined) {
+      return;
+    }
+    const settled: Outcome = { kind: outcome };
     terminal = settled;
     publish({ ...metrics(item), status: "terminal", outcome });
     Deferred.doneUnsafe(done, Effect.succeed(settled));
@@ -95,7 +99,9 @@ export const adopt = (item: AdoptableItem): Download.Handle => {
       MainContext,
       Effect.try({
         try: () => {
-          if (terminal !== undefined) throw closedError();
+          if (terminal !== undefined) {
+            throw closedError();
+          }
           return run();
         },
         catch: (cause) =>
@@ -135,7 +141,9 @@ export const adopt = (item: AdoptableItem): Download.Handle => {
       MainContext,
       Effect.try({
         try: () => {
-          if (terminal === undefined) item.cancel();
+          if (terminal === undefined) {
+            item.cancel();
+          }
         },
         catch: (cause) => nativeError("Could not cancel download", cause),
       }),

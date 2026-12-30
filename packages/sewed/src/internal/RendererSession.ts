@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { Cause, Effect, Exit, Fiber, Schema, Scope } from "effect";
-import { factoryOf, type Bound } from "../Binding.ts";
+import { factoryOf } from "../Binding.ts";
+import type { Bound } from "../Binding.ts";
 import type { SessionBridgeOptions } from "../DesktopBridge.ts";
-import { Observation, type Event } from "../Diagnostics.ts";
+import { Observation } from "../Diagnostics.ts";
+import type { Event } from "../Diagnostics.ts";
 import type { ConnectionFactory } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { isBytes } from "./Bytes.ts";
-import { decodeClient, relayable, type Connection } from "./Transport.ts";
+import { decodeClient, relayable } from "./Transport.ts";
+import type { Connection } from "./Transport.ts";
 import type { Sink } from "./Diagnostics.ts";
 
 interface Target {
   url: string;
-  readonly bindings: readonly Bound[];
+  readonly bindings: ReadonlyArray<Bound>;
 }
 
 type State =
@@ -27,7 +30,7 @@ interface Session {
   readonly runtimeId: string;
   readonly scope: Scope.Closeable;
   readonly connections: Map<string, Scope.Closeable>;
-  readonly bindings: readonly string[];
+  readonly bindings: ReadonlyArray<string>;
 }
 
 type Reason = Extract<Event, { _tag: "BindingClosed" }>["reason"];
@@ -48,8 +51,9 @@ export const relayPacket = (
   message: unknown,
 ) => {
   try {
-    if (typeof message !== "string" && !isBytes(message))
+    if (typeof message !== "string" && !isBytes(message)) {
       return closeConnection("Invalid binding packet");
+    }
     forwardable(message);
     transport.send(message);
   } catch {
@@ -87,7 +91,9 @@ export const rendererSession = (
     notify = true,
   ) => {
     const scope = active.connections.get(id);
-    if (!scope) return;
+    if (!scope) {
+      return;
+    }
     active.connections.delete(id);
     if (notify) {
       try {
@@ -101,19 +107,27 @@ export const rendererSession = (
 
   const replace = (next: State, reason: Reason) => {
     const previous = state;
-    if (previous._tag === "Closed") return;
+    if (previous._tag === "Closed") {
+      return;
+    }
     // Invalidate the token before any teardown callback can re-enter the bridge.
     state = next;
-    if (previous._tag !== "Active") return;
-    for (const id of previous.connections.keys())
+    if (previous._tag !== "Active") {
+      return;
+    }
+    for (const id of previous.connections.keys()) {
       closeEntry(previous, id, undefined, next._tag !== "Closed");
-    for (const bindingId of previous.bindings)
+    }
+    for (const bindingId of previous.bindings) {
       diagnostics?.emit({ _tag: "BindingClosed", bindingId, reason });
+    }
     diagnostics?.emit({ _tag: "RuntimeClosed", runtimeId: previous.runtimeId });
     Effect.runFork(Scope.close(previous.scope, Exit.void));
   };
   const dispose = (reason: Reason) => {
-    if (state._tag === "Active") replace({ _tag: "Bound", target: state.target }, reason);
+    if (state._tag === "Active") {
+      replace({ _tag: "Bound", target: state.target }, reason);
+    }
   };
   Effect.runSync(
     Scope.addFinalizer(
@@ -123,24 +137,27 @@ export const rendererSession = (
   );
 
   return {
-    configure(url: URL, bindings: readonly Bound[]) {
+    configure: (url: URL, bindings: ReadonlyArray<Bound>) => {
       replace({ _tag: "Bound", target: { url: url.href, bindings } }, "replaced");
     },
     hello(pageUrl: string) {
-      if (state._tag !== "Bound" && state._tag !== "Active")
+      if (state._tag !== "Bound" && state._tag !== "Active") {
         throw new SewedError({ code: "Protocol", message: "Unbound renderer document" });
+      }
       const { target } = state;
-      let matches = false;
+      let matches: boolean;
       try {
         matches = sameDocument(pageUrl) === sameDocument(target.url);
       } catch {
         matches = false;
       }
-      if (!matches)
+      if (!matches) {
         throw new SewedError({ code: "Protocol", message: "Unbound renderer document" });
+      }
       dispose("replaced");
-      if (state._tag !== "Bound" || state.target !== target)
+      if (state._tag !== "Bound" || state.target !== target) {
         throw new SewedError({ code: "Closed", message: "Renderer changed during handshake" });
+      }
       const scope = Scope.forkUnsafe(parent);
       const id = randomUUID();
       const runtimeId = `renderer:${options.surfaceId}/${id}`;
@@ -153,7 +170,7 @@ export const rendererSession = (
         connections: new Map(),
         bindings: target.bindings.map((binding) => `${id}/${binding.slot.key}`),
       };
-      for (const binding of target.bindings)
+      for (const binding of target.bindings) {
         diagnostics?.emit({
           _tag: "BindingOpened",
           bindingId: `${id}/${binding.slot.key}`,
@@ -163,6 +180,7 @@ export const rendererSession = (
           threadId: 0,
           runtimeId,
         });
+      }
       return {
         session: id,
         runtimeId,
@@ -180,15 +198,18 @@ export const rendererSession = (
         typeof id !== "string" ||
         !/^[a-f0-9-]{36}$/.test(id) ||
         active.connections.has(id)
-      )
+      ) {
         throw new SewedError({ code: "Protocol", message: "Invalid binding connection" });
+      }
       const scope = Scope.forkUnsafe(active.scope);
       const resources = Scope.makeUnsafe();
       // Resource finalizers run after the acquisition fiber registered below has finished.
       Effect.runSync(Scope.addFinalizerExit(scope, (exit) => Scope.close(resources, exit)));
       active.connections.set(id, scope);
       const closeConnection = (reason?: string) => {
-        if (active.connections.get(id) === scope) closeEntry(active, id, reason);
+        if (active.connections.get(id) === scope) {
+          closeEntry(active, id, reason);
+        }
       };
       return Effect.runPromise(
         Effect.gen(function* () {
@@ -197,11 +218,12 @@ export const rendererSession = (
             closeConnection,
             () => state === active,
           );
-          if (state !== active || active.connections.get(id) !== scope)
+          if (state !== active || active.connections.get(id) !== scope) {
             return yield* new SewedError({
               code: "Closed",
               message: "Renderer navigated while connecting",
             });
+          }
           transfer?.(active.id, id);
           return id;
         }).pipe(
@@ -228,7 +250,9 @@ export const rendererSession = (
       );
     },
     observe(token: unknown, batch: unknown, processId: number | (() => number) = process.pid) {
-      if (state._tag === "Closed") return;
+      if (state._tag === "Closed") {
+        return;
+      }
       const active = current(token);
       if (
         !active ||
@@ -236,10 +260,11 @@ export const rendererSession = (
         typeof batch !== "string" ||
         batch.length > 256 * 1024 ||
         utf8.encode(batch).byteLength > 256 * 1024
-      )
+      ) {
         throw new SewedError({ code: "Protocol", message: "Invalid renderer observations" });
+      }
       const decoded = observations(JSON.parse(batch));
-      for (const observation of decoded.events)
+      for (const observation of decoded.events) {
         diagnostics.emit({
           ...observation,
           runtime: "renderer",
@@ -247,24 +272,32 @@ export const rendererSession = (
           threadId: 0,
           processId: typeof processId === "number" ? processId : processId(),
         });
-      if (decoded.dropped > 0)
+      }
+      if (decoded.dropped > 0) {
         diagnostics.emit({
           _tag: "EventsDropped",
           ownerId: active.runtimeId,
           count: decoded.dropped,
         });
+      }
     },
     closeConnection(token: unknown, id: unknown, reason?: string) {
       const active = current(token);
-      if (active && typeof id === "string") closeEntry(active, id, reason);
+      if (active && typeof id === "string") {
+        closeEntry(active, id, reason);
+      }
     },
     disconnect(token: unknown) {
-      if (current(token)) dispose("renderer-disconnected");
+      if (current(token)) {
+        dispose("renderer-disconnected");
+      }
     },
     navigated(inPlace: boolean, url?: string) {
-      if (!inPlace) dispose("navigation");
-      else if (url !== undefined && (state._tag === "Bound" || state._tag === "Active"))
+      if (!inPlace) {
+        dispose("navigation");
+      } else if (url !== undefined && (state._tag === "Bound" || state._tag === "Active")) {
         state.target.url = url;
+      }
     },
     dispose,
   };

@@ -14,6 +14,12 @@ export type BuildPlatform = "win" | "mac" | "linux";
 export type BuildArch = "x64" | "arm64";
 export type ReleaseChannel = "stable" | "canary" | "dev";
 
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | ReadonlyArray<JsonValue> | JsonObject;
+export interface JsonObject {
+  readonly [key: string]: JsonValue | undefined;
+}
+
 export interface IconSet {
   readonly ico?: string;
   readonly icns?: string;
@@ -23,7 +29,7 @@ export interface IconSet {
 export interface FileSetSpec {
   readonly from: string;
   readonly to: string;
-  readonly filter?: readonly string[];
+  readonly filter?: ReadonlyArray<string>;
 }
 
 export type ElectronFileRule = string | FileSetSpec;
@@ -34,7 +40,7 @@ export interface ExtraResourceSpec {
   /** Destination path inside the packaged `Resources/` (or `resources/`) directory. */
   readonly to: string;
   /** Optional include/exclude globs (`!pattern` excludes). */
-  readonly filter?: readonly string[];
+  readonly filter?: ReadonlyArray<string>;
 }
 
 export type PublishConfig =
@@ -74,7 +80,7 @@ export interface EntryConfig {
 
 export interface ElectronPlatformTarget {
   readonly target: string;
-  readonly arch?: readonly BuildArch[];
+  readonly arch?: ReadonlyArray<BuildArch>;
 }
 
 export interface ElectronTargetConfig {
@@ -85,11 +91,11 @@ export interface ElectronTargetConfig {
   readonly signExecutable?: boolean;
   /** Skip electron-builder's automatic node_modules crawl/rebuild (defaults to true when `files` maps `node_modules/`). */
   readonly skipDependencyDiscovery?: boolean;
-  readonly files?: readonly ElectronFileRule[];
+  readonly files?: ReadonlyArray<ElectronFileRule>;
   readonly mac?: {
     readonly category?: string;
     readonly icon?: string;
-    readonly target?: readonly (string | ElectronPlatformTarget)[];
+    readonly target?: ReadonlyArray<string | ElectronPlatformTarget>;
   };
   readonly linux?: {
     readonly category?: string;
@@ -97,16 +103,16 @@ export interface ElectronTargetConfig {
     readonly maintainer?: string;
     readonly executableName?: string;
     readonly syncDesktopName?: boolean;
-    readonly target?: readonly (string | ElectronPlatformTarget)[];
+    readonly target?: ReadonlyArray<string | ElectronPlatformTarget>;
   };
-  readonly deb?: Readonly<Record<string, unknown>>;
+  readonly deb?: JsonObject;
   readonly win?: {
     readonly icon?: string;
     readonly signExecutable?: boolean;
-    readonly target?: readonly (string | ElectronPlatformTarget)[];
+    readonly target?: ReadonlyArray<string | ElectronPlatformTarget>;
   };
-  readonly nsis?: Readonly<Record<string, unknown>>;
-  readonly extraConfig?: Readonly<Record<string, unknown>>;
+  readonly nsis?: JsonObject;
+  readonly extraConfig?: JsonObject;
 }
 
 export interface ElectrobunAotConfig {
@@ -115,15 +121,15 @@ export interface ElectrobunAotConfig {
   readonly pruneInterpreter?: boolean;
   readonly pruneUpdaterTools?: boolean;
   readonly jitPolicy?: number;
-  readonly bytecodeOrder?: readonly string[];
+  readonly bytecodeOrder?: ReadonlyArray<string>;
   /** Trim the Bun 1.5 native AOT binary, optionally specifying features and locales. */
   readonly trim?: boolean | AotTrimOptions;
   /** Profile files for Bun 1.5 native AOT code layout (`--aot-order`). */
-  readonly aotOrder?: readonly string[];
+  readonly aotOrder?: ReadonlyArray<string>;
   /** Record Bun 1.5 native startup order (`--aot-record-order`). */
   readonly aotRecordOrder?: boolean;
   /** Enable Bun 1.5 native AOT hardening passes (`--aot-harden`). */
-  readonly aotHarden?: readonly AotHardenOption[];
+  readonly aotHarden?: ReadonlyArray<AotHardenOption>;
   /** Request Bun 1.5 AOT diagnostics (`--explain`). */
   readonly explain?: boolean | AotExplainMode;
   /** Disallow `eval` / `new Function` in Bun 1.5 native AOT builds. */
@@ -145,10 +151,10 @@ export interface ElectrobunTargetConfig {
   /** Optional AOT compilation step via `@sewed/electrobun/aot` after `electrobun build`. */
   readonly aot?: ElectrobunAotConfig;
   readonly exitOnLastWindowClosed?: boolean;
-  readonly mac?: Readonly<Record<string, unknown>>;
-  readonly linux?: Readonly<Record<string, unknown>>;
-  readonly win?: Readonly<Record<string, unknown>>;
-  readonly extraConfig?: Readonly<Record<string, unknown>>;
+  readonly mac?: JsonObject;
+  readonly linux?: JsonObject;
+  readonly win?: JsonObject;
+  readonly extraConfig?: JsonObject;
 }
 
 export interface BuildHookContext {
@@ -188,7 +194,7 @@ export interface DesktopBuildConfig {
   readonly icon?: string | IconSet;
   readonly outputDir?: string;
   readonly entry: EntryConfig;
-  readonly extraResources?: readonly ExtraResourceSpec[];
+  readonly extraResources?: ReadonlyArray<ExtraResourceSpec>;
   readonly publish?: PublishConfig;
   readonly updater?: UpdaterBuildConfig;
   readonly electron?: ElectronTargetConfig;
@@ -243,9 +249,13 @@ export const resolveIconPath = (
   icon: string | IconSet | undefined,
   platform: BuildPlatform,
 ): string | undefined => {
-  if (icon === undefined) return undefined;
+  if (icon === undefined) {
+    return undefined;
+  }
   if (typeof icon === "string") {
-    if (/\.(?:ico|icns|png)$/i.test(icon)) return icon;
+    if (/\.(?:ico|icns|png)$/i.test(icon)) {
+      return icon;
+    }
     return platform === "win" ? `${icon}.ico` : platform === "mac" ? `${icon}.icns` : `${icon}.png`;
   }
   return platform === "win" ? icon.ico : platform === "mac" ? icon.icns : icon.png;
@@ -256,10 +266,14 @@ export const resolveAppVersion = (config: DesktopBuildConfig, cwd: string): stri
     return config.version.trim();
   }
   try {
-    const pkg = JSON.parse(readFileSync(resolve(cwd, "package.json"), "utf8")) as {
-      readonly version?: unknown;
-    };
-    if (typeof pkg.version === "string" && pkg.version.trim().length > 0) {
+    const pkg: unknown = JSON.parse(readFileSync(resolve(cwd, "package.json"), "utf8"));
+    if (
+      typeof pkg === "object" &&
+      pkg !== null &&
+      "version" in pkg &&
+      typeof pkg.version === "string" &&
+      pkg.version.trim().length > 0
+    ) {
       return pkg.version.trim();
     }
   } catch {

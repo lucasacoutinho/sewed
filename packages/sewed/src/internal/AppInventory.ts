@@ -1,14 +1,15 @@
 import { app, BaseWindow, webContents, webFrameMain } from "electron";
 import { Effect, Schema } from "effect";
 import type { Stream } from "effect";
-import * as Application from "../Application.ts";
+import { ContentsPart } from "../Application.ts";
+import type { WindowEntry, WebContentsEntry, SessionCreated } from "../Application.ts";
 import type { Handle as BaseWindowHandle } from "../BaseWindow.ts";
 import type { Handle as BrowserWindowHandle } from "../BrowserWindow.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as Handles from "./Handles.ts";
-import * as Observation from "./Observation.ts";
+import { handleIdOf } from "./ContentsRegistry.ts";
+import { windows as handlesWindows, contents as handlesContents } from "./Handles.ts";
+import { fromEmitter, listen } from "./Observation.ts";
 import type { Core } from "./WebContentsCore.ts";
 import { idOf } from "./Window.ts";
 
@@ -21,7 +22,7 @@ const read = <A>(message: string, run: () => A): Effect.Effect<A, SewedError, Ma
     }),
   );
 
-const windowEntry = (window: Electron.BaseWindow): Application.WindowEntry => ({
+const windowEntry = (window: Electron.BaseWindow): WindowEntry => ({
   id: idOf(window) ?? null,
   nativeId: window.id,
   title: window.getTitle(),
@@ -29,8 +30,8 @@ const windowEntry = (window: Electron.BaseWindow): Application.WindowEntry => ({
   visible: window.isVisible(),
 });
 
-const contentsEntry = (contents: Electron.WebContents): Application.WebContentsEntry => ({
-  id: ContentsRegistry.handleIdOf(contents.id) ?? null,
+const contentsEntry = (contents: Electron.WebContents): WebContentsEntry => ({
+  id: handleIdOf(contents.id) ?? null,
   nativeId: contents.id,
   type: contents.getType(),
   url: contents.getURL(),
@@ -42,32 +43,30 @@ const contentsEntry = (contents: Electron.WebContents): Application.WebContentsE
  * these name each one instead, by the Sewed id of the handle that owns it, so a program can find
  * its own windows and notice what it did not create without receiving a resource nobody owns.
  */
-export const windows: Effect.Effect<
-  ReadonlyArray<Application.WindowEntry>,
-  SewedError,
-  MainContext
-> = read("Could not list windows", () => BaseWindow.getAllWindows().map(windowEntry));
+export const windows: Effect.Effect<ReadonlyArray<WindowEntry>, SewedError, MainContext> = read(
+  "Could not list windows",
+  () => BaseWindow.getAllWindows().map(windowEntry),
+);
 
-export const focusedWindow: Effect.Effect<Application.WindowEntry | null, SewedError, MainContext> =
-  read("Could not read the focused window", () => {
+export const focusedWindow: Effect.Effect<WindowEntry | null, SewedError, MainContext> = read(
+  "Could not read the focused window",
+  () => {
     const focused = BaseWindow.getFocusedWindow();
     return focused === null ? null : windowEntry(focused);
-  });
+  },
+);
 
 export const allWebContents: Effect.Effect<
-  ReadonlyArray<Application.WebContentsEntry>,
+  ReadonlyArray<WebContentsEntry>,
   SewedError,
   MainContext
 > = read("Could not list web contents", () => webContents.getAllWebContents().map(contentsEntry));
 
-export const focusedWebContents: Effect.Effect<
-  Application.WebContentsEntry | null,
-  SewedError,
-  MainContext
-> = read("Could not read the focused web contents", () => {
-  const focused = webContents.getFocusedWebContents();
-  return focused === null ? null : contentsEntry(focused);
-});
+export const focusedWebContents: Effect.Effect<WebContentsEntry | null, SewedError, MainContext> =
+  read("Could not read the focused web contents", () => {
+    const focused = webContents.getFocusedWebContents();
+    return focused === null ? null : contentsEntry(focused);
+  });
 
 const decodeId = Schema.decodeUnknownSync(Schema.String);
 const lookup =
@@ -91,7 +90,7 @@ const lookup =
 export const window: (
   id: string,
 ) => Effect.Effect<BrowserWindowHandle | BaseWindowHandle | null, SewedError, MainContext> = lookup(
-  Handles.windows.find,
+  handlesWindows.find,
 );
 
 /**
@@ -100,12 +99,14 @@ export const window: (
  * what every owned web contents has; the owner's own handle carries the rest.
  */
 export const contents: (id: string) => Effect.Effect<Core | null, SewedError, MainContext> = lookup(
-  Handles.contents.find,
+  handlesContents.find,
 );
 
-const decodePart = Schema.decodeUnknownSync(Application.ContentsPart);
-const nativeOf = (part: Application.ContentsPart): Electron.WebContents | undefined => {
-  if (part.kind === "devtools-target") return webContents.fromDevToolsTargetId(part.id);
+const decodePart = Schema.decodeUnknownSync(ContentsPart);
+const nativeOf = (part: ContentsPart): Electron.WebContents | undefined => {
+  if (part.kind === "devtools-target") {
+    return webContents.fromDevToolsTargetId(part.id);
+  }
   const frame =
     part.kind === "frame"
       ? webFrameMain.fromId(part.processId, part.routingId)
@@ -118,20 +119,24 @@ const nativeOf = (part: Application.ContentsPart): Electron.WebContents | undefi
  * or `null` when nothing has such a part or the web contents it belongs to is not a Sewed one.
  */
 export const contentsOf = (
-  part: Application.ContentsPart,
+  part: ContentsPart,
 ): Effect.Effect<Core | null, SewedError, MainContext> =>
   Effect.andThen(
     MainContext,
     Effect.try({
       try: () => {
-        let value: Application.ContentsPart;
+        let value: ContentsPart;
         try {
           value = decodePart(part);
-        } catch (cause) {
-          throw new SewedError({ code: "Protocol", message: "Invalid web contents part", cause });
+        } catch (error) {
+          throw new SewedError({
+            code: "Protocol",
+            message: "Invalid web contents part",
+            cause: error,
+          });
         }
-        const id = ContentsRegistry.handleIdOf(nativeOf(value)?.id);
-        return id === undefined ? null : (Handles.contents.find(id) ?? null);
+        const id = handleIdOf(nativeOf(value)?.id);
+        return id === undefined ? null : (handlesContents.find(id) ?? null);
       },
       catch: (cause) =>
         cause instanceof SewedError
@@ -141,8 +146,8 @@ export const contentsOf = (
   );
 
 /** Every window the process creates, a Sewed one or not. */
-export const windowsCreated: Stream.Stream<Application.WindowEntry, SewedError, MainContext> =
-  Observation.fromEmitter<Application.WindowEntry>("Window creation", () => app, [
+export const windowsCreated: Stream.Stream<WindowEntry, SewedError, MainContext> =
+  fromEmitter<WindowEntry>("Window creation", () => app, [
     [
       "browser-window-created",
       (_event: unknown, window: Electron.BrowserWindow) => windowEntry(window),
@@ -150,11 +155,11 @@ export const windowsCreated: Stream.Stream<Application.WindowEntry, SewedError, 
   ]);
 
 /** Every session Electron creates. */
-export const sessionsCreated: Stream.Stream<Application.SessionCreated, SewedError, MainContext> =
-  Observation.fromEmitter<Application.SessionCreated>("Session creation", () => app, [
+export const sessionsCreated: Stream.Stream<SessionCreated, SewedError, MainContext> =
+  fromEmitter<SessionCreated>("Session creation", () => app, [
     [
       "session-created",
-      (session: Electron.Session): Application.SessionCreated => ({
+      (session: Electron.Session): SessionCreated => ({
         persistent: session.isPersistent(),
         storagePath: session.getStoragePath(),
       }),
@@ -165,14 +170,15 @@ export const sessionsCreated: Stream.Stream<Application.SessionCreated, SewedErr
  * Emits once every window has closed and the process is about to quit, after the quit decision.
  * It is an observation: the application scope's finalizers are where shutdown work belongs.
  */
-export const willQuit: Stream.Stream<void, SewedError, MainContext> = Observation.listen<void>(
+export const willQuit: Stream.Stream<void, SewedError, MainContext> = listen<void>(
   "Quit",
-  (offer) =>
-    Effect.sync(() => {
-      const listener = () => offer();
+  (offer) => {
+    const listener = () => offer();
+    return Effect.sync(() => {
       app.on("will-quit", listener);
       return () => {
         app.off("will-quit", listener);
       };
-    }),
+    });
+  },
 );

@@ -3,12 +3,13 @@ import { Effect, Schema } from "effect";
 import type { Stream } from "effect";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as Observation from "./Observation.ts";
+import { fromEmitter } from "./Observation.ts";
 import { nativeError } from "./NativeOperation.ts";
 
 const service = () => {
-  if (process.platform !== "darwin")
+  if (process.platform !== "darwin") {
     throw nativeError("Push notifications are unavailable on this platform", undefined);
+  }
   return pushNotifications;
 };
 const decodeJson = Schema.decodeUnknownSync(Schema.Json);
@@ -39,8 +40,10 @@ export const unregister: Effect.Effect<void, SewedError, MainContext> = Effect.a
 );
 
 /** Received APNS payloads as JSON; each observer owns its listener and a queue of 128 payloads. */
-export const notifications: Stream.Stream<Schema.Json, SewedError, MainContext> =
-  Observation.fromEmitter("Notification", service, [
+export const notifications: Stream.Stream<Schema.Json, SewedError, MainContext> = fromEmitter(
+  "Notification",
+  service,
+  [
     [
       "received-apns-notification",
       (_event: unknown, userInfo: unknown) => {
@@ -51,4 +54,5 @@ export const notifications: Stream.Stream<Schema.Json, SewedError, MainContext> 
         }
       },
     ],
-  ]);
+  ],
+);

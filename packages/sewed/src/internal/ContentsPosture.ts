@@ -1,6 +1,7 @@
-import * as Decidables from "../Decidables.ts";
+import { WebContents } from "../Decidables.ts";
 import type { InputPolicy } from "../GuestView.ts";
-import * as Registry from "./DecisionRegistry.ts";
+import { fallback } from "./DecisionRegistry.ts";
+import type { Fallback } from "./DecisionRegistry.ts";
 
 /**
  * The two per-owner fallbacks `internal/GuestView.ts` and `internal/WebContents.ts` each build their
@@ -34,12 +35,12 @@ import * as Registry from "./DecisionRegistry.ts";
  * default to it instead of the decidable's own `"allow"`. Either fallback is only the floor: a
  * decider installed afterward through `webContents.decide` still composes over it.
  */
-export const guestFallbacks = (input: InputPolicy | undefined): readonly Registry.Fallback[] => [
-  Registry.fallback(Decidables.WebContents.Download, { kind: "deny" }),
-  ...(input === undefined ? [] : [Registry.fallback(Decidables.WebContents.Input, input)]),
+export const guestFallbacks = (input: InputPolicy | undefined): ReadonlyArray<Fallback> => [
+  fallback(WebContents.Download, { kind: "deny" }),
+  ...(input === undefined ? [] : [fallback(WebContents.Input, input)]),
 ];
 
 /** A plain web contents' own posture: downloads prompt rather than deny with no decider installed. */
-export const rendererFallbacks = (): readonly Registry.Fallback[] => [
-  Registry.fallback(Decidables.WebContents.Download, { kind: "prompt" }),
+export const rendererFallbacks = (): ReadonlyArray<Fallback> => [
+  fallback(WebContents.Download, { kind: "prompt" }),
 ];

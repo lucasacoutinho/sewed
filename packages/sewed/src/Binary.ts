@@ -1,5 +1,6 @@
-import { Schema, Stream } from "effect";
-import * as InternalBytes from "./internal/Bytes.ts";
+import type { Schema } from "effect";
+import { Stream } from "effect";
+import { Bytes as nativeBytes } from "./internal/Bytes.ts";
 export { binary as protocol } from "./internal/Encoding.ts";
 export { bulk, bulkAnswer } from "./internal/Bulk.ts";
 export type {
@@ -27,8 +28,10 @@ export interface Bytes extends Schema.decodeTo<
   Schema.declare<Uint8Array>,
   never,
   never
-> {}
-export const Bytes: Bytes = InternalBytes.Bytes;
+> {
+  readonly Type: Uint8Array;
+}
+export const Bytes: Bytes = nativeBytes;
 
 /** Splits byte chunks lazily; callers retain ownership of their input buffers. */
 export const chunks = <E, R>(source: Stream.Stream<Uint8Array, E, R>) =>
@@ -36,8 +39,9 @@ export const chunks = <E, R>(source: Stream.Stream<Uint8Array, E, R>) =>
     Stream.flatMap((bytes) =>
       Stream.fromIterable(
         (function* () {
-          for (let offset = 0; offset < bytes.byteLength; offset += chunkBytes)
+          for (let offset = 0; offset < bytes.byteLength; offset += chunkBytes) {
             yield bytes.subarray(offset, offset + chunkBytes);
+          }
         })(),
       ),
     ),

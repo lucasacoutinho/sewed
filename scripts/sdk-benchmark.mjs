@@ -135,5 +135,7 @@ console.log("SDK_WORKER_CLOSED");
   console.log(`ASI stage=${stage}`);
   console.log(`ASI consumer_path=${consumer}`);
   console.log(`ASI scenario=packed-scaffold-install-build-frozen-install-real-worker`);
-  if (!succeeded) rmSync(temporary, { recursive: true, force: true });
+  if (!succeeded) {
+    rmSync(temporary, { recursive: true, force: true });
+  }
 }

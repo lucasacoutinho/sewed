@@ -5,7 +5,8 @@ import { generateInstanceId } from "./InstanceId.ts";
 import { scopedConnection, server } from "./Runtime.ts";
 import { MainContext } from "./RuntimeContext.ts";
 import { pair } from "./internal/Transport.ts";
-import { handlerLayer, type HandlerLayer } from "./internal/HandlerLayer.ts";
+import { handlerLayer } from "./internal/HandlerLayer.ts";
+import type { HandlerLayer } from "./internal/HandlerLayer.ts";
 
 export const host = <Rpcs extends Rpc.Any, E, R>(
   protocol: RpcGroup.RpcGroup<Rpcs>,

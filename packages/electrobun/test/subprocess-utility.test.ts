@@ -52,15 +52,17 @@ const eventually = (
   Effect.gen(function* () {
     for (let attempt = 0; attempt < 500; attempt++) {
       const snapshot = yield* collector.snapshot;
-      if (predicate(snapshot)) return snapshot;
+      if (predicate(snapshot)) {
+        return snapshot;
+      }
       yield* Effect.sleep(10);
     }
     assert.fail("Diagnostic state did not settle");
   });
 
-test(
+void test(
   "interrupting startup ends the utility process while the caller's scope stays open",
-  { timeout: 20000 },
+  { timeout: 20_000 },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "sewed-stalled-utility-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -76,7 +78,9 @@ test(
           let pid = 0;
           while (pid === 0) {
             yield* Effect.sleep(10);
-            if (existsSync(pidFile)) pid = Number(readFileSync(pidFile, "utf8"));
+            if (existsSync(pidFile)) {
+              pid = Number(readFileSync(pidFile, "utf8"));
+            }
           }
           assert.ok(isAlive(pid));
           yield* Fiber.interrupt(starting);
@@ -87,9 +91,9 @@ test(
   },
 );
 
-test(
+void test(
   "a utility whose executable cannot start fails without waiting for an exit",
-  { timeout: 20000 },
+  { timeout: 20_000 },
   async (t) => {
     const execPath = process.execPath;
     t.after(() => {
@@ -117,9 +121,9 @@ test(
   },
 );
 
-test(
+void test(
   "scope closure and terminate both wait for a blocked utility to exit",
-  { timeout: 30000 },
+  { timeout: 30_000 },
   async () => {
     for (const method of ["scope-closed", "terminated"] as const) {
       await Effect.runPromise(
@@ -155,9 +159,9 @@ test(
   },
 );
 
-test(
+void test(
   "subprocess utilities forward validated diagnostics in both serialization modes",
-  { timeout: 30000 },
+  { timeout: 30_000 },
   async () => {
     // More events than one batch holds, so later ones arrive only if main acknowledges.
     const calls = 80;
@@ -175,8 +179,9 @@ test(
                 );
                 yield* Effect.gen(function* () {
                   const client = yield* Maths();
-                  for (let a = 0; a < calls; a++)
+                  for (let a = 0; a < calls; a++) {
                     assert.equal(yield* client.add({ a, b: 1 }), a + 1);
+                  }
                 }).pipe(Effect.provide(Binding.layer([Binding.to(Maths, utility)])));
                 const snapshot = yield* eventually(
                   diagnostics,
@@ -209,9 +214,9 @@ test(
   },
 );
 
-test(
+void test(
   "subprocess overload reports a gap and exit clears the in-flight request",
-  { timeout: 20000 },
+  { timeout: 20_000 },
   async () => {
     await Effect.runPromise(
       Effect.scoped(
@@ -245,9 +250,9 @@ test(
   },
 );
 
-test(
+void test(
   "a utility failure after startup records its category and exit code without its text",
-  { timeout: 30000 },
+  { timeout: 30_000 },
   async () => {
     const faults = [
       { kind: "throw", expected: { reason: "exited", exitCode: 1, crash: "nonzero-exit" } },
@@ -263,7 +268,9 @@ test(
     ] as const;
     for (const { kind, expected } of faults) {
       // Windows has no signals. Killing itself there is an ordinary nonzero exit.
-      if (kind === "signal" && process.platform === "win32") continue;
+      if (kind === "signal" && process.platform === "win32") {
+        continue;
+      }
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {

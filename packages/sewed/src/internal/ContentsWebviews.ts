@@ -1,18 +1,17 @@
 import type { WebContents } from "electron";
 import { Deferred, Effect, Exit, Scope } from "effect";
-import type { Stream } from "effect";
-import type { Context } from "effect";
-import * as Decidables from "../Decidables.ts";
+import type { Stream, Context } from "effect";
+import { WebContents as DecidablesWebContents } from "../Decidables.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import type { SewedError } from "../SewedError.ts";
 import type { Blocked } from "../WebContents.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as Handles from "./Handles.ts";
-import * as Observers from "./Observers.ts";
+import { handleIdOf } from "./ContentsRegistry.ts";
+import { contents as handlesContents } from "./Handles.ts";
+import { make as observersMake } from "./Observers.ts";
 import type { Handle as PopupHandle, Installed as Popups } from "./ContentsPopups.ts";
-import * as GuestContents from "./GuestContents.ts";
+import { acquire } from "./GuestContents.ts";
 import type { Core, Owner } from "./WebContentsCore.ts";
-import * as WebRequest from "./WebRequest.ts";
+import { gate } from "./WebRequest.ts";
 
 /**
  * A `<webview>` a page attached, as a resource the program owns. It has what a guest view's web
@@ -58,16 +57,18 @@ export const install = (
     readonly popupsOf: (guest: WebContents) => Popups;
   },
 ) => {
-  const attached = Observers.make<Handle>("Webview");
+  const attached = observersMake<Handle>("Webview");
   const own = (guest: WebContents) =>
     Effect.gen(function* () {
       const popups = native.popupsOf(guest);
-      const { lifetime, blocked, registry, contents, control, id, release } =
-        yield* GuestContents.acquire(guest, {
+      const { lifetime, blocked, registry, contents, control, id, release } = yield* acquire(
+        guest,
+        {
           imageOf: native.imageOf,
           displayScaleFactor: native.displayScaleFactor,
           popup: popups.create,
-        });
+        },
+      );
       // The host page can point the element somewhere else at any time (`src`, `loadURL`, history),
       // and such a load is the browser's own: no `will-navigate` precedes it and nothing can
       // prevent it at its start. It is asked of the same decidable a page's navigation is, and a
@@ -77,16 +78,24 @@ export const install = (
       const onStarted = (
         event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
       ) => {
-        if (!event.isMainFrame || event.isSameDocument) return;
+        if (!event.isMainFrame || event.isSameDocument) {
+          return;
+        }
         refused = undefined;
-        if (event.initiator !== undefined && event.initiator !== null) return;
+        if (event.initiator !== undefined && event.initiator !== null) {
+          return;
+        }
         const current = committedUrlOf(guest);
-        if (current === undefined || current === "" || current === event.url) return;
-        const answer = registry.resolveSync(Decidables.WebContents.Navigation, {
+        if (current === undefined || current === "" || current === event.url) {
+          return;
+        }
+        const answer = registry.resolveSync(DecidablesWebContents.Navigation, {
           url: event.url,
           kind: "navigation",
         });
-        if (answer === "allow") return;
+        if (answer === "allow") {
+          return;
+        }
         refused = event.url;
         blocked.publish({ kind: "navigation", url: event.url });
         // A load with no request to cancel (`data:`, `about:`) is stopped instead, and not from
@@ -94,11 +103,12 @@ export const install = (
         // takes the whole process down.
         const url = event.url;
         setImmediate(() => {
-          if (refused === url && !guest.isDestroyed() && committedUrlOf(guest) !== url)
+          if (refused === url && !guest.isDestroyed() && committedUrlOf(guest) !== url) {
             guest.stop();
+          }
         });
       };
-      const ungate = WebRequest.gate(
+      const ungate = gate(
         guest.session,
         (request) => request.webContentsId === guest.id && request.url === refused,
       );
@@ -119,7 +129,7 @@ export const install = (
       });
       const handle: Handle = {
         id,
-        hostId: ContentsRegistry.handleIdOf(host.id) ?? null,
+        hostId: handleIdOf(host.id) ?? null,
         webContents: contents,
         blocked: blocked.stream,
         popups: popups.popups,
@@ -127,12 +137,14 @@ export const install = (
       };
       yield* Scope.addFinalizer(
         lifetime,
-        Effect.sync(Handles.contents.publish(id, contents, () => guest.isDestroyed())),
+        Effect.sync(handlesContents.publish(id, contents, () => guest.isDestroyed())),
       );
       attached.publish(handle);
     });
   const onAttached = (_event: unknown, guest: WebContents) => {
-    if (guest.isDestroyed()) return;
+    if (guest.isDestroyed()) {
+      return;
+    }
     Effect.runForkWith(services)(own(guest));
   };
   host.on("did-attach-webview", onAttached);

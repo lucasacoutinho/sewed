@@ -5,22 +5,32 @@ import { Schema, SchemaTransformation } from "effect";
 const typedArrayTag = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag,
-)!.get!;
+);
 
 export const isBytes = (value: unknown): value is Uint8Array =>
-  typedArrayTag.call(value) === "Uint8Array";
+  typedArrayTag?.get?.call(value) === "Uint8Array";
+
+/** Whether this realm made `value` as a `Uint8Array` or a subclass of it. */
+export const isLocalBytes = (value: object): value is Uint8Array =>
+  Object.prototype.isPrototypeOf.call(Uint8Array.prototype, value);
+
+/** Tells transferable storage from a `SharedArrayBuffer`. */
+export const isArrayBuffer = (buffer: unknown): buffer is ArrayBuffer =>
+  typeof buffer === "object" &&
+  buffer !== null &&
+  Object.prototype.isPrototypeOf.call(ArrayBuffer.prototype, buffer);
 
 /**
  * The same memory as a view this realm made; the input itself when this realm already made it.
  *
  * The parameter says `Uint8Array` and the check asks whether it is one, which reads like a
- * tautology and is the point: the type says what the bytes are, `instanceof` says which realm made
+ * tautology and is the point: the type says what the bytes are, `isLocalBytes` says which realm made
  * them, and only the second question can answer no here. Asking it of a widened binding is what
  * keeps the other branch's parameter typed rather than narrowed to `never`.
  */
 export const here = (bytes: Uint8Array): Uint8Array => {
-  const made: unknown = bytes;
-  return made instanceof Uint8Array
+  const made: object = bytes;
+  return isLocalBytes(made)
     ? made
     : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 };

@@ -1,10 +1,10 @@
 import { Effect, Schema, SubscriptionRef } from "effect";
 import { discriminantOf } from "./internal/Discriminant.ts";
-import * as OwnerKinds from "./internal/OwnerKind.ts";
+import { is as ownerKindsIs, names, prefixes } from "./internal/OwnerKind.ts";
 import { SewedError } from "./SewedError.ts";
 import type { Scope } from "effect";
 import type { MainContext } from "./RuntimeContext.ts";
-import type * as WebRequest from "./WebRequest.ts";
+import type { Filter } from "./WebRequest.ts";
 
 /** Returned by a decider that declines to answer, so the remaining deciders and the fallback apply. */
 export const Pass = Symbol.for("sewed/Decision/Pass");
@@ -57,7 +57,7 @@ export type Composition = "first" | "restrictive" | "chain";
  */
 export interface Chain<Event, Answer> {
   /** Discriminants that end the chain with that answer, leaving later deciders unconsulted. */
-  readonly stop: readonly DiscriminantOf<Answer>[];
+  readonly stop: ReadonlyArray<DiscriminantOf<Answer>>;
   /** What the next decider sees, given what this one answered. */
   readonly advance: (event: Event, answer: Answer) => Event;
 }
@@ -142,7 +142,7 @@ export interface DecidableOptions<
    * shape does not admit a stray string literal into the union the same way), which is exactly the
    * kind of shape-dependent gap `NoInfer<Event>`'s own history in `CloseGate.ts` already warns about.
    */
-  readonly order?: readonly DiscriminantOf<NoInfer<Answer>>[];
+  readonly order?: ReadonlyArray<DiscriminantOf<NoInfer<Answer>>>;
   /**
    * How a `chain` decidable folds. Required when composition is "chain", and refused on any other.
    * `NoInfer`d on both parameters for the same reason `fallback` and `order` are — and this is what
@@ -287,7 +287,7 @@ export interface Owner<O extends OwnerKind> {
 export interface Requests<O extends OwnerKind = "requests"> {
   readonly intercept: <Event, Answer, R = never>(
     decidable: Decidable<Event, Answer, "async", Composition, O>,
-    filter: WebRequest.Filter,
+    filter: Filter,
     decider: Decider<NoInfer<Event>, NoInfer<Answer>, R>,
   ) => Effect.Effect<void, SewedError, MainContext | Scope.Scope | R>;
 }
@@ -361,65 +361,74 @@ export const decidable = <
   // The kind first, then its prefix: reading the prefix of a kind that does not exist would report
   // a missing `"undefined/"` key and send a JavaScript caller looking for a prefix rather than
   // telling them what they actually got wrong.
-  if (!OwnerKinds.is(options.owner))
+  if (!ownerKindsIs(options.owner)) {
     throw new SewedError({
       code: "Protocol",
-      message: `Decidable ${options.key} declares owner "${options.owner}", which is not an owner kind (${OwnerKinds.names})`,
+      message: `Decidable ${options.key} declares owner "${options.owner}", which is not an owner kind (${names})`,
     });
-  const prefix = OwnerKinds.prefixes[options.owner];
-  if (!options.key.startsWith(`${prefix}/`))
+  }
+  const prefix = prefixes[options.owner];
+  if (!options.key.startsWith(`${prefix}/`)) {
     throw new SewedError({
       code: "Protocol",
       message: `Decidable ${options.key} is owned by "${options.owner}" and must have a "${prefix}/" key`,
     });
-  if (options.composition === "restrictive" && (order ?? []).length === 0)
+  }
+  if (options.composition === "restrictive" && (order ?? []).length === 0) {
     throw new SewedError({
       code: "Protocol",
       message: `Decidable ${options.key} composes restrictively and must declare its answer order`,
     });
-  if (options.composition !== "restrictive" && order !== undefined)
+  }
+  if (options.composition !== "restrictive" && order !== undefined) {
     throw new SewedError({
       code: "Protocol",
       message: `Decidable ${options.key} composes "${options.composition}" and must not declare an order`,
     });
+  }
   if (order !== undefined) {
     const duplicate = order.find((value, index) => order.indexOf(value) !== index);
-    if (duplicate !== undefined)
+    if (duplicate !== undefined) {
       throw new SewedError({
         code: "Protocol",
         message: `Decidable ${options.key}'s order repeats "${duplicate}"`,
       });
+    }
   }
-  if (options.composition === "chain" && chain === undefined)
+  if (options.composition === "chain" && chain === undefined) {
     throw new SewedError({
       code: "Protocol",
       message: `Decidable ${options.key} composes as a chain and must declare how it advances`,
     });
-  if (options.composition !== "chain" && chain !== undefined)
+  }
+  if (options.composition !== "chain" && chain !== undefined) {
     throw new SewedError({
       code: "Protocol",
       message: `Decidable ${options.key} composes "${options.composition}" and must not declare a chain`,
     });
+  }
   if (chain !== undefined) {
-    if (options.timing !== "async")
+    if (options.timing !== "async") {
       throw new SewedError({
         code: "Protocol",
         message: `Decidable ${options.key} composes as a chain and must be "async"`,
       });
+    }
     const stop = chain.stop;
     const duplicate = stop.find((value, index) => stop.indexOf(value) !== index);
-    if (duplicate !== undefined)
+    if (duplicate !== undefined) {
       throw new SewedError({
         code: "Protocol",
         message: `Decidable ${options.key}'s chain repeats the stop "${duplicate}"`,
       });
+    }
   }
   const decodeAnswer = Schema.decodeUnknownSync(options.answer);
   // Widened to a plain `readonly string[]`, not narrowed: `discriminantOf` reads a decoded `Answer`
   // value at runtime and cannot know `order`'s declared element type, so the membership check itself
   // stays over `string` — the covariant assignment needs no cast, since `DiscriminantOf<Answer>`
   // always extends `string`.
-  const declaredOrder: readonly string[] = order ?? [];
+  const declaredOrder: ReadonlyArray<string> = order ?? [];
   const ranks = (answer: Answer): boolean => {
     const discriminant = discriminantOf(answer);
     return discriminant !== undefined && declaredOrder.includes(discriminant);
@@ -427,50 +436,53 @@ export const decidable = <
   let fallback: Answer;
   try {
     fallback = decodeAnswer(options.fallback);
-  } catch (cause) {
+  } catch (error) {
     throw new SewedError({
       code: "Protocol",
       message: `Decidable ${options.key}'s fallback is not a valid answer`,
-      cause,
+      cause: error,
     });
   }
-  if (options.composition === "restrictive" && !ranks(fallback))
+  if (options.composition === "restrictive" && !ranks(fallback)) {
     throw new SewedError({
       code: "Protocol",
       message: `Decidable ${options.key}'s fallback is not in its declared order`,
     });
+  }
   const declaredFailure = options.failure;
   let failure: Answer | undefined;
   if (declaredFailure !== undefined) {
-    if (options.composition === "first")
+    if (options.composition === "first") {
       throw new SewedError({
         code: "Protocol",
         message: `Decidable ${options.key} composes "first", where a failing decider contributes nothing, and must not declare a failure`,
       });
+    }
     try {
       failure = decodeAnswer(declaredFailure);
-    } catch (cause) {
+    } catch (error) {
       throw new SewedError({
         code: "Protocol",
         message: `Decidable ${options.key}'s failure is not a valid answer`,
-        cause,
+        cause: error,
       });
     }
-    if (options.composition === "restrictive" && !ranks(failure))
+    if (options.composition === "restrictive" && !ranks(failure)) {
       throw new SewedError({
         code: "Protocol",
         message: `Decidable ${options.key}'s failure is not in its declared order`,
       });
+    }
   }
   const declared: Decidable<Event, Answer, Timing, C, O> = {
     ...options,
     [decidableIdentity]: true,
     decodeAnswer,
     fallback,
-    ...(failure === undefined ? {} : { failure }),
-    ...(order === undefined ? {} : { order: Object.freeze([...order]) }),
+    ...(failure === undefined ? null : { failure }),
+    ...(order === undefined ? null : { order: Object.freeze([...order]) }),
     ...(chain === undefined
-      ? {}
+      ? null
       : { chain: Object.freeze({ ...chain, stop: Object.freeze([...chain.stop]) }) }),
   };
   return Object.freeze(declared);
@@ -497,7 +509,7 @@ export const decidable = <
  * (`Exclude<"quit" | "stay", Pass>` is `"quit" | "stay"` unchanged) and collapses a pass-only lambda's
  * `Raw = typeof Pass` down to `never` — installing on any decidable, exactly like {@link pass}.
  *
- * The cast below is the one place this trades away static proof: `decide`'s own return type is
+ * The implementation overload accounts for a TypeScript limitation: `decide`'s own return type is
  * `Raw | Pass`, and the object literal's declared shape needs `Exclude<Raw, Pass> | Pass`. TypeScript
  * cannot derive that relation for an unconstrained `Raw` — conditional types are not generally
  * invertible — but the runtime value never changes: `Pass` is a `unique symbol` with exactly one
@@ -506,9 +518,12 @@ export const decidable = <
  * `Exclude<Raw, Pass>`. The invariant is closed over by `decision-types.ts`'s pass-only, natural-
  * spelling, mixed-answer, and wrong-answer contracts.
  */
-export const sync = <Event, Raw>(
+export function sync<Event, Raw>(
   decide: (event: Event) => Raw | Pass,
-): Sync<Event, Exclude<Raw, Pass>> => ({ _tag: "sync", decide }) as Sync<Event, Exclude<Raw, Pass>>;
+): Sync<Event, Exclude<Raw, Pass>>;
+export function sync<Event, Raw>(decide: (event: Event) => Raw | Pass): Sync<Event, Raw> {
+  return { _tag: "sync", decide };
+}
 
 /** A decider for a decidable whose answer may arrive later. See {@link sync} for why this is a single signature. */
 export const async = <Event, Answer, R>(

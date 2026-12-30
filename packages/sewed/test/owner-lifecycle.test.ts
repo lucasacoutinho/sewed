@@ -6,13 +6,16 @@ import { Sink } from "../src/internal/Diagnostics.ts";
 import { ownerLifecycle } from "../src/internal/OwnerLifecycle.ts";
 import { subprocessChannels } from "../src/internal/SubprocessChannels.ts";
 
-test("exit or cancellation during startup rejects readiness even if Ready arrives late", async () => {
+void test("exit or cancellation during startup rejects readiness even if Ready arrives late", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       for (const cancel of [true, false]) {
         const worker = yield* ownerLifecycle("Worker", yield* Scope.make());
-        if (cancel) worker.stop("scope-closed");
-        else worker.onExit(1);
+        if (cancel) {
+          worker.stop("scope-closed");
+        } else {
+          worker.onExit(1);
+        }
         worker.started();
         worker.onExit(2);
         assert.equal((yield* Effect.flip(worker.awaitReady)).code, "Closed");
@@ -23,8 +26,8 @@ test("exit or cancellation during startup rejects readiness even if Ready arrive
   );
 });
 
-test("duplicate Ready and scope cleanup preserve the first PID and explicit shutdown reason", async () => {
-  const reasons: string[] = [];
+void test("duplicate Ready and scope cleanup preserve the first PID and explicit shutdown reason", async () => {
+  const reasons: Array<string> = [];
   await Effect.runPromise(
     Effect.gen(function* () {
       const utility = yield* ownerLifecycle("Utility", yield* Scope.make());
@@ -39,7 +42,9 @@ test("duplicate Ready and scope cleanup preserve the first PID and explicit shut
     }).pipe(
       Effect.provideService(Sink, {
         emit(event) {
-          if (event._tag === "OwnerClosed") reasons.push(event.reason);
+          if (event._tag === "OwnerClosed") {
+            reasons.push(event.reason);
+          }
         },
       }),
     ),
@@ -47,9 +52,9 @@ test("duplicate Ready and scope cleanup preserve the first PID and explicit shut
   assert.deepEqual(reasons, ["shutdown"]);
 });
 
-test("an owner's closure keeps its first crash category and exit code without failure text", async () => {
+void test("an owner's closure keeps its first crash category and exit code without failure text", async () => {
   const error = new SewedError({ code: "Startup", message: "private failure" });
-  const closures: unknown[] = [];
+  const closures: Array<unknown> = [];
   const lifecycle = Effect.gen(function* () {
     return yield* ownerLifecycle("Worker", yield* Scope.make());
   });
@@ -86,7 +91,9 @@ test("an owner's closure keeps its first crash category and exit code without fa
     }).pipe(
       Effect.provideService(Sink, {
         emit(event) {
-          if (event._tag !== "OwnerClosed") return;
+          if (event._tag !== "OwnerClosed") {
+            return;
+          }
           const { _tag, ownerId, ...closure } = event;
           assert.ok(ownerId.length > 0);
           closures.push(closure);
@@ -104,9 +111,9 @@ test("an owner's closure keeps its first crash category and exit code without fa
   ]);
 });
 
-test("buffered channels keep the current subscriber and never echo a remote close", () => {
-  const sent: unknown[] = [];
-  const received: unknown[] = [];
+void test("buffered channels keep the current subscriber and never echo a remote close", () => {
+  const sent: Array<unknown> = [];
+  const received: Array<unknown> = [];
   const channels = subprocessChannels(
     "main",
     (message) => {

@@ -13,12 +13,12 @@ import {
   jsonSlot,
   madPct,
   median,
-  Payload,
   protocol,
   RawRequest,
-  Report,
   slots,
 } from "./electron-protocol.mjs";
+
+/** @import { Payload, Report } from "./electron-protocol.mjs" */
 
 /** @param {readonly number[]} values */
 const geometricMean = (values) => {
@@ -90,7 +90,9 @@ const program = Effect.gen(function* () {
     ),
     (resource) =>
       Effect.sync(() => {
-        if (!resource.isDestroyed()) resource.destroy();
+        if (!resource.isDestroyed()) {
+          resource.destroy();
+        }
       }),
   );
   /** @type {number[]} */
@@ -104,8 +106,9 @@ const program = Effect.gen(function* () {
       native: rawNative,
       run: Effect.sync(() => {
         const start = performance.now();
-        for (let call = 0; call < configuration.nativeCalls; call++)
+        for (let call = 0; call < configuration.nativeCalls; call++) {
           rawNative.setTitle(`title-${call & 1}`);
+        }
         return ((performance.now() - start) * 1000) / configuration.nativeCalls;
       }),
     },
@@ -115,8 +118,9 @@ const program = Effect.gen(function* () {
       native,
       run: Effect.gen(function* () {
         const start = performance.now();
-        for (let call = 0; call < configuration.nativeCalls; call++)
+        for (let call = 0; call < configuration.nativeCalls; call++) {
           yield* window.setTitle(`title-${call & 1}`);
+        }
         return ((performance.now() - start) * 1000) / configuration.nativeCalls;
       }),
     },
@@ -127,8 +131,15 @@ const program = Effect.gen(function* () {
       assert.ok(item);
       const us = yield* item.run;
       assert.equal(item.native.getTitle(), "title-1");
-      yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
-      if (round >= configuration.warmups) item.samples.push(us);
+      yield* Effect.promise(
+        () =>
+          new Promise((resolve) => {
+            setImmediate(resolve);
+          }),
+      );
+      if (round >= configuration.warmups) {
+        item.samples.push(us);
+      }
     }
   }
   rawNative.destroy();
@@ -138,14 +149,19 @@ const program = Effect.gen(function* () {
     madPct: madPct(item.samples),
     samples: item.samples,
   }));
-  const original = native.getBounds;
+  const original = native.getBounds.bind(native);
   let stateReads = 0;
-  native.getBounds = function () {
+  native.getBounds = () => {
     stateReads++;
-    return original.call(this);
+    return original();
   };
   yield* window.setTitle("without observers");
-  yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+  yield* Effect.promise(
+    () =>
+      new Promise((resolve) => {
+        setImmediate(resolve);
+      }),
+  );
   const readsWithoutObservers = stateReads;
   native.getBounds = original;
   const first = yield* window.state.pipe(Stream.take(1), Stream.runCollect);
@@ -184,7 +200,9 @@ const program = Effect.gen(function* () {
   yield* Deferred.await(ready);
   Deferred.doneUnsafe(begin, Effect.void);
   const result = yield* Deferred.await(report);
-  if (!result.success) throw new Error(result.error);
+  if (!result.success) {
+    throw new Error(result.error);
+  }
   assert.equal(
     result.rows.length,
     configuration.payloadBytes.length * configuration.idleBindings.length * 3,
@@ -212,7 +230,9 @@ const program = Effect.gen(function* () {
   /** @type {number[][]} */
   const roundRatios = Array.from({ length: configuration.samples }, () => []);
   for (const row of rows) {
-    if (row.path === "electron") continue;
+    if (row.path === "electron") {
+      continue;
+    }
     /** @type {number[]} */
     const paired = [];
     for (let index = 0; index < configuration.samples; index++) {
@@ -237,8 +257,9 @@ const program = Effect.gen(function* () {
     ["native_direct_set_title_mad_pct", directNative.madPct],
     ["state_reads_without_observers", readsWithoutObservers],
   ];
-  for (const row of rows)
+  for (const row of rows) {
     metrics.push([`${row.path}_${row.bytes}_idle${row.idleBindings}_us`, row.us]);
+  }
   return {
     window,
     native,

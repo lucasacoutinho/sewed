@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Deferred, Effect, Exit, Fiber, Scope, Stream } from "effect";
-import * as Instance from "../src/internal/Instance.ts";
+import { make as instanceMake } from "../src/internal/Instance.ts";
+import type { Native } from "../src/internal/Instance.ts";
 
-type Listener = Parameters<Instance.Native["on"]>[1];
+type Listener = Parameters<Native["on"]>[1];
 
 /** A structural stand-in for the slice of Electron's `app` the claim uses. */
 const fakeNative = (primary: boolean) => {
-  const calls: string[] = [];
+  const calls: Array<string> = [];
   const listeners = new Set<Listener>();
   let requested: unknown;
-  const native: Instance.Native = {
+  const native: Native = {
     requestSingleInstanceLock(data) {
       requested = data;
       calls.push("request");
@@ -33,15 +34,17 @@ const fakeNative = (primary: boolean) => {
     calls,
     requested: () => requested,
     listeners,
-    emit: (argv: string[], workingDirectory: string, additionalData: unknown) => {
-      for (const listener of listeners) listener(undefined, argv, workingDirectory, additionalData);
+    emit: (argv: Array<string>, workingDirectory: string, additionalData: unknown) => {
+      for (const listener of listeners) {
+        listener(undefined, argv, workingDirectory, additionalData);
+      }
     },
   };
 };
 
-test("a primary claim requests the lock with its decoded data and listens for second instances", async () => {
+void test("a primary claim requests the lock with its decoded data and listens for second instances", async () => {
   const fake = fakeNative(true);
-  const instances = Instance.make(fake.native);
+  const instances = instanceMake(fake.native);
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -55,9 +58,9 @@ test("a primary claim requests the lock with its decoded data and listens for se
   assert.equal(fake.listeners.size, 0);
 });
 
-test("a secondary claim fails SecondaryInstance after the lock call forwarded its arguments, and holds nothing", async () => {
+void test("a secondary claim fails SecondaryInstance after the lock call forwarded its arguments, and holds nothing", async () => {
   const fake = fakeNative(false);
-  const instances = Instance.make(fake.native);
+  const instances = instanceMake(fake.native);
   const exit = await Effect.runPromiseExit(Effect.scoped(instances.claim({ data: { a: 1 } })));
   assert.ok(Exit.isFailure(exit));
   const error = await Effect.runPromise(Effect.flip(Effect.scoped(instances.claim())));
@@ -66,9 +69,9 @@ test("a secondary claim fails SecondaryInstance after the lock call forwarded it
   assert.equal(fake.listeners.size, 0);
 });
 
-test("later launches reach the stream with null for absent data, and are retained before a consumer exists", async () => {
+void test("later launches reach the stream with null for absent data, and are retained before a consumer exists", async () => {
   const fake = fakeNative(true);
-  const instances = Instance.make(fake.native);
+  const instances = instanceMake(fake.native);
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -89,9 +92,9 @@ test("later launches reach the stream with null for absent data, and are retaine
   );
 });
 
-test("the stream has one consumer at a time, and fails Closed once the claim's scope closes", async () => {
+void test("the stream has one consumer at a time, and fails Closed once the claim's scope closes", async () => {
   const fake = fakeNative(true);
-  const instances = Instance.make(fake.native);
+  const instances = instanceMake(fake.native);
   const scope = await Effect.runPromise(Scope.make());
   const instance = await Effect.runPromise(
     instances.claim().pipe(Effect.provideService(Scope.Scope, scope)),
@@ -119,16 +122,18 @@ test("the stream has one consumer at a time, and fails Closed once the claim's s
   assert.deepEqual(fake.calls, ["request", "on", "off", "release"]);
 });
 
-test("a second concurrent claim fails Limit; a claim after release succeeds", async () => {
+void test("a second concurrent claim fails Limit; a claim after release succeeds", async () => {
   const fake = fakeNative(true);
-  const instances = Instance.make(fake.native);
+  const instances = instanceMake(fake.native);
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         yield* instances.claim();
         const second = yield* Effect.flip(Effect.scoped(instances.claim()));
         assert.equal(second._tag, "SewedError");
-        if (second._tag === "SewedError") assert.equal(second.code, "Limit");
+        if (second._tag === "SewedError") {
+          assert.equal(second.code, "Limit");
+        }
       }),
     ),
   );
@@ -145,16 +150,19 @@ test("a second concurrent claim fails Limit; a claim after release succeeds", as
   ]);
 });
 
-test("invalid data fails Protocol before the lock is requested, and a native throw fails Native", async () => {
+void test("invalid data fails Protocol before the lock is requested, and a native throw fails Native", async () => {
   const fake = fakeNative(true);
-  const instances = Instance.make(fake.native);
+  const instances = instanceMake(fake.native);
   const invalid = await Effect.runPromise(
-    Effect.flip(Effect.scoped(instances.claim({ data: { callback: () => {} } as never }))),
+    // @ts-expect-error JavaScript callers can pass callbacks where only data is allowed.
+    Effect.flip(Effect.scoped(instances.claim({ data: { callback: () => {} } }))),
   );
   assert.equal(invalid._tag, "SewedError");
-  if (invalid._tag === "SewedError") assert.equal(invalid.code, "Protocol");
+  if (invalid._tag === "SewedError") {
+    assert.equal(invalid.code, "Protocol");
+  }
   assert.deepEqual(fake.calls, []);
-  const throwing = Instance.make({
+  const throwing = instanceMake({
     ...fake.native,
     requestSingleInstanceLock() {
       throw new Error("no lock");
@@ -162,14 +170,16 @@ test("invalid data fails Protocol before the lock is requested, and a native thr
   });
   const failure = await Effect.runPromise(Effect.flip(Effect.scoped(throwing.claim())));
   assert.equal(failure._tag, "SewedError");
-  if (failure._tag === "SewedError") assert.equal(failure.code, "Native");
+  if (failure._tag === "SewedError") {
+    assert.equal(failure.code, "Native");
+  }
 });
 
-test("a native that cannot observe second instances releases the lock, and the instance remains claimable", async () => {
-  const calls: string[] = [];
+void test("a native that cannot observe second instances releases the lock, and the instance remains claimable", async () => {
+  const calls: Array<string> = [];
   const listeners = new Set<Listener>();
   let onAttempts = 0;
-  const native: Instance.Native = {
+  const native: Native = {
     requestSingleInstanceLock() {
       calls.push("request");
       return true;
@@ -180,7 +190,9 @@ test("a native that cannot observe second instances releases the lock, and the i
     on(_event, listener) {
       onAttempts++;
       calls.push("on");
-      if (onAttempts === 1) throw new Error("cannot observe second instances");
+      if (onAttempts === 1) {
+        throw new Error("cannot observe second instances");
+      }
       listeners.add(listener);
     },
     off(_event, listener) {
@@ -188,10 +200,12 @@ test("a native that cannot observe second instances releases the lock, and the i
       calls.push("off");
     },
   };
-  const instances = Instance.make(native);
+  const instances = instanceMake(native);
   const failure = await Effect.runPromise(Effect.flip(Effect.scoped(instances.claim())));
   assert.equal(failure._tag, "SewedError");
-  if (failure._tag === "SewedError") assert.equal(failure.code, "Native");
+  if (failure._tag === "SewedError") {
+    assert.equal(failure.code, "Native");
+  }
   assert.deepEqual(calls, ["request", "on", "release"]);
   assert.equal(listeners.size, 0);
   // held was reset on the failed acquire, so a later claim on the same Instance.make succeeds.
@@ -200,10 +214,10 @@ test("a native that cannot observe second instances releases the lock, and the i
   assert.equal(listeners.size, 0);
 });
 
-test("a native that cannot stop observing second instances still releases the lock, as the finalizer's own defect", async () => {
-  const calls: string[] = [];
+void test("a native that cannot stop observing second instances still releases the lock, as the finalizer's own defect", async () => {
+  const calls: Array<string> = [];
   const listeners = new Set<Listener>();
-  const native: Instance.Native = {
+  const native: Native = {
     requestSingleInstanceLock() {
       calls.push("request");
       return true;
@@ -221,7 +235,7 @@ test("a native that cannot stop observing second instances still releases the lo
       throw new Error("cannot stop observing second instances");
     },
   };
-  const instances = Instance.make(native);
+  const instances = instanceMake(native);
   const first = await Effect.runPromiseExit(Effect.scoped(instances.claim()));
   assert.ok(Exit.isFailure(first));
   assert.ok(Exit.hasDies(first), "a broken off() must surface as the finalizer's own defect");
@@ -237,16 +251,16 @@ test("a native that cannot stop observing second instances still releases the lo
   assert.equal(listeners.size, 0);
 });
 
-test("a launch over 256 KiB fails the consumer with Limit after earlier launches drain", async () => {
+void test("a launch over 256 KiB fails the consumer with Limit after earlier launches drain", async () => {
   const fake = fakeNative(true);
-  const instances = Instance.make(fake.native);
+  const instances = instanceMake(fake.native);
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const instance = yield* instances.claim();
         fake.emit(["app"], "/work", null);
-        fake.emit(["app"], "/work", { blob: "x".repeat(262144) });
-        const collected: unknown[] = [];
+        fake.emit(["app"], "/work", { blob: "x".repeat(262_144) });
+        const collected: Array<unknown> = [];
         const error = yield* instance.launches.pipe(
           Stream.runForEach((launch) => Effect.sync(() => collected.push(launch))),
           Effect.flip,

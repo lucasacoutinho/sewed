@@ -6,7 +6,9 @@ const files = globSync([
   "packages/*/test/*.test.tsx",
   "scripts/test/*.test.mjs",
 ]).sort();
-if (files.length === 0) throw new Error("No test files found");
+if (files.length === 0) {
+  throw new Error("No test files found");
+}
 
 const env = { ...process.env };
 function full() {
@@ -15,7 +17,9 @@ function full() {
     ["--import", import.meta.resolve("tsx"), "--test", "--test-timeout=60000", ...files],
     { env, stdio: "inherit" },
   );
-  if (result.error) throw result.error;
+  if (result.error) {
+    throw result.error;
+  }
   return result.status ?? 1;
 }
 
@@ -29,8 +33,12 @@ async function affected() {
       .filter(Boolean)
       .join(" ");
     const result = await tia({ files, cacheDir: ".artifacts/tiacore" }).run();
-    if (result.success) return 0;
-    if (result.executedTests.some((test) => test.state === "failed")) return 1;
+    if (result.success) {
+      return 0;
+    }
+    if (result.executedTests.some((test) => test.state === "failed")) {
+      return 1;
+    }
     // Tiacore 3.0 can time out a whole file at 30s before Node reports a case.
     console.warn("Incomplete test run. Retrying the full suite with Node's 60s per-test timeout.");
   } catch (error) {

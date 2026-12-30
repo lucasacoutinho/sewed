@@ -11,7 +11,7 @@ export const resolvePublishFeed = (config: DesktopBuildConfig): Updater.Feed => 
   if (publish === undefined) {
     return {
       provider: "host",
-      ...(channel === undefined ? {} : { channel }),
+      ...(channel === undefined ? null : { channel }),
     };
   }
   if (publish.provider === "github") {
@@ -19,15 +19,15 @@ export const resolvePublishFeed = (config: DesktopBuildConfig): Updater.Feed => 
       provider: "github",
       owner: publish.owner,
       repo: publish.repo,
-      ...(publish.host === undefined ? {} : { host: publish.host }),
-      ...(channel === undefined ? {} : { channel }),
-      ...(publish.releaseType === "prerelease" ? { prerelease: true } : {}),
+      ...(publish.host === undefined ? null : { host: publish.host }),
+      ...(channel === undefined ? null : { channel }),
+      ...(publish.releaseType === "prerelease" ? { prerelease: true } : null),
     };
   }
   return {
     provider: "generic",
     url: publish.url,
-    ...(channel === undefined ? {} : { channel }),
+    ...(channel === undefined ? null : { channel }),
   };
 };
 
@@ -39,23 +39,28 @@ export const generateElectronAppUpdateYml = (
   config: DesktopBuildConfig,
   options?: { readonly channel?: ReleaseChannel },
 ): string | undefined => {
-  if (config.updater?.enabled === false || config.publish === undefined) return undefined;
-  const slug = config.productName.toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "app";
+  if (config.updater?.enabled === false || config.publish === undefined) {
+    return undefined;
+  }
+  const slug = config.productName.toLowerCase().replaceAll(/[^a-z0-9_-]+/g, "-") || "app";
   const cacheDir =
     config.updater?.updaterCacheDirName ?? config.publish.updaterCacheDirName ?? `${slug}-updater`;
   const channel = options?.channel ?? config.updater?.channel;
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   if (config.publish.provider === "github") {
-    lines.push(`owner: ${config.publish.owner}`);
-    lines.push(`repo: ${config.publish.repo}`);
-    lines.push("provider: github");
-    if (config.publish.host !== undefined) lines.push(`host: ${config.publish.host}`);
+    lines.push(
+      `owner: ${config.publish.owner}`,
+      `repo: ${config.publish.repo}`,
+      "provider: github",
+    );
+    if (config.publish.host !== undefined) {
+      lines.push(`host: ${config.publish.host}`);
+    }
     if (config.publish.releaseType !== undefined && config.publish.releaseType !== "release") {
       lines.push(`releaseType: ${config.publish.releaseType}`);
     }
   } else {
-    lines.push("provider: generic");
-    lines.push(`url: ${config.publish.url}`);
+    lines.push("provider: generic", `url: ${config.publish.url}`);
   }
   if (channel !== undefined && channel !== "stable") {
     lines.push(`channel: ${channel}`);
@@ -69,12 +74,16 @@ export const generateElectronAppUpdateYml = (
  * aligning Electrobun's Zig `bsdiff` updater with the same release channel as Electron.
  */
 export const resolveElectrobunBaseUrl = (config: DesktopBuildConfig): string | undefined => {
-  if (config.updater?.enabled === false) return undefined;
+  if (config.updater?.enabled === false) {
+    return undefined;
+  }
   if (config.electrobun?.baseUrl !== undefined && config.electrobun.baseUrl.trim().length > 0) {
     return config.electrobun.baseUrl.trim().replace(/\/+$/, "");
   }
   const publish = config.publish;
-  if (publish === undefined) return undefined;
+  if (publish === undefined) {
+    return undefined;
+  }
   if (publish.provider === "generic") {
     return publish.url.replace(/\/+$/, "");
   }
@@ -82,7 +91,7 @@ export const resolveElectrobunBaseUrl = (config: DesktopBuildConfig): string | u
     provider: "github",
     owner: publish.owner,
     repo: publish.repo,
-    ...(publish.host === undefined ? {} : { host: publish.host }),
+    ...(publish.host === undefined ? null : { host: publish.host }),
   });
 };
 

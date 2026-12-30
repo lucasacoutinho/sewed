@@ -1,17 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
-import { type Array as Arr, type Cause, type Context, Effect, Layer, type Scope } from "effect";
-import { McpProtocol, type McpSchema, McpServer } from "effect/ai";
-import { HttpEffect, HttpRouter, type HttpServerRequest } from "effect/http";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Context, Effect } from "effect";
+import type { Layer, Array as Arr, Cause, Scope } from "effect";
+import { McpProtocol, McpServer } from "effect/ai";
+import type { McpSchema } from "effect/ai";
+import { HttpEffect, HttpRouter } from "effect/http";
+import type { HttpServerRequest } from "effect/http";
 import { SewedError } from "@sewed/core";
-import {
-  type ClientConfig,
-  clientConfigOf,
-  generateToken,
-  removeDiscovery,
-  writeDiscovery,
-} from "./Discovery.ts";
+import { clientConfigOf, generateToken, removeDiscovery, writeDiscovery } from "./Discovery.ts";
+import type { ClientConfig } from "./Discovery.ts";
 
 /** Default stateful MCP protocol versions negotiated by Sewed servers (newest first). */
 export const defaultProtocols = [
@@ -76,11 +74,15 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 const verifyBearer = (header: string | undefined, expectedToken: string): boolean => {
-  if (header === undefined) return false;
+  if (header === undefined) {
+    return false;
+  }
   const expected = `Bearer ${expectedToken}`;
   const a = Buffer.from(header, "utf8");
   const b = Buffer.from(expected, "utf8");
-  if (a.byteLength !== b.byteLength) return false;
+  if (a.byteLength !== b.byteLength) {
+    return false;
+  }
   return timingSafeEqual(a, b);
 };
 
@@ -88,12 +90,14 @@ const formatUrlHost = (host: string): string => (host.includes(":") ? `[${host}]
 
 const readBody = (req: IncomingMessage, maxBytes: number): Promise<Uint8Array | "too-large"> =>
   new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    const chunks: Array<Buffer> = [];
     let total = 0;
     let settled = false;
 
     req.on("data", (chunk: Buffer | string) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
       total += buf.byteLength;
       if (total > maxBytes) {
@@ -105,12 +109,16 @@ const readBody = (req: IncomingMessage, maxBytes: number): Promise<Uint8Array | 
       chunks.push(buf);
     });
     req.on("end", () => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       resolve(chunks.length === 0 ? new Uint8Array(0) : Buffer.concat(chunks, total));
     });
     req.on("error", (err) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       reject(err);
     });
@@ -135,9 +143,13 @@ const writeJsonError = (
 const toWebHeaders = (req: IncomingMessage): Headers => {
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
-    if (value === undefined) continue;
+    if (value === undefined) {
+      continue;
+    }
     if (Array.isArray(value)) {
-      for (const item of value) headers.append(key, item);
+      for (const item of value) {
+        headers.append(key, item);
+      }
     } else {
       headers.set(key, value);
     }
@@ -146,7 +158,7 @@ const toWebHeaders = (req: IncomingMessage): Headers => {
 };
 
 const writeWebResponse = async (res: ServerResponse, response: Response): Promise<void> => {
-  const headers: Record<string, string | string[]> = {};
+  const headers: Record<string, string | Array<string>> = {};
   response.headers.forEach((value, key) => {
     const existing = headers[key];
     if (existing === undefined) {
@@ -172,7 +184,9 @@ const writeWebResponse = async (res: ServerResponse, response: Response): Promis
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        break;
+      }
       if (!res.destroyed && value !== undefined && value.byteLength > 0) {
         if (!res.write(value)) {
           await new Promise<void>((resolve) => {
@@ -190,6 +204,22 @@ const writeWebResponse = async (res: ServerResponse, response: Response): Promis
   }
 };
 
+type McpHttpLayerServices<RR> =
+  | HttpRouter.HttpRouter
+  | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
+  | HttpRouter.Request.From<
+      "Requires",
+      Exclude<
+        McpServer.McpRequest.Only<"Requires", RR>,
+        McpServer.ProvidedServices<Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter>, true>
+      >
+    >;
+
+export type ServeHttpServices<RR> =
+  | Exclude<HttpRouter.Request.Without<McpHttpLayerServices<RR>>, HttpRouter.HttpRouter>
+  | HttpRouter.Request.Only<"Requires", McpHttpLayerServices<RR>>
+  | HttpRouter.Request.Only<"GlobalRequires", McpHttpLayerServices<RR>>;
+
 /**
  * Starts a scoped Streamable HTTP MCP server bound to loopback by default with per-launch Bearer
  * authentication, strict `Origin` rejection, and optional `0600` discovery manifest management.
@@ -199,7 +229,7 @@ export const serveHttp = <RA = never, RE = never, RR = never>(
 ): Effect.Effect<
   ServerHandle,
   SewedError | Cause.IllegalArgumentError | RE,
-  Scope.Scope | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
+  Scope.Scope | ServeHttpServices<RR>
 > =>
   Effect.gen(function* () {
     const host = options.host ?? "127.0.0.1";
@@ -212,7 +242,7 @@ export const serveHttp = <RA = never, RE = never, RR = never>(
     }
 
     const requestedPort = options.port ?? 0;
-    if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 65535) {
+    if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 65_535) {
       return yield* new SewedError({
         code: "Protocol",
         message: `Invalid MCP HTTP port: ${String(requestedPort)}`,
@@ -237,36 +267,41 @@ export const serveHttp = <RA = never, RE = never, RR = never>(
       });
     }
 
-    const protocols = options.protocols ?? defaultProtocols;
-    const capturedContext = yield* Effect.context<any>();
+    const protocols: Arr.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter> =
+      options.protocols ?? defaultProtocols;
 
     const mcpLayer = McpServer.layerHttp({
       name: options.name,
       version: options.version,
-      ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
-      ...(options.description === undefined ? {} : { description: options.description }),
-      ...(options.websiteUrl === undefined ? {} : { websiteUrl: options.websiteUrl }),
-      ...(options.icons === undefined ? {} : { icons: options.icons }),
+      ...(options.instructions === undefined ? null : { instructions: options.instructions }),
+      ...(options.description === undefined ? null : { description: options.description }),
+      ...(options.websiteUrl === undefined ? null : { websiteUrl: options.websiteUrl }),
+      ...(options.icons === undefined ? null : { icons: options.icons }),
       path: endpointPath,
       protocols,
       allowedOrigins: options.allowedOrigins ?? [],
       allowSessionTermination: true,
-      ...(options.registrations === undefined ? {} : { registrations: options.registrations }),
+      ...(options.registrations === undefined ? null : { registrations: options.registrations }),
     });
 
-    const httpEffect = yield* HttpRouter.toHttpEffect(
-      mcpLayer as Layer.Layer<any, Cause.IllegalArgumentError | RE, HttpRouter.HttpRouter>,
+    const httpEffect = yield* HttpRouter.toHttpEffect(mcpLayer);
+    type HandlerServices =
+      | HttpRouter.Request.Only<"Requires", Layer.Services<typeof mcpLayer>>
+      | HttpRouter.Request.Only<"GlobalRequires", Layer.Services<typeof mcpLayer>>;
+    const capturedContext = yield* Effect.context<HandlerServices>();
+    const boundHttpEffect = httpEffect.pipe(
+      Effect.updateContext(
+        (requestContext: Context.Context<HttpServerRequest.HttpServerRequest | Scope.Scope>) =>
+          Context.merge(capturedContext, requestContext),
+      ),
     );
-    const webHandler = HttpEffect.toWebHandlerWith<
-      never,
-      HttpServerRequest.HttpServerRequest | Scope.Scope
-    >(capturedContext as Context.Context<never>)(httpEffect);
+    const webHandler = HttpEffect.toWebHandler(boundHttpEffect);
 
     const server = createServer((req, res) => {
       void (async () => {
         try {
           if (token !== undefined && !verifyBearer(req.headers.authorization, token)) {
-            writeJsonError(res, 401, -32001, "Unauthorized", {
+            writeJsonError(res, 401, -32_001, "Unauthorized", {
               "www-authenticate": "Bearer",
             });
             return;
@@ -278,7 +313,7 @@ export const serveHttp = <RA = never, RE = never, RR = never>(
           if (hasBody) {
             const read = await readBody(req, maxBodyBytes);
             if (read === "too-large") {
-              writeJsonError(res, 413, -32600, "Request body exceeds maxBodyBytes");
+              writeJsonError(res, 413, -32_600, "Request body exceeds maxBodyBytes");
               return;
             }
             body = read;
@@ -289,13 +324,13 @@ export const serveHttp = <RA = never, RE = never, RR = never>(
           const init: RequestInit = {
             method,
             headers: toWebHeaders(req),
-            ...(body !== undefined && body.byteLength > 0 ? { body: Buffer.from(body) } : {}),
+            ...(body !== undefined && body.byteLength > 0 ? { body: Buffer.from(body) } : null),
           };
           const response = await webHandler(new Request(requestUrl, init));
           await writeWebResponse(res, response);
         } catch {
           if (!res.headersSent && !res.destroyed) {
-            writeJsonError(res, 500, -32603, "Internal server error");
+            writeJsonError(res, 500, -32_603, "Internal server error");
           } else if (!res.destroyed) {
             res.destroy();
           }
@@ -313,7 +348,7 @@ export const serveHttp = <RA = never, RE = never, RR = never>(
             };
             const onListening = () => {
               server.off("error", onError);
-              const address = server.address() as AddressInfo | null;
+              const address = server.address();
               if (address === null || typeof address === "string") {
                 reject(new Error("MCP HTTP server did not bind to a TCP port"));
                 return;
@@ -350,7 +385,7 @@ export const serveHttp = <RA = never, RE = never, RR = never>(
           name: options.name,
           version: options.version,
           url,
-          ...(token === undefined ? {} : { token }),
+          ...(token === undefined ? null : { token }),
           pid: process.pid,
           startedAt: new Date().toISOString(),
         }),
@@ -366,9 +401,5 @@ export const serveHttp = <RA = never, RE = never, RR = never>(
       token,
       discoveryPath: options.discoveryPath,
       clientConfig: clientConfigOf(options.name, url, token),
-    };
-  }) as Effect.Effect<
-    ServerHandle,
-    SewedError | Cause.IllegalArgumentError | RE,
-    Scope.Scope | Exclude<McpServer.McpRequest.Without<RR>, McpServer.McpServer>
-  >;
+    } satisfies ServerHandle;
+  });

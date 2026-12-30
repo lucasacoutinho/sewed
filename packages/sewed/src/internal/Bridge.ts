@@ -25,10 +25,12 @@ export interface BridgeConnection {
   readonly binaryHeadroom?: number;
 }
 
-export interface PortBridge {
+// Hosts can name their wire replies. Renderer code accepts untrusted replies and
+// validates the handshake and connection identifier before using either.
+export interface PortBridge<Handshake = unknown, Opened = unknown> {
   readonly kind?: "port";
-  readonly hello: () => Promise<unknown>;
-  readonly open: (session: string, slot: string, connection: string) => Promise<unknown>;
+  readonly hello: () => Promise<Handshake>;
+  readonly open: (session: string, slot: string, connection: string) => Promise<Opened>;
   readonly observe: (session: string, batch: string) => Promise<void>;
   readonly close: (session: string, connection: string) => void;
   readonly disconnect: (session: string) => void;
@@ -37,9 +39,9 @@ export interface PortBridge {
   readonly pathOf: (file: File) => string;
 }
 
-export interface ConnectionBridge {
+export interface ConnectionBridge<Handshake = unknown> {
   readonly kind: "connection";
-  readonly hello: () => Promise<unknown>;
+  readonly hello: () => Promise<Handshake>;
   readonly open: (session: string, slot: string, connection: string) => Promise<BridgeConnection>;
   readonly observe: (session: string, batch: string) => Promise<void>;
   readonly disconnect: (session: string) => void;

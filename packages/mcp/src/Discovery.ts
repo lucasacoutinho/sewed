@@ -32,7 +32,7 @@ export const clientConfigOf = (
   url: string,
   token: string | undefined,
 ): ClientConfig => {
-  const safeName = name.replace(/[^a-zA-Z0-9_-]/g, "-");
+  const safeName = name.replaceAll(/[^a-zA-Z0-9_-]/g, "-");
   const claudeCode =
     token === undefined
       ? `claude mcp add --transport http ${safeName} ${url}`
@@ -48,6 +48,7 @@ export const clientConfigOf = (
 
 export const generateToken = (): string => randomBytes(32).toString("hex");
 
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 const decodeDiscovery = Schema.decodeUnknownEffect(Discovery);
 
 /** Reads and validates a running application's MCP discovery manifest. */
@@ -62,8 +63,8 @@ export const readDiscovery = (filePath: string): Effect.Effect<Discovery, SewedE
           cause,
         }),
     });
-    const parsed: unknown = yield* Effect.try({
-      try: () => JSON.parse(raw),
+    const parsed = yield* Effect.try({
+      try: () => decodeJson(raw),
       catch: (cause) =>
         new SewedError({
           code: "Protocol",

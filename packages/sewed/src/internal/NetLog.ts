@@ -2,13 +2,13 @@ import path from "node:path";
 import { netLog } from "electron";
 import { Effect, Schema } from "effect";
 import type { Scope } from "effect";
-import * as NetLog from "../NetLog.ts";
+import { Options as NetLogOptions } from "../NetLog.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 
 export { CaptureMode, Options } from "../NetLog.ts";
 
-const decodeOptions = Schema.decodeUnknownSync(NetLog.Options);
+const decodeOptions = Schema.decodeUnknownSync(NetLogOptions);
 
 export interface Handle {
   readonly path: string;
@@ -22,14 +22,15 @@ export interface Handle {
  */
 export const record = (
   file: string,
-  options: NetLog.Options = {},
+  options: NetLogOptions = {},
 ): Effect.Effect<Handle, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
     const settings = yield* Effect.try({
       try: () => {
-        if (!path.isAbsolute(file))
+        if (!path.isAbsolute(file)) {
           throw new SewedError({ code: "Protocol", message: "Net log path must be absolute" });
+        }
         return { file: path.resolve(file), ...decodeOptions(options) };
       },
       catch: (cause) =>

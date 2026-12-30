@@ -1,24 +1,21 @@
-import { isRecord, utilityBoot, unwrapDefault, type EntryModule } from "./OwnerEntry.ts";
-import { Cause, Deferred, Effect, Match, Schema } from "effect";
+import { utilityBoot, unwrapDefault } from "./OwnerEntry.ts";
+import type { EntryModule } from "./OwnerEntry.ts";
+import { Cause, Deferred, Effect, Match, Predicate, Schema } from "effect";
 import { UtilityContext, utilityIdentity } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { start } from "../Utility.ts";
 import { OwnerContext, Sink } from "./Diagnostics.ts";
-import * as Tracing from "./Tracing.ts";
-import { forwardDiagnostics, type DiagnosticsControlMessage } from "./WorkerBindings.ts";
-import {
-  FromUtility,
-  remoteBindings,
-  ToUtility,
-  UtilityData,
-  type RemoteBindings,
-} from "./UtilityBindings.ts";
+import { instrument } from "./Tracing.ts";
+import { forwardDiagnostics } from "./WorkerBindings.ts";
+import type { DiagnosticsControlMessage } from "./WorkerBindings.ts";
+import { remoteBindings, ToUtility, UtilityData } from "./UtilityBindings.ts";
+import type { FromUtility, RemoteBindings } from "./UtilityBindings.ts";
 import { electronPort, isElectronPort } from "./ElectronPort.ts";
 
-const eventData = (value: unknown): unknown => (isRecord(value) ? value.data : undefined);
-
-const eventPorts = (value: unknown): readonly unknown[] => {
-  if (!isRecord(value) || !Array.isArray(value.ports)) return [];
+const eventPorts = (value: unknown): ReadonlyArray<unknown> => {
+  if (!Predicate.isObject(value) || !Array.isArray(value.ports)) {
+    return [];
+  }
   return value.ports;
 };
 
@@ -28,9 +25,11 @@ const isCloseable = (value: unknown): value is { readonly close: () => void } =>
   "close" in value &&
   typeof value.close === "function";
 
-const closePorts = (ports: readonly unknown[]) => {
+const closePorts = (ports: ReadonlyArray<unknown>) => {
   for (const port of ports) {
-    if (!isCloseable(port)) continue;
+    if (!isCloseable(port)) {
+      continue;
+    }
     try {
       port.close();
     } catch {
@@ -53,7 +52,9 @@ export const registerElectronUtilityBoot = (): void => {
 
 export const bootElectronUtility = (preloaded: EntryModule, initialData: unknown) => {
   const parent = process.parentPort;
-  if (!parent) throw new Error("Invalid Sewed utility bootstrap");
+  if (!parent) {
+    throw new Error("Invalid Sewed utility bootstrap");
+  }
 
   Effect.runFork(
     Effect.scoped(
@@ -85,8 +86,10 @@ export const bootElectronUtility = (preloaded: EntryModule, initialData: unknown
             }),
           );
         };
-        const requireNoPorts = (ports: readonly unknown[]) => {
-          if (ports.length === 0) return true;
+        const requireNoPorts = (ports: ReadonlyArray<unknown>) => {
+          if (ports.length === 0) {
+            return true;
+          }
           closePorts(ports);
           protocolFailure(new Error("Utility control message must not transfer ports"));
           return false;
@@ -94,17 +97,23 @@ export const bootElectronUtility = (preloaded: EntryModule, initialData: unknown
         const receive = (event: unknown) => {
           const ports = eventPorts(event);
           try {
-            const message = Schema.decodeUnknownSync(ToUtility)(eventData(event));
+            const message = Schema.decodeUnknownSync(ToUtility)(
+              Predicate.isObject(event) ? event.data : undefined,
+            );
             Match.value(message).pipe(
               Match.tag("Initialize", () => {
                 closePorts(ports);
                 protocolFailure(new Error("Utility was initialized more than once"));
               }),
               Match.tag("Shutdown", () => {
-                if (requireNoPorts(ports)) close();
+                if (requireNoPorts(ports)) {
+                  close();
+                }
               }),
               Match.tag("DiagnosticsAck", () => {
-                if (requireNoPorts(ports)) diagnostics.acknowledge();
+                if (requireNoPorts(ports)) {
+                  diagnostics.acknowledge();
+                }
               }),
               Match.tag("Connect", () => {
                 if (ports.length !== 1 || !isElectronPort(ports[0])) {
@@ -112,22 +121,32 @@ export const bootElectronUtility = (preloaded: EntryModule, initialData: unknown
                   protocolFailure(new Error("Utility Connect must transfer one MessagePortMain"));
                   return;
                 }
-                if (state.status === "running") state.host.accept(electronPort(ports[0]));
-                else ports[0].close();
+                if (state.status === "running") {
+                  state.host.accept(electronPort(ports[0]));
+                } else {
+                  ports[0].close();
+                }
               }),
               Match.tag("Opened", (value) => {
-                if (remote) remote.receive(value, ports);
-                else closePorts(ports);
+                if (remote) {
+                  remote.receive(value, ports);
+                } else {
+                  closePorts(ports);
+                }
               }),
               Match.tag("Rejected", (value) => {
-                if (!requireNoPorts(ports)) return;
-                if (remote) remote.receive(value, ports);
+                if (!requireNoPorts(ports)) {
+                  return;
+                }
+                if (remote) {
+                  remote.receive(value, ports);
+                }
               }),
               Match.exhaustive,
             );
-          } catch (cause) {
+          } catch (error) {
             closePorts(ports);
-            protocolFailure(cause);
+            protocolFailure(error);
           }
         };
         parent.on("message", receive);
@@ -152,7 +171,7 @@ export const bootElectronUtility = (preloaded: EntryModule, initialData: unknown
             } satisfies typeof FromUtility.Type);
             return yield* Effect.never;
           }).pipe(
-            Tracing.instrument,
+            instrument,
             Effect.provideService(UtilityContext, utilityIdentity(process.pid)),
             Effect.provideService(OwnerContext, { id: data.ownerId }),
           );
@@ -166,11 +185,12 @@ export const bootElectronUtility = (preloaded: EntryModule, initialData: unknown
       Effect.onExit((exit) =>
         Effect.sync(() => {
           try {
-            if (exit._tag === "Failure")
+            if (exit._tag === "Failure") {
               parent.postMessage({
                 _tag: "Failed",
                 message: bounded(Cause.pretty(exit.cause)),
               } satisfies typeof FromUtility.Type);
+            }
           } finally {
             process.exit(exit._tag === "Failure" ? 1 : 0);
           }

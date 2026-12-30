@@ -1,13 +1,20 @@
+import { Predicate, Deferred, Effect, Fiber, Schema, Stream } from "effect";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Binary from "../lib/Binary.js";
-import * as Binding from "../lib/PublicBinding.js";
-import * as Capability from "../lib/Capability.js";
-import * as Testing from "../lib/Testing.js";
+import {
+  protocol as binaryProtocol,
+  Bytes,
+  chunkBytes,
+  chunks,
+  bulkAnswer,
+  bulk as binaryBulk,
+} from "../lib/Binary.js";
+import { slot as bindingSlot } from "../lib/PublicBinding.js";
+import { define as capabilityDefine } from "../lib/Capability.js";
+import { layer as testingLayer, client as testingClient } from "../lib/Testing.js";
 import { SewedError } from "../lib/SewedError.js";
 import {
   Noncanonical,
@@ -26,19 +33,26 @@ import {
   maxMessageBytes,
 } from "../lib/internal/Transport.js";
 
+const decodeAndDrop = () => {
+  const packet = Uint8Array.from(encodeBinary({ bytes: new Uint8Array(4 * 1024 * 1024).fill(8) }));
+  const value = decodeBinary(packet);
+  assert.ok(typeof value === "object" && value !== null);
+  return new WeakRef(packet.buffer);
+};
+
 class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { value: Schema.Finite }) {}
 
-const protocol = Binary.protocol(
+const protocol = binaryProtocol(
   RpcGroup.make(
-    Rpc.make("echo", { payload: { bytes: Binary.Bytes }, success: Binary.Bytes }),
-    Rpc.make("bytes", { success: Binary.Bytes, stream: true }),
+    Rpc.make("echo", { payload: { bytes: Bytes }, success: Bytes }),
+    Rpc.make("bytes", { success: Bytes, stream: true }),
     Rpc.make("reject", { error: Rejected, success: Schema.Void }),
   ),
 );
-const slot = Binding.slot("binary-test", protocol);
+const slot = bindingSlot("binary-test", protocol);
 
-test("binary strings, map keys and bytes round-trip across header widths", () => {
-  for (const size of [0, 31, 32, 255, 256, 65535, 65536]) {
+void test("binary strings, map keys and bytes round-trip across header widths", () => {
+  for (const size of [0, 31, 32, 255, 256, 65_535, 65_536]) {
     const text = "x".repeat(size);
     const value = { [text]: [text, new Uint8Array(size).fill(42), -1.25] };
     const packet = encodeBinary(value);
@@ -54,7 +68,7 @@ test("binary strings, map keys and bytes round-trip across header widths", () =>
   }
 });
 
-test("short UTF-8 strings choose the header by encoded byte length", () => {
+void test("short UTF-8 strings choose the header by encoded byte length", () => {
   for (const text of ["€".repeat(10), "a".repeat(27) + "𐐷", "a".repeat(28) + "𐐷", "€".repeat(31)]) {
     const bytes = new TextEncoder().encode(text);
     const header = bytes.length <= 31 ? [0xa0 | bytes.length] : [0xd9, bytes.length];
@@ -64,7 +78,7 @@ test("short UTF-8 strings choose the header by encoded byte length", () => {
   }
 });
 
-test("binary validation preserves word tails and rejects reordered numeric map keys", () => {
+void test("binary validation preserves word tails and rejects reordered numeric map keys", () => {
   for (let padding = 0; padding < 16; padding++) {
     const prefix = Array.from({ length: padding }, () => 0);
     const expected = [...prefix, { 1: 11, 2: 22 }];
@@ -92,7 +106,7 @@ test("binary validation preserves word tails and rejects reordered numeric map k
   }
 });
 
-test("binary RPC retains byte arrays, declared errors and bounded stream batches", async () => {
+void test("binary RPC retains byte arrays, declared errors and bounded stream batches", async () => {
   const input = Uint8Array.from({ length: 64 * 1024 }, (_, index) => index % 251);
   const total = 12 * 1024 * 1024;
   await Effect.runPromise(
@@ -101,14 +115,14 @@ test("binary RPC retains byte arrays, declared errors and bounded stream batches
         const client = yield* slot();
         assert.deepEqual(Uint8Array.from(yield* client.echo({ bytes: input })), input);
         const error = yield* client.reject().pipe(Effect.flip);
-        assert.ok(error instanceof Rejected);
+        assert.ok(Schema.is(Rejected)(error));
         assert.equal(error.value, 42);
         const actual = yield* client.bytes().pipe(
           Stream.runFold(
             () => 0,
             (size, bytes) => {
-              assert.ok(bytes instanceof Uint8Array);
-              assert.ok(bytes.length <= Binary.chunkBytes);
+              assert.ok(Predicate.isUint8Array(bytes));
+              assert.ok(bytes.length <= chunkBytes);
               assert.equal(bytes[0], 17);
               assert.equal(bytes.at(-1), 17);
               return size + bytes.byteLength;
@@ -119,11 +133,11 @@ test("binary RPC retains byte arrays, declared errors and bounded stream batches
         assert.equal((yield* client.echo({ bytes: input })).byteLength, input.byteLength);
       }).pipe(
         Effect.provide(
-          Testing.layer(
+          testingLayer(
             slot,
             protocol.toLayer({
               echo: ({ bytes }) => Effect.succeed(bytes),
-              bytes: () => Binary.chunks(Stream.make(new Uint8Array(total).fill(17))),
+              bytes: () => chunks(Stream.make(new Uint8Array(total).fill(17))),
               reject: () => Effect.fail(new Rejected({ value: 42 })),
             }),
           ),
@@ -133,7 +147,7 @@ test("binary RPC retains byte arrays, declared errors and bounded stream batches
   );
 });
 
-test("interrupting a binary consumer finalizes the producing stream", async () => {
+void test("interrupting a binary consumer finalizes the producing stream", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -153,13 +167,13 @@ test("interrupting a binary consumer finalizes the producing stream", async () =
           const client = yield* slot();
           yield* client.bytes().pipe(Stream.take(1), Stream.runDrain);
           yield* Deferred.await(released).pipe(Effect.timeout("1 second"));
-        }).pipe(Effect.provide(Testing.layer(slot, handlers)));
+        }).pipe(Effect.provide(testingLayer(slot, handlers)));
       }),
     ),
   );
 });
 
-test("binary envelopes reject malformed packets without corrupting later decoding", () => {
+void test("binary envelopes reject malformed packets without corrupting later decoding", () => {
   const request = {
     _tag: "Request",
     id: "1",
@@ -168,7 +182,7 @@ test("binary envelopes reject malformed packets without corrupting later decodin
     headers: [],
   };
   const wire = encode(request, "binary");
-  assert.ok(wire instanceof Uint8Array);
+  assert.ok(Predicate.isUint8Array(wire));
   assert.equal(decodeClient(wire, "binary")._tag, "Request");
   assert.throws(() => decodeClient(wire, "json"));
   assert.throws(() => decodeClient(encode(request), "binary"));
@@ -198,12 +212,16 @@ const quiescent = async (read: () => number, turns = 200, limit = 200_000): Prom
   let last = read();
   let still = 0;
   for (let spent = 0; still < turns; spent++) {
-    if (spent > limit)
+    if (spent > limit) {
       throw new Error(`still changing after ${limit} event-loop turns, at ${last}`);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
     const now = read();
-    if (now === last) still++;
-    else {
+    if (now === last) {
+      still++;
+    } else {
       last = now;
       still = 0;
     }
@@ -211,7 +229,7 @@ const quiescent = async (read: () => number, turns = 200, limit = 200_000): Prom
   return last;
 };
 
-test("a stalled binary consumer stops production before the full source is buffered", async () => {
+void test("a stalled binary consumer stops production before the full source is buffered", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -227,7 +245,7 @@ test("a stalled binary consumer stops production before the full source is buffe
               Stream.rechunk(1),
               Stream.map(() => {
                 produced++;
-                return new Uint8Array(Binary.chunkBytes);
+                return new Uint8Array(chunkBytes);
               }),
               Stream.ensuring(Deferred.succeed(finalized, undefined)),
             ),
@@ -250,23 +268,23 @@ test("a stalled binary consumer stops production before the full source is buffe
           assert.equal(independent[0], 9, "stalled stream blocked an independent RPC response");
           yield* Fiber.interrupt(consumer);
           yield* Deferred.await(finalized).pipe(Effect.timeout("1 second"));
-        }).pipe(Effect.provide(Testing.layer(slot, handlers)));
+        }).pipe(Effect.provide(testingLayer(slot, handlers)));
       }),
     ),
   );
 });
 
-test("binary stream fragmentation preserves value order and owns queued packet bytes", () => {
-  const values: readonly [Uint8Array, ...Uint8Array[]] = [
-    new Uint8Array(Binary.chunkBytes),
-    ...Array.from({ length: 10 }, (_, index) => new Uint8Array(Binary.chunkBytes).fill(index + 1)),
+void test("binary stream fragmentation preserves value order and owns queued packet bytes", () => {
+  const values: readonly [Uint8Array, ...Array<Uint8Array>] = [
+    new Uint8Array(chunkBytes),
+    ...Array.from({ length: 10 }, (_, index) => new Uint8Array(chunkBytes).fill(index + 1)),
   ];
   const frames = [...encodeChunks({ _tag: "Chunk", requestId: "1", values }, "binary")];
   assert.equal(frames.length, 4);
   assert.equal(frames.at(-1)?.final, true);
   assert.ok(frames.slice(0, -1).every((frame) => !frame.final));
   const decoded = frames.flatMap<unknown>(({ message }) => {
-    assert.ok(message instanceof Uint8Array);
+    assert.ok(Predicate.isUint8Array(message));
     assert.ok(message.byteLength <= maxMessageBytes);
     const value = decodeServer(message, "binary");
     assert.equal(value._tag, "Chunk");
@@ -274,12 +292,12 @@ test("binary stream fragmentation preserves value order and owns queued packet b
   });
   assert.equal(decoded.length, values.length);
   decoded.forEach((value, index) => {
-    assert.ok(value instanceof Uint8Array);
+    assert.ok(Predicate.isUint8Array(value));
     assert.deepEqual(Uint8Array.from(value), values[index]);
   });
 });
 
-test("split frames and buffered values survive another encode between acknowledgments", () => {
+void test("split frames and buffered values survive another encode between acknowledgments", () => {
   const base = { _tag: "Chunk", requestId: "r".repeat(20_000) } as const;
   const first = new Uint8Array(160 * 1024).fill(1);
   const second = new Uint8Array(160 * 1024).fill(2);
@@ -304,12 +322,12 @@ test("split frames and buffered values survive another encode between acknowledg
   );
 });
 
-test("binary batches account for array header growth at the exact envelope bound", () => {
+void test("binary batches account for array header growth at the exact envelope bound", () => {
   const base = { _tag: "Chunk", requestId: "bounds-\ud800" } as const;
-  for (const count of [1, 15, 16, 65535, 65536]) {
+  for (const count of [1, 15, 16, 65_535, 65_536]) {
     const tail = Array.from({ length: count - 1 }, () => null);
     const overhead =
-      encode({ ...base, values: [new Uint8Array(65536), ...tail] }, "binary").byteLength - 65536;
+      encode({ ...base, values: [new Uint8Array(65_536), ...tail] }, "binary").byteLength - 65_536;
     const values = [new Uint8Array(maxMessageBytes - overhead).fill(41), ...tail] as const;
     const frames = [...encodeChunks({ ...base, values }, "binary")];
     assert.equal(frames.length, 1);
@@ -318,7 +336,9 @@ test("binary batches account for array header growth at the exact envelope bound
     assert.equal(exact.message.byteLength, maxMessageBytes);
     const decoded = decodeServer(exact.message, "binary");
     assert.equal(decoded._tag, "Chunk");
-    if (decoded._tag === "Chunk") assert.deepEqual(decoded.values, values);
+    if (decoded._tag === "Chunk") {
+      assert.deepEqual(decoded.values, values);
+    }
 
     const splitValues = [new Uint8Array(maxMessageBytes - overhead + 1).fill(42), ...tail] as const;
     if (count === 1) {
@@ -344,7 +364,11 @@ test("binary batches account for array header growth at the exact envelope bound
 });
 
 /** A JSON value as `main` gets one from `JSON.parse`: `"__proto__"` is an own key, not a prototype. */
-const withProto = () => JSON.parse('{"__proto__":{"x":1},"a":2}');
+const withProto = () => {
+  const parsed: unknown = JSON.parse('{"__proto__":{"x":1},"a":2}');
+  assert.ok(Predicate.isObject(parsed));
+  return parsed;
+};
 
 const assertOwnProto = (value: unknown) => {
   assert.ok(typeof value === "object" && value !== null);
@@ -360,7 +384,7 @@ const assertOwnProto = (value: unknown) => {
   assert.equal(JSON.stringify(value), '{"__proto__":{"x":1},"a":2}');
 };
 
-test("a JSON __proto__ key round-trips the binary wire as an own key, nested and in arrays", () => {
+void test("a JSON __proto__ key round-trips the binary wire as an own key, nested and in arrays", () => {
   const nested = JSON.parse(
     '[{"__proto__":{"x":1},"a":2},{"b":{"__proto__":{"x":1},"a":2}},[{"__proto__":{"x":1},"a":2}]]',
   );
@@ -369,7 +393,9 @@ test("a JSON __proto__ key round-trips the binary wire as an own key, nested and
   const inArrays = decodeBinary(encodeBinary(nested));
   assert.ok(Array.isArray(inArrays));
   assertOwnProto(inArrays[0]);
+  assert.ok(Predicate.hasProperty(inArrays[1], "b"));
   assertOwnProto(inArrays[1].b);
+  assert.ok(Array.isArray(inArrays[2]));
   assertOwnProto(inArrays[2][0]);
   assert.equal(JSON.stringify(inArrays), JSON.stringify(nested));
   // The same value inside an envelope, decoded where the client decodes an answer.
@@ -383,7 +409,7 @@ test("a JSON __proto__ key round-trips the binary wire as an own key, nested and
   assert.ok(exit._tag === "Exit" && exit.exit._tag === "Success");
   assertOwnProto(exit.exit.value);
   // No prototype was set anywhere along the way.
-  assert.equal(Reflect.get({}, "x"), undefined);
+  assert.equal(Object.getOwnPropertyDescriptor(Object.prototype, "x"), undefined);
   // A map keyed by anything but strings is no JSON value, and is refused rather than coerced.
   assert.throws(() => decodeBinary(encodeBinary(new Map([[1, 2]]))), /Noncanonical|not a string/);
   assert.throws(() => decodeBinary(encodeBinary({ a: new Map([[true, 2]]) })));
@@ -399,8 +425,8 @@ const jsonShapedGroup = <B extends Rpc.Any>(bulk: B) =>
     bulk,
     Rpc.make("slow", { success: Schema.String }),
   );
-const jsonShapedBinary = Binary.protocol(
-  jsonShapedGroup(Binary.bulkAnswer(Bulk, { maxBytes: 4 * 1024 * 1024 })),
+const jsonShapedBinary = binaryProtocol(
+  jsonShapedGroup(bulkAnswer(Bulk, { maxBytes: 4 * 1024 * 1024 })),
 );
 // The control: the JSON protocol, where `JSON.parse` has always produced the own key. Its "bulk"
 // answer is an ordinary one, so it stays under one envelope.
@@ -410,8 +436,8 @@ for (const [name, protocol, count] of [
   ["a Binary.protocol", jsonShapedBinary, 20_000],
   ["the JSON protocol", jsonShapedJson, 100],
 ] as const) {
-  const capability = Capability.define("json-shaped-roundtrip", protocol);
-  test(`an answer and a bulk answer carrying a JSON __proto__ key arrive intact over ${name}`, async () => {
+  const capability = capabilityDefine("json-shaped-roundtrip", protocol);
+  void test(`an answer and a bulk answer carrying a JSON __proto__ key arrive intact over ${name}`, async () => {
     // On the binary protocol, enough rows that the bulk answer leaves in parts, each carrying the key.
     const rows = Array.from({ length: count }, (_, index) => ({ index, data: withProto() }));
     const handlers = capability.protocol.toLayer({
@@ -436,14 +462,16 @@ for (const [name, protocol, count] of [
             { concurrency: "unbounded" },
           );
           return { unknown, record, struct, bulk, beside };
-        }).pipe(Effect.provide(Testing.client(capability, handlers))),
+        }).pipe(Effect.provide(testingClient(capability, handlers))),
       ),
     );
     assertOwnProto(result.unknown);
     assertOwnProto(result.record);
     assertOwnProto(result.struct.data);
     assert.equal(result.bulk.length, rows.length);
-    for (const row of [result.bulk[0], result.bulk.at(-1)]) assertOwnProto(row?.data);
+    for (const row of [result.bulk[0], result.bulk.at(-1)]) {
+      assertOwnProto(row?.data);
+    }
     assert.equal(JSON.stringify(result.bulk), JSON.stringify(rows));
     assert.equal(result.beside, "beside");
   });
@@ -477,9 +505,12 @@ const withLoneSurrogates = () => ({
 const assertLoneSurrogates = (value: unknown) => {
   const expected = withLoneSurrogates();
   assert.ok(typeof value === "object" && value !== null);
-  for (const [name, string] of Object.entries(illFormed))
-    assertSameString(Reflect.get(value, name), string);
-  const keys: unknown = Reflect.get(value, "keys");
+  for (const [name, string] of Object.entries(illFormed)) {
+    assert.ok(Predicate.hasProperty(value, name));
+    assertSameString(value[name], string);
+  }
+  assert.ok("keys" in value);
+  const keys = value.keys;
   assert.ok(typeof keys === "object" && keys !== null);
   const actualKeys = Object.keys(keys);
   assert.equal(actualKeys.length, Object.keys(expected.keys).length);
@@ -488,7 +519,7 @@ const assertLoneSurrogates = (value: unknown) => {
   assert.equal(JSON.stringify(value), JSON.stringify(expected));
 };
 
-test("a string with a lone surrogate round-trips the binary wire exactly, short and long, value and key", () => {
+void test("a string with a lone surrogate round-trips the binary wire exactly, short and long, value and key", () => {
   const packet = encodeBinary(withLoneSurrogates());
   const decoded = decodeBinary(packet);
   assertLoneSurrogates(decoded);
@@ -512,12 +543,9 @@ test("a string with a lone surrogate round-trips the binary wire exactly, short 
   assertLoneSurrogates(exit.exit.value);
 });
 
-test("only a string UTF-8 cannot carry travels as UTF-16, and only whole code units", () => {
+void test("only a string UTF-8 cannot carry travels as UTF-16, and only whole code units", () => {
   // "ab" as UTF-16: a well-formed string has one encoding, and this is not it.
-  assert.throws(
-    () => decodeBinary(Uint8Array.of(0xd6, utf16Type, 0x61, 0, 0x62, 0)),
-    (error) => error instanceof Noncanonical,
-  );
+  assert.throws(() => decodeBinary(Uint8Array.of(0xd6, utf16Type, 0x61, 0, 0x62, 0)), Noncanonical);
   // Three bytes are no whole number of code units.
   assert.throws(() => decodeBinary(Uint8Array.of(0xc7, 3, utf16Type, 0, 0xd8, 0)), TypeError);
   // The lone surrogate itself decodes, the same bytes it was sent as.
@@ -527,11 +555,11 @@ test("only a string UTF-8 cannot carry travels as UTF-16, and only whole code un
 });
 
 for (const [name, protocol, count] of [
-  ["a Binary.protocol", jsonShapedBinary, 1_000],
+  ["a Binary.protocol", jsonShapedBinary, 1000],
   ["the JSON protocol", jsonShapedJson, 20],
 ] as const) {
-  const capability = Capability.define("json-shaped-roundtrip", protocol);
-  test(`an answer and a bulk answer carrying lone surrogates arrive exactly over ${name}`, async () => {
+  const capability = capabilityDefine("json-shaped-roundtrip", protocol);
+  void test(`an answer and a bulk answer carrying lone surrogates arrive exactly over ${name}`, async () => {
     // On the binary protocol, enough rows that the bulk answer leaves in parts.
     const rows = Array.from({ length: count }, (_, index) => ({
       index,
@@ -559,14 +587,16 @@ for (const [name, protocol, count] of [
             { concurrency: "unbounded" },
           );
           return { unknown, record, struct, bulk, beside };
-        }).pipe(Effect.provide(Testing.client(capability, handlers))),
+        }).pipe(Effect.provide(testingClient(capability, handlers))),
       ),
     );
     assertLoneSurrogates(result.unknown);
     assertLoneSurrogates(result.record);
     assertLoneSurrogates(result.struct.data);
     assert.equal(result.bulk.length, rows.length);
-    for (const row of [result.bulk[0], result.bulk.at(-1)]) assertLoneSurrogates(row?.data);
+    for (const row of [result.bulk[0], result.bulk.at(-1)]) {
+      assertLoneSurrogates(row?.data);
+    }
     assert.equal(JSON.stringify(result.bulk), JSON.stringify(rows));
     assertSameString(result.beside, illFormed.shortLow);
   });
@@ -575,7 +605,7 @@ for (const [name, protocol, count] of [
 /** What the packer's arena grows to for messages that fit one envelope: four times the message. */
 const ordinaryArena = 4 * maxMessageBytes + 4096;
 
-test("a large packet owns its bytes, and the packer's shared arena stays ordinary", () => {
+void test("a large packet owns its bytes, and the packer's shared arena stays ordinary", () => {
   const large = encodeBinary({ bytes: new Uint8Array(12 * 1024 * 1024).fill(5) });
   assert.ok(large.byteLength > largeBytes);
   const expected = Uint8Array.from(large);
@@ -590,25 +620,22 @@ test("a large packet owns its bytes, and the packer's shared arena stays ordinar
   assert.ok(arenaBytes() <= ordinaryArena, `the arena kept ${arenaBytes()} bytes after decoding`);
 });
 
-const Large = Capability.define(
+const Large = capabilityDefine(
   "large-binary",
-  Binary.protocol(
+  binaryProtocol(
     RpcGroup.make(
-      Binary.bulkAnswer(Rpc.make("answer", { success: Binary.Bytes }), {
+      bulkAnswer(Rpc.make("answer", { success: Bytes }), {
         maxBytes: 16 * 1024 * 1024,
       }),
-      Binary.bulk(
-        Rpc.make("request", { payload: { content: Binary.Bytes }, success: Schema.Finite }),
-        {
-          field: "content",
-          maxBytes: 16 * 1024 * 1024,
-        },
-      ),
+      binaryBulk(Rpc.make("request", { payload: { content: Bytes }, success: Schema.Finite }), {
+        field: "content",
+        maxBytes: 16 * 1024 * 1024,
+      }),
     ),
   ),
 );
 
-test("after a 12 MiB bulk request and bulk answer, both sides' packer arena is ordinary", async () => {
+void test("after a 12 MiB bulk request and bulk answer, both sides' packer arena is ordinary", async () => {
   const size = 12 * 1024 * 1024;
   const answer = new Uint8Array(size).fill(3);
   const content = new Uint8Array(size).fill(4);
@@ -621,7 +648,7 @@ test("after a 12 MiB bulk request and bulk answer, both sides' packer arena is o
         return [received, answered] as const;
       }).pipe(
         Effect.provide(
-          Testing.client(
+          testingClient(
             Large,
             Large.protocol.toLayer({
               answer: () => Effect.succeed(answer),
@@ -639,25 +666,20 @@ test("after a 12 MiB bulk request and bulk answer, both sides' packer arena is o
   assert.ok(arenaBytes() <= ordinaryArena, `the arena kept ${arenaBytes()} bytes`);
 });
 
-test("nothing in the decoder keeps a large packet reachable once its value is dropped", async () => {
+void test("nothing in the decoder keeps a large packet reachable once its value is dropped", async () => {
   setFlagsFromString("--expose-gc");
-  const decodeAndDrop = () => {
-    const packet = Uint8Array.from(
-      encodeBinary({ bytes: new Uint8Array(4 * 1024 * 1024).fill(8) }),
-    );
-    const value = decodeBinary(packet);
-    assert.ok(typeof value === "object" && value !== null);
-    return new WeakRef(packet.buffer);
-  };
+
   const reference = decodeAndDrop();
   // A WeakRef holds its target until the job that created it ends.
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
   runInNewContext("gc()");
   assert.equal(reference.deref(), undefined, "the decoded packet is still reachable");
 });
 
-test("canonical binary fast path matches exact encoding rules across edge cases", () => {
-  const valid: readonly unknown[] = [
+void test("canonical binary fast path matches exact encoding rules across edge cases", () => {
+  const valid: ReadonlyArray<unknown> = [
     null,
     false,
     true,
@@ -666,17 +688,17 @@ test("canonical binary fast path matches exact encoding rules across edge cases"
     128,
     255,
     256,
-    65535,
-    65536,
-    0xffffffff,
+    65_535,
+    65_536,
+    0xff_ff_ff_ff,
     -1,
     -32,
     -33,
     -128,
     -129,
-    -32768,
-    -32769,
-    -2147483648,
+    -32_768,
+    -32_769,
+    -2_147_483_648,
     1.5,
     -0.25,
     1e20,
@@ -702,7 +724,7 @@ test("canonical binary fast path matches exact encoding rules across edge cases"
   assert.equal(encodeBinaryIfFits(valid, ordinary.length - 1), undefined);
   assert.deepEqual(encodeBinaryIfFits(valid, ordinary.length), ordinary);
 
-  const noncanonical: readonly Uint8Array[] = [
+  const noncanonical: ReadonlyArray<Uint8Array> = [
     // Non-minimal integers
     Uint8Array.of(0xcc, 0x05),
     Uint8Array.of(0xcd, 0x00, 0x05),
@@ -734,32 +756,36 @@ test("canonical binary fast path matches exact encoding rules across edge cases"
   }
 });
 
-test("decodeBinary decodes small framed subviews zero-copy while compacting oversized slabs", () => {
+void test("decodeBinary decodes small framed subviews zero-copy while compacting oversized slabs", () => {
   const encoded = encodeBinary({ bytes: new Uint8Array([10, 20, 30, 40]) });
 
   // 3-byte transport framing prefix (<= 16 bytes slack) decodes directly from the backing store.
   const framed = new Uint8Array(3 + encoded.byteLength);
   framed.set([1, 2, 0], 0);
   framed.set(encoded, 3);
-  const framedDecoded = decodeBinary(framed.subarray(3)) as { readonly bytes: Uint8Array };
+  const framedDecoded = decodeBinary(framed.subarray(3));
+  assert.ok(
+    Predicate.hasProperty(framedDecoded, "bytes") && Predicate.isUint8Array(framedDecoded.bytes),
+  );
   assert.deepEqual([...framedDecoded.bytes], [10, 20, 30, 40]);
   assert.equal(framedDecoded.bytes.buffer, framed.buffer);
 
   // Oversized slab (> 16 bytes slack) is copied so a small frame cannot pin a large buffer.
   const slab = new Uint8Array(4096);
   slab.set(encoded, 128);
-  const slabDecoded = decodeBinary(slab.subarray(128, 128 + encoded.byteLength)) as {
-    readonly bytes: Uint8Array;
-  };
+  const slabDecoded = decodeBinary(slab.subarray(128, 128 + encoded.byteLength));
+  assert.ok(
+    Predicate.hasProperty(slabDecoded, "bytes") && Predicate.isUint8Array(slabDecoded.bytes),
+  );
   assert.deepEqual([...slabDecoded.bytes], [10, 20, 30, 40]);
   assert.notEqual(slabDecoded.bytes.buffer, slab.buffer);
 });
 
-test("single-pass binary codec preserves BOM, array-index key order, plain Uint8Array, and bounded fits", () => {
+void test("single-pass binary codec preserves BOM, array-index key order, plain Uint8Array, and bounded fits", () => {
   const bom = "\ufeffhello";
   assert.equal(decodeBinary(encodeBinary(bom)), bom);
 
-  const ordered = { 0: "a", 1: "b", 4294967294: "c", 4294967295: "d", z: "e" };
+  const ordered = { 0: "a", 1: "b", 4_294_967_294: "c", 4_294_967_295: "d", z: "e" };
   assert.deepEqual(decodeBinary(encodeBinary(ordered)), ordered);
   assert.deepEqual(decodeBinary(encodeBinary({ a: undefined, b: [undefined, null] })), {
     a: undefined,
@@ -806,7 +832,10 @@ test("single-pass binary codec preserves BOM, array-index key order, plain Uint8
 
   // Passing a Node Buffer into decodeBinary still yields plain Uint8Array payloads (not Buffer).
   const binPacket = Buffer.from(encodeBinary({ bytes: new Uint8Array([9, 8, 7]) }));
-  const decodedFromBuf = decodeBinary(binPacket) as { readonly bytes: Uint8Array };
+  const decodedFromBuf = decodeBinary(binPacket);
+  assert.ok(
+    Predicate.hasProperty(decodedFromBuf, "bytes") && Predicate.isUint8Array(decodedFromBuf.bytes),
+  );
   assert.equal(decodedFromBuf.bytes.constructor, Uint8Array);
   assert.deepEqual([...decodedFromBuf.bytes], [9, 8, 7]);
 

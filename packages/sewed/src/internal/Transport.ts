@@ -6,8 +6,17 @@ import type {
 } from "effect/rpc/RpcMessage";
 import { SewedError } from "../SewedError.ts";
 import type { Encoding } from "./Encoding.ts";
-import * as BinaryWire from "./BinaryWire.ts";
+import {
+  Noncanonical,
+  encodeBinaryIfFits,
+  encodeBinary,
+  packChunkFrame,
+  sizeOfBinary,
+  arrayHeaderBytes,
+  decodeBinary,
+} from "./BinaryWire.ts";
 import { here, isBytes } from "./Bytes.ts";
+import { isObject } from "effect/Predicate";
 
 export const maxMessageBytes = 256 * 1024;
 /**
@@ -24,7 +33,10 @@ export const maxMessageBytes = 256 * 1024;
 export const minPartBytes = 16 * 1024;
 export const maxPendingMessages = 128;
 export const maxRequestsPerConnection = 64;
-const bufferByteLength = typeof Buffer === "undefined" ? undefined : Buffer.byteLength;
+const bufferByteLength =
+  typeof Buffer === "undefined"
+    ? undefined
+    : (text: string): number => Buffer.byteLength(text, "utf8");
 const limitError = (bytes: number) =>
   new SewedError({ code: "Limit", message: `RPC messages are limited to ${bytes} bytes` });
 
@@ -35,11 +47,11 @@ const utf8ByteLength = (text: string): number => {
     const c = text.charCodeAt(i);
     if (c < 0x80) {
       bytes += 1;
-    } else if (c < 0x800) {
+    } else if (c < 0x8_00) {
       bytes += 2;
-    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+    } else if (c >= 0xd8_00 && c <= 0xdb_ff && i + 1 < len) {
       const next = text.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
+      if (next >= 0xdc_00 && next <= 0xdf_ff) {
         bytes += 4;
         i++;
       } else {
@@ -60,12 +72,14 @@ export type Wire = string | Uint8Array;
 
 /** The measure `encode` applies: a packet's bytes, or the UTF-8 bytes of JSON text. */
 export const sizeOf = (wire: Wire): number => {
-  if (typeof wire !== "string") return wire.byteLength;
-  return bufferByteLength !== undefined ? bufferByteLength(wire, "utf8") : utf8ByteLength(wire);
+  if (typeof wire !== "string") {
+    return wire.byteLength;
+  }
+  return bufferByteLength !== undefined ? bufferByteLength(wire) : utf8ByteLength(wire);
 };
 
 /** Rejoins a bulk request's parts into the one packet its client encoded. */
-export const concat = (parts: readonly Uint8Array[]): Uint8Array => {
+export const concat = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
   const joined = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
   let offset = 0;
   for (const part of parts) {
@@ -75,8 +89,8 @@ export const concat = (parts: readonly Uint8Array[]): Uint8Array => {
   return joined;
 };
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null;
+const isNonEmpty = (values: ReadonlyArray<unknown>): values is [unknown, ...Array<unknown>] =>
+  values.length > 0;
 
 /**
  * The slice to try after one that did not fit an envelope, or `undefined` when there is none
@@ -102,7 +116,9 @@ export const narrower = (slice: number): number | undefined =>
  * no caller has to know which of those two it is.
  */
 export const bulkField = (payload: unknown, field: string): Uint8Array | undefined => {
-  if (!isRecord(payload)) return undefined;
+  if (!isObject(payload)) {
+    return undefined;
+  }
   const value = payload[field];
   return isBytes(value) ? value : undefined;
 };
@@ -112,7 +128,9 @@ export const bulkField = (payload: unknown, field: string): Uint8Array | undefin
  * names one request both ways has broken the protocol, so each side looks for this twin.
  */
 export const aliasOf = (id: string | number): string | number | undefined => {
-  if (typeof id === "number") return String(id);
+  if (typeof id === "number") {
+    return String(id);
+  }
   const number = Number(id);
   return id !== "" && String(number) === id ? number : undefined;
 };
@@ -175,10 +193,14 @@ type DecodedCause =
 const isRequestId = (value: unknown): value is string | number =>
   typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 
-const decodeHeaders = (value: unknown): [string, string][] => {
-  if (!Array.isArray(value)) throw new TypeError("Expected headers array");
+const decodeHeaders = (value: unknown): Array<[string, string]> => {
+  if (!Array.isArray(value)) {
+    throw new TypeError("Expected headers array");
+  }
   const len = value.length;
-  if (len === 0) return [];
+  if (len === 0) {
+    return [];
+  }
   const headers = new Array<[string, string]>(len);
   for (let i = 0; i < len; i++) {
     const entry: unknown = value[i];
@@ -187,21 +209,25 @@ const decodeHeaders = (value: unknown): [string, string][] => {
       entry.length !== 2 ||
       typeof entry[0] !== "string" ||
       typeof entry[1] !== "string"
-    )
+    ) {
       throw new TypeError("Expected [string, string] header tuple");
+    }
     headers[i] = [entry[0], entry[1]];
   }
   return headers;
 };
 
 const decodeClientEnvelope = (value: unknown): FromClientEncoded | RequestPart => {
-  if (!isRecord(value)) throw new TypeError("Expected client RPC envelope");
+  if (!isObject(value)) {
+    throw new TypeError("Expected client RPC envelope");
+  }
   switch (value._tag) {
     case "Request": {
       const id = value.id;
       const tag = value.tag;
-      if (!isRequestId(id) || typeof tag !== "string" || !("payload" in value))
+      if (!isRequestId(id) || typeof tag !== "string" || !("payload" in value)) {
         throw new TypeError("Invalid Request envelope");
+      }
       const headers = decodeHeaders(value.headers);
       if (
         !("isNotification" in value) &&
@@ -213,22 +239,30 @@ const decodeClientEnvelope = (value: unknown): FromClientEncoded | RequestPart =
       }
       let isNotification: true | undefined;
       if ("isNotification" in value) {
-        if (value.isNotification !== true) throw new TypeError("Invalid Request.isNotification");
+        if (value.isNotification !== true) {
+          throw new TypeError("Invalid Request.isNotification");
+        }
         isNotification = true;
       }
       let traceId: string | undefined;
       if ("traceId" in value) {
-        if (typeof value.traceId !== "string") throw new TypeError("Invalid Request.traceId");
+        if (typeof value.traceId !== "string") {
+          throw new TypeError("Invalid Request.traceId");
+        }
         traceId = value.traceId;
       }
       let spanId: string | undefined;
       if ("spanId" in value) {
-        if (typeof value.spanId !== "string") throw new TypeError("Invalid Request.spanId");
+        if (typeof value.spanId !== "string") {
+          throw new TypeError("Invalid Request.spanId");
+        }
         spanId = value.spanId;
       }
       let sampled: boolean | undefined;
       if ("sampled" in value) {
-        if (typeof value.sampled !== "boolean") throw new TypeError("Invalid Request.sampled");
+        if (typeof value.sampled !== "boolean") {
+          throw new TypeError("Invalid Request.sampled");
+        }
         sampled = value.sampled;
       }
       return {
@@ -237,10 +271,10 @@ const decodeClientEnvelope = (value: unknown): FromClientEncoded | RequestPart =
         tag,
         payload: value.payload,
         headers,
-        ...(isNotification === undefined ? {} : { isNotification }),
-        ...(traceId === undefined ? {} : { traceId }),
-        ...(spanId === undefined ? {} : { spanId }),
-        ...(sampled === undefined ? {} : { sampled }),
+        ...(isNotification === undefined ? null : { isNotification }),
+        ...(traceId === undefined ? null : { traceId }),
+        ...(spanId === undefined ? null : { spanId }),
+        ...(sampled === undefined ? null : { sampled }),
       };
     }
     case "RequestPart": {
@@ -253,16 +287,21 @@ const decodeClientEnvelope = (value: unknown): FromClientEncoded | RequestPart =
         typeof tag !== "string" ||
         !isBytes(bytes) ||
         typeof final !== "boolean"
-      )
+      ) {
         throw new TypeError("Invalid RequestPart envelope");
+      }
       return { _tag: "RequestPart", id, tag, bytes: here(bytes), final };
     }
     case "Ack": {
-      if (!isRequestId(value.requestId)) throw new TypeError("Invalid Ack envelope");
+      if (!isRequestId(value.requestId)) {
+        throw new TypeError("Invalid Ack envelope");
+      }
       return { _tag: "Ack", requestId: value.requestId };
     }
     case "Interrupt": {
-      if (!isRequestId(value.requestId)) throw new TypeError("Invalid Interrupt envelope");
+      if (!isRequestId(value.requestId)) {
+        throw new TypeError("Invalid Interrupt envelope");
+      }
       return { _tag: "Interrupt", requestId: value.requestId };
     }
     case "Ping":
@@ -274,22 +313,31 @@ const decodeClientEnvelope = (value: unknown): FromClientEncoded | RequestPart =
   }
 };
 
-const decodeCauses = (value: unknown): DecodedCause[] => {
-  if (!Array.isArray(value)) throw new TypeError("Expected failure cause array");
-  const causes: DecodedCause[] = [];
+const decodeCauses = (value: unknown): Array<DecodedCause> => {
+  if (!Array.isArray(value)) {
+    throw new TypeError("Expected failure cause array");
+  }
+  const causes: Array<DecodedCause> = [];
   for (let i = 0; i < value.length; i++) {
     const item: unknown = value[i];
-    if (!isRecord(item)) throw new TypeError("Invalid cause entry");
+    if (!isObject(item)) {
+      throw new TypeError("Invalid cause entry");
+    }
     if (item._tag === "Fail") {
-      if (!("error" in item)) throw new TypeError("Invalid Fail cause");
+      if (!("error" in item)) {
+        throw new TypeError("Invalid Fail cause");
+      }
       causes.push({ _tag: "Fail", error: item.error });
     } else if (item._tag === "Die") {
-      if (!("defect" in item)) throw new TypeError("Invalid Die cause");
+      if (!("defect" in item)) {
+        throw new TypeError("Invalid Die cause");
+      }
       causes.push({ _tag: "Die", defect: item.defect });
     } else if (item._tag === "Interrupt") {
       const fiberId = item.fiberId;
-      if (fiberId !== null && (typeof fiberId !== "number" || !Number.isFinite(fiberId)))
+      if (fiberId !== null && (typeof fiberId !== "number" || !Number.isFinite(fiberId))) {
         throw new TypeError("Invalid Interrupt cause");
+      }
       causes.push({ _tag: "Interrupt", fiberId });
     } else {
       throw new TypeError("Unknown cause tag");
@@ -299,14 +347,20 @@ const decodeCauses = (value: unknown): DecodedCause[] => {
 };
 
 const decodeServerEnvelope = (value: unknown): FromServerEncoded | PartAck | AnswerPart => {
-  if (!isRecord(value)) throw new TypeError("Expected server RPC envelope");
+  if (!isObject(value)) {
+    throw new TypeError("Expected server RPC envelope");
+  }
   switch (value._tag) {
     case "Exit": {
       const requestId = value.requestId;
       const exit = value.exit;
-      if (!isRequestId(requestId) || !isRecord(exit)) throw new TypeError("Invalid Exit envelope");
+      if (!isRequestId(requestId) || !isObject(exit)) {
+        throw new TypeError("Invalid Exit envelope");
+      }
       if (exit._tag === "Success") {
-        if (!("value" in exit)) throw new TypeError("Invalid Exit Success");
+        if (!("value" in exit)) {
+          throw new TypeError("Invalid Exit Success");
+        }
         return { _tag: "Exit", requestId, exit: { _tag: "Success", value: exit.value } };
       }
       if (exit._tag === "Failure") {
@@ -315,35 +369,41 @@ const decodeServerEnvelope = (value: unknown): FromServerEncoded | PartAck | Ans
           _tag: "Exit",
           requestId,
           exit: { _tag: "Failure", cause: decodeCauses(exit.cause) },
-        } as FromServerEncoded;
+        };
       }
       throw new TypeError("Invalid Exit tag");
     }
     case "Chunk": {
       const requestId = value.requestId;
       const values = value.values;
-      if (!isRequestId(requestId) || !Array.isArray(values) || values.length === 0)
+      if (!isRequestId(requestId) || !Array.isArray(values) || !isNonEmpty(values)) {
         throw new TypeError("Invalid Chunk envelope");
+      }
       return {
         _tag: "Chunk",
         requestId,
-        values: values as [unknown, ...unknown[]],
+        values,
       };
     }
     case "PartAck": {
-      if (!isRequestId(value.requestId)) throw new TypeError("Invalid PartAck envelope");
+      if (!isRequestId(value.requestId)) {
+        throw new TypeError("Invalid PartAck envelope");
+      }
       return { _tag: "PartAck", requestId: value.requestId };
     }
     case "AnswerPart": {
       const requestId = value.requestId;
       const bytes = value.bytes;
       const final = value.final;
-      if (!isRequestId(requestId) || !isBytes(bytes) || typeof final !== "boolean")
+      if (!isRequestId(requestId) || !isBytes(bytes) || typeof final !== "boolean") {
         throw new TypeError("Invalid AnswerPart envelope");
+      }
       return { _tag: "AnswerPart", requestId, bytes: here(bytes), final };
     }
     case "Defect": {
-      if (!("defect" in value)) throw new TypeError("Invalid Defect envelope");
+      if (!("defect" in value)) {
+        throw new TypeError("Invalid Defect envelope");
+      }
       return { _tag: "Defect", defect: value.defect };
     }
     case "Pong":
@@ -378,12 +438,16 @@ export function encode(
   headroom = 0,
 ): Wire {
   if (encoding === "binary") {
-    const bytes = BinaryWire.encodeBinaryIfFits(message, limit, headroom);
-    if (bytes === undefined) throw limitError(limit);
+    const bytes = encodeBinaryIfFits(message, limit, headroom);
+    if (bytes === undefined) {
+      throw limitError(limit);
+    }
     return bytes;
   }
   const json = JSON.stringify(message);
-  if (json === undefined || exceedsByteLimit(json, limit)) throw limitError(limit);
+  if (json === undefined || exceedsByteLimit(json, limit)) {
+    throw limitError(limit);
+  }
   return json;
 }
 
@@ -409,25 +473,35 @@ const scalarJsonBound = (value: unknown): number => {
 // A single stringify is faster for small, flat records. Bound that attempt to two
 // frames even with worst-case escaping. Inspect descriptors so a retry can never
 // repeat an accessor or a nested value's custom serializer.
-const canTryWholeJson = (values: readonly unknown[], overhead: number): boolean => {
+const canTryWholeJson = (values: ReadonlyArray<unknown>, overhead: number): boolean => {
   let budget = 2 * maxMessageBytes - overhead;
   for (let index = 0; index < values.length; index++) {
     const entry = Object.getOwnPropertyDescriptor(values, index);
-    if (!entry || !("value" in entry)) return false;
+    if (!entry || !("value" in entry)) {
+      return false;
+    }
     const value: unknown = entry.value;
     if (value !== null && typeof value === "object") {
-      if ("toJSON" in value || Object.getPrototypeOf(value) !== Object.prototype) return false;
+      if ("toJSON" in value || Object.getPrototypeOf(value) !== Object.prototype) {
+        return false;
+      }
       budget -= 3; // Braces and a comma.
       for (const key in value) {
         const field = Object.getOwnPropertyDescriptor(value, key);
-        if (!field || !("value" in field)) return false;
+        if (!field || !("value" in field)) {
+          return false;
+        }
         budget -= 4 + 6 * key.length + scalarJsonBound(field.value);
-        if (budget < 0) return false;
+        if (budget < 0) {
+          return false;
+        }
       }
     } else {
       budget -= 1 + scalarJsonBound(value);
     }
-    if (budget < 0) return false;
+    if (budget < 0) {
+      return false;
+    }
   }
   return true;
 };
@@ -461,32 +535,30 @@ export function* encodeChunks(
   readonly final: boolean;
 }> {
   const count = chunk.values.length;
-  if (count === 0) throw new TypeError("An RPC chunk must contain a value");
+  if (count === 0) {
+    throw new TypeError("An RPC chunk must contain a value");
+  }
   if (count === 1) {
     yield { message: encode(chunk, encoding), final: true };
     return;
   }
   if (encoding === "binary") {
-    const whole = BinaryWire.encodeBinaryIfFits(chunk, maxMessageBytes);
+    const whole = encodeBinaryIfFits(chunk, maxMessageBytes);
     if (whole !== undefined) {
       yield { message: whole, final: true };
       return;
     }
     const keys = Object.keys(chunk);
-    const prefix = BinaryWire.encodeBinary({ ...chunk, values: [] });
-    if (keys[keys.length - 1] === "values" && prefix[prefix.byteLength - 1] === 0x90) {
+    const prefix = encodeBinary({ ...chunk, values: [] });
+    if (keys.at(-1) === "values" && prefix[prefix.byteLength - 1] === 0x90) {
       const header = prefix.subarray(0, -1);
       let index = 0;
       let pending: Uint8Array | undefined;
       do {
-        const frame = BinaryWire.packChunkFrame(
-          header,
-          chunk.values,
-          index,
-          maxMessageBytes,
-          pending,
-        );
-        if (frame === undefined) throw limitError(maxMessageBytes);
+        const frame = packChunkFrame(header, chunk.values, index, maxMessageBytes, pending);
+        if (frame === undefined) {
+          throw limitError(maxMessageBytes);
+        }
         index = frame.nextIndex;
         pending = frame.pending;
         yield { message: frame.message, final: pending === undefined };
@@ -494,17 +566,19 @@ export function* encodeChunks(
       return;
     }
     const overhead = prefix.byteLength - 1;
-    let values: unknown[] = [];
+    let values: Array<unknown> = [];
     let bytes = 0;
     for (const value of chunk.values) {
-      const size = BinaryWire.sizeOfBinary(value);
-      const header = BinaryWire.arrayHeaderBytes(values.length + 1);
+      const size = sizeOfBinary(value);
+      const header = arrayHeaderBytes(values.length + 1);
       if (values.length > 0 && overhead + header + bytes + size > maxMessageBytes) {
         yield { message: encode({ ...chunk, values }, encoding), final: false };
         values = [];
         bytes = 0;
       }
-      if (overhead + 1 + size > maxMessageBytes) throw limitError(maxMessageBytes);
+      if (overhead + 1 + size > maxMessageBytes) {
+        throw limitError(maxMessageBytes);
+      }
       values.push(value);
       bytes += size;
     }
@@ -520,7 +594,7 @@ export function* encodeChunks(
       return;
     }
   }
-  let values: string[] = [];
+  let values: Array<string> = [];
   let bytes = overhead;
   for (let index = 0; index < count; index++) {
     const value = chunk.values[index];
@@ -533,7 +607,9 @@ export function* encodeChunks(
       json = JSON.stringify(value) ?? "null";
     }
     const size = sizeOf(json);
-    if (overhead + size > maxMessageBytes) throw limitError(maxMessageBytes);
+    if (overhead + size > maxMessageBytes) {
+      throw limitError(maxMessageBytes);
+    }
     if (bytes + size + (values.length === 0 ? 0 : 1) > maxMessageBytes) {
       yield { message: `${prefix}${values.join(",")}]}`, final: false };
       values = [];
@@ -570,10 +646,12 @@ export function* answerParts(
     let message: Wire;
     try {
       message = encode(part, encoding);
-    } catch (cause) {
+    } catch (error) {
       const narrowed =
-        cause instanceof SewedError && cause.code === "Limit" ? narrower(slice) : undefined;
-      if (narrowed === undefined) throw cause;
+        error instanceof SewedError && error.code === "Limit" ? narrower(slice) : undefined;
+      if (narrowed === undefined) {
+        throw error;
+      }
       slice = narrowed;
       continue;
     }
@@ -584,22 +662,25 @@ export function* answerParts(
 
 // `limit` is the envelope limit for every packet but an assembled bulk request, which the owner
 // decodes with the operation's declared bound in its place.
-const parse = (message: unknown, encoding?: Encoding, limit: number = maxMessageBytes): unknown => {
+const packetOf = (message: unknown, encoding?: Encoding, limit: number = maxMessageBytes): Wire => {
   if (encoding !== "json" && isBytes(message)) {
-    if (message.byteLength > limit) throw limitError(limit);
+    if (message.byteLength > limit) {
+      throw limitError(limit);
+    }
     // The one place a whole packet enters the unpacker, and the only one that can be handed bytes
     // another realm made: a port hands over what its own realm deserialized.
-    return BinaryWire.decodeBinary(here(message));
+    return here(message);
   }
-  if (encoding === "binary")
+  if (encoding === "binary") {
     throw new SewedError({ code: "Protocol", message: "Expected a binary RPC message" });
+  }
   if (typeof message !== "string") {
     throw new SewedError({ code: "Protocol", message: "Expected a JSON RPC message" });
   }
   if (exceedsByteLimit(message, limit)) {
     throw new SewedError({ code: "Limit", message: "RPC message exceeds the byte limit" });
   }
-  return JSON.parse(message);
+  return message;
 };
 
 /**
@@ -609,6 +690,10 @@ const parse = (message: unknown, encoding?: Encoding, limit: number = maxMessage
  */
 export class Undecodable extends TypeError {
   readonly requestId: string | number | undefined;
+  readonly #undecodable = true;
+  static is(error: unknown): error is Undecodable {
+    return typeof error === "object" && error !== null && #undecodable in error;
+  }
   constructor(requestId: string | number | undefined, cause: unknown) {
     super(cause instanceof Error ? cause.message : "Undecodable RPC message", { cause });
     this.requestId = requestId;
@@ -616,7 +701,9 @@ export class Undecodable extends TypeError {
 }
 
 const idIn = (value: unknown, field: "id" | "requestId"): string | number | undefined => {
-  if (!isRecord(value)) return undefined;
+  if (!isObject(value)) {
+    return undefined;
+  }
   const id = value[field];
   return typeof id === "string" || typeof id === "number" ? id : undefined;
 };
@@ -635,15 +722,18 @@ const decodeEnvelope = <A>(
 ): A => {
   let value: unknown;
   try {
-    value = parse(message, encoding, limit);
-  } catch (cause) {
-    if (cause instanceof BinaryWire.Noncanonical) throw new Undecodable(named(cause.parsed), cause);
-    throw cause;
+    const packet = packetOf(message, encoding, limit);
+    value = typeof packet === "string" ? JSON.parse(packet) : decodeBinary(packet);
+  } catch (error) {
+    if (Noncanonical.is(error)) {
+      throw new Undecodable(named(error.parsed), error);
+    }
+    throw error;
   }
   try {
     return decode(value);
-  } catch (cause) {
-    throw new Undecodable(named(value), cause);
+  } catch (error) {
+    throw new Undecodable(named(value), error);
   }
 };
 
@@ -654,9 +744,9 @@ const decodeEnvelope = <A>(
  * assembly on both ends. The assembled whole is its own request's failure, where it is decoded.
  */
 const requestNamed = (value: unknown) =>
-  isRecord(value) && value._tag === "Request" ? idIn(value, "id") : undefined;
+  isObject(value) && value._tag === "Request" ? idIn(value, "id") : undefined;
 const answerNamed = (value: unknown) =>
-  isRecord(value) && (value._tag === "Exit" || value._tag === "Chunk")
+  isObject(value) && (value._tag === "Exit" || value._tag === "Chunk")
     ? idIn(value, "requestId")
     : undefined;
 
@@ -673,10 +763,7 @@ export const decodeServer = (
 ): FromServerEncoded | PartAck | AnswerPart =>
   // RPC JSON codecs encode undefined cause fields as null. RpcMessage's hole types
   // describe pre-codec values; RpcClient decodes those holes with the method schema.
-  decodeEnvelope(message, encoding, limit, answerNamed, decodeServerEnvelope) as
-    | FromServerEncoded
-    | PartAck
-    | AnswerPart;
+  decodeEnvelope(message, encoding, limit, answerNamed, decodeServerEnvelope);
 
 /**
  * What a relay asks of a packet before forwarding it: that it decodes, or that it names the
@@ -685,12 +772,14 @@ export const decodeServer = (
  * one. A packet that names nothing throws, and the relay closes as it always has.
  */
 export const relayable =
-  (decode: (message: unknown) => unknown) =>
+  (decode: (message: unknown) => void) =>
   (message: unknown): void => {
     try {
       decode(message);
     } catch (error) {
-      if (error instanceof Undecodable && error.requestId !== undefined) return;
+      if (Undecodable.is(error) && error.requestId !== undefined) {
+        return;
+      }
       throw error;
     }
   };
@@ -740,13 +829,13 @@ export const failExit = (
           message,
           reason,
           ...(cause === undefined
-            ? {}
+            ? null
             : {
                 cause: {
                   _tag: "SewedError",
                   code: cause.code,
                   message: cause.message,
-                  ...(cause.reason === undefined ? {} : { reason: cause.reason }),
+                  ...(cause.reason === undefined ? null : { reason: cause.reason }),
                 },
               }),
         },
@@ -760,27 +849,34 @@ export const failExit = (
 export const pair = (): readonly [Connection, Connection] => {
   type Receiver = { receive: (message: unknown) => void; close: (reason: SewedError) => void };
   const receivers = new Map<number, Receiver>();
-  const pending = new Map<number, Wire[]>([
+  const pending = new Map<number, Array<Wire>>([
     [0, []],
     [1, []],
   ]);
   let closed = false;
   const close = () => {
-    if (closed) return;
+    if (closed) {
+      return;
+    }
     closed = true;
     const reason = new SewedError({ code: "Closed", message: "Owner connection closed" });
-    for (const receiver of receivers.values()) receiver.close(reason);
+    for (const receiver of receivers.values()) {
+      receiver.close(reason);
+    }
     receivers.clear();
     pending.clear();
   };
   const endpoint = (side: number): Connection => ({
     send(message) {
-      if (closed) throw new SewedError({ code: "Closed", message: "Owner connection closed" });
+      if (closed) {
+        throw new SewedError({ code: "Closed", message: "Owner connection closed" });
+      }
       const receiver = receivers.get(1 - side);
-      if (receiver) receiver.receive(message);
-      else {
-        const queue = pending.get(1 - side)!;
-        if (queue.length >= maxPendingMessages) {
+      if (receiver) {
+        receiver.receive(message);
+      } else {
+        const queue = pending.get(1 - side);
+        if (queue === undefined || queue.length >= maxPendingMessages) {
           close();
           throw new SewedError({ code: "Limit", message: "Connection queue is full" });
         }
@@ -788,10 +884,13 @@ export const pair = (): readonly [Connection, Connection] => {
       }
     },
     subscribe(receive, onClose) {
-      if (closed) onClose(new SewedError({ code: "Closed", message: "Owner connection closed" }));
-      else {
+      if (closed) {
+        onClose(new SewedError({ code: "Closed", message: "Owner connection closed" }));
+      } else {
         receivers.set(side, { receive, close: onClose });
-        for (const message of pending.get(side)!) receive(message);
+        for (const message of pending.get(side) ?? []) {
+          receive(message);
+        }
         pending.set(side, []);
       }
       return () => {

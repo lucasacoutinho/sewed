@@ -5,7 +5,7 @@ import { generateInstanceId } from "../InstanceId.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { Bounds as BoundsSchema } from "./Geometry.ts";
-import * as Observation from "./Observation.ts";
+import { fromEmitter } from "./Observation.ts";
 import { protocolError } from "./ProtocolError.ts";
 import { nativeError } from "./NativeOperation.ts";
 
@@ -75,14 +75,16 @@ const limitError = (message: string) => new SewedError({ code: "Limit", message 
 
 const stateOf = (handle: Attachable): State => {
   const state = states.get(handle);
-  if (state === undefined) throw protocolError("View was not created by Sewed");
+  if (state === undefined) {
+    throw protocolError("View was not created by Sewed");
+  }
   return state;
 };
 const attachmentBounds = (bounds: Bounds): Bounds => {
   try {
     return decodeBounds(bounds);
-  } catch (cause) {
-    throw protocolError("Invalid view bounds", cause);
+  } catch (error) {
+    throw protocolError("Invalid view bounds", error);
   }
 };
 const decodeBlurRadius = Schema.decodeUnknownSync(
@@ -91,16 +93,16 @@ const decodeBlurRadius = Schema.decodeUnknownSync(
 const decodeBlur = (radius: number): number => {
   try {
     return decodeBlurRadius(radius);
-  } catch (cause) {
-    throw protocolError("Invalid blur radius", cause);
+  } catch (error) {
+    throw protocolError("Invalid blur radius", error);
   }
 };
 
 const attachmentVisible = (visible: boolean): boolean => {
   try {
     return decodeVisible(visible);
-  } catch (cause) {
-    throw protocolError("Invalid view visibility", cause);
+  } catch (error) {
+    throw protocolError("Invalid view visibility", error);
   }
 };
 
@@ -113,8 +115,9 @@ const operation = <A>(
     MainContext,
     Effect.try({
       try: () => {
-        if (state.phase !== "Open" || state.isDestroyed() || !isCurrent())
+        if (state.phase !== "Open" || state.isDestroyed() || !isCurrent()) {
           throw closedError("View attachment is closed");
+        }
         return run();
       },
       catch: (cause) =>
@@ -150,25 +153,32 @@ const attachNative = (
       catch: (cause) =>
         cause instanceof SewedError ? cause : protocolError("Invalid view visibility", cause),
     });
-    if (state.phase !== "Open" || state.isDestroyed()) return yield* closedError("View is closed");
-    if (state.attachment !== undefined)
+    if (state.phase !== "Open" || state.isDestroyed()) {
+      return yield* closedError("View is closed");
+    }
+    if (state.attachment !== undefined) {
       return yield* protocolError("View is already attached to a parent");
-    if (parentState() !== "open") return yield* closedError("Parent is closed");
+    }
+    if (parentState() !== "open") {
+      return yield* closedError("Parent is closed");
+    }
 
     let detached = false;
     const detachNative = () => {
-      if (detached) return;
+      if (detached) {
+        return;
+      }
       detached = true;
-      let failure: unknown;
       try {
-        if (parentState() !== "destroyed") parentView.removeChildView(state.native);
-      } catch (cause) {
-        failure = cause;
+        if (parentState() !== "destroyed") {
+          parentView.removeChildView(state.native);
+        }
       } finally {
-        if (state.attachment?.detachNative === detachNative) state.attachment = undefined;
+        if (state.attachment?.detachNative === detachNative) {
+          state.attachment = undefined;
+        }
         onDetached();
       }
-      if (failure !== undefined) throw failure;
     };
     const isCurrent = () =>
       !detached && parentState() === "open" && state.attachment?.detachNative === detachNative;
@@ -185,7 +195,7 @@ const attachNative = (
         operation(state, isCurrent, () => {
           state.native.setVisible(attachmentVisible(value));
         }),
-      boundsChanges: Observation.fromEmitter<Bounds>("View bounds", () => state.native, [
+      boundsChanges: fromEmitter<Bounds>("View bounds", () => state.native, [
         ["bounds-changed", (): Bounds => ({ ...state.native.getBounds() })],
       ]),
       setBackgroundBlur: (radius) =>
@@ -211,14 +221,14 @@ const attachNative = (
       parentView.addChildView(state.native);
       state.native.setBounds(nextBounds);
       state.native.setVisible(nextVisible);
-    } catch (cause) {
+    } catch (error) {
       // @effect-diagnostics-next-line tryCatchInEffectGen:off
       try {
         detachNative();
       } catch {
         // The failed native operation is the primary error; the wrapper state is cleared above.
       }
-      return yield* nativeError("Could not attach view", cause);
+      return yield* nativeError("Could not attach view", error);
     }
     state.attachment = record;
     return record;
@@ -242,13 +252,19 @@ export const makeParent = (parent: {
   const attachments = new Set<Active>();
   const closeAll = Effect.gen(function* () {
     let failure: Cause.Cause<never> = Cause.empty;
-    for (const attachment of [...attachments]) {
+    // Closing a view detaches it, which removes it from the set.
+    const open = [...attachments];
+    for (const attachment of open) {
       const result = yield* Effect.exit(
         Effect.ensuring(attachment.native.closeView(), Scope.close(attachment.scope, Exit.void)),
       );
-      if (result._tag === "Failure") failure = Cause.combine(failure, result.cause);
+      if (result._tag === "Failure") {
+        failure = Cause.combine(failure, result.cause);
+      }
     }
-    if (failure.reasons.length > 0) return yield* Effect.failCause(failure);
+    if (failure.reasons.length > 0) {
+      return yield* Effect.failCause(failure);
+    }
   });
   const attach = (
     view: Attachable,
@@ -261,12 +277,14 @@ export const makeParent = (parent: {
         try: () => decodeAttachOptions(options),
         catch: (cause) => protocolError("Invalid view attachment", cause),
       });
-      if (parent.state() !== "open") return yield* closedError("Parent is closed");
+      if (parent.state() !== "open") {
+        return yield* closedError("Parent is closed");
+      }
       const attachmentScope = yield* Scope.fork(caller);
       return yield* Effect.gen(function* () {
         // Native callbacks run their Effects with the services this program was given.
         const surrounding = yield* Effect.context<never>();
-        let attached: Active | undefined;
+        const own: { attached?: Active } = {};
         let attachmentScopeClosing = false;
         const native = yield* attachNative(
           view,
@@ -275,14 +293,16 @@ export const makeParent = (parent: {
           settings.bounds,
           settings.visible ?? true,
           () => {
-            if (attached !== undefined) {
-              attachments.delete(attached);
-              if (!attachmentScopeClosing)
+            if (own.attached !== undefined) {
+              attachments.delete(own.attached);
+              if (!attachmentScopeClosing) {
                 Effect.runForkWith(surrounding)(Scope.close(attachmentScope, Exit.void));
+              }
             }
           },
         );
-        attached = { native, scope: attachmentScope };
+        const attached: Active = { native, scope: attachmentScope };
+        own.attached = attached;
         attachments.add(attached);
         yield* Scope.addFinalizer(
           attachmentScope,
@@ -338,20 +358,24 @@ export const contentsLifecycle = (
     };
     let closing: Promise<void> | undefined;
     const closeNative = (): Promise<void> => {
-      if (closing) return closing;
-      if (contents.isDestroyed()) return Promise.resolve();
+      if (closing) {
+        return closing;
+      }
+      if (contents.isDestroyed()) {
+        return Promise.resolve();
+      }
       closing = new Promise<void>((resolve, reject) => {
         const done = () => resolve();
         contents.once("destroyed", done);
         try {
           contents.close();
-        } catch (cause) {
+        } catch (error) {
           contents.off("destroyed", done);
-          reject(cause);
+          reject(error);
         }
-      }).catch((cause) => {
+      }).catch((error: unknown) => {
         closing = undefined;
-        throw cause;
+        throw error;
       });
       return closing;
     };
@@ -359,20 +383,28 @@ export const contentsLifecycle = (
 
     const onDestroyed = () => {
       const previous = state.phase;
-      if (previous === "Closed") return;
+      if (previous === "Closed") {
+        return;
+      }
       state.phase = "Closed";
       detachOnClose(state);
       Deferred.doneUnsafe(closed, Effect.void);
-      if (previous === "Open") Effect.runForkWith(surrounding)(Scope.close(lifetime, Exit.void));
+      if (previous === "Open") {
+        Effect.runForkWith(surrounding)(Scope.close(lifetime, Exit.void));
+      }
     };
     const observe = Effect.gen(function* () {
       contents.once("destroyed", onDestroyed);
       yield* Scope.addFinalizer(
         lifetime,
         Effect.sync(() => {
-          if (state.phase === "Open") state.phase = "Closing";
+          if (state.phase === "Open") {
+            state.phase = "Closing";
+          }
           detachOnClose(state);
-          if (contents.isDestroyed()) contents.off("destroyed", onDestroyed);
+          if (contents.isDestroyed()) {
+            contents.off("destroyed", onDestroyed);
+          }
         }),
       );
     });
@@ -422,7 +454,9 @@ export const lifecycle = <N extends NativeView>(native: N, isDestroyed: () => bo
         MainContext,
         Effect.try({
           try: () => {
-            if (state.phase !== "Open") throw closedError("View is closed");
+            if (state.phase !== "Open") {
+              throw closedError("View is closed");
+            }
             return run();
           },
           catch: (cause) =>
@@ -489,10 +523,15 @@ export const fromNative = (
     });
     yield* Effect.try({
       try: () => {
-        if (settings.backgroundColor !== undefined)
+        if (settings.backgroundColor !== undefined) {
           native.setBackgroundColor(settings.backgroundColor);
-        if (settings.borderRadius !== undefined) native.setBorderRadius(settings.borderRadius);
-        if (settings.visible !== undefined) native.setVisible(settings.visible);
+        }
+        if (settings.borderRadius !== undefined) {
+          native.setBorderRadius(settings.borderRadius);
+        }
+        if (settings.visible !== undefined) {
+          native.setVisible(settings.visible);
+        }
       },
       catch: (cause) => nativeError("Could not apply view options", cause),
     });
@@ -558,24 +597,37 @@ export const makeRoot = (window: {
         Effect.acquireRelease(
           Effect.try({
             try: () => {
-              if (window.state() !== "open") throw closedError("Window is closed");
+              if (window.state() !== "open") {
+                throw closedError("Window is closed");
+              }
               const state = states.get(view);
-              if (state === undefined || !containers.has(view))
+              if (state === undefined || !containers.has(view)) {
                 throw protocolError("A window's content view must be a Sewed container view");
-              if (state.phase !== "Open") throw closedError("View is closed");
-              if (state.attachment !== undefined)
+              }
+              if (state.phase !== "Open") {
+                throw closedError("View is closed");
+              }
+              if (state.attachment !== undefined) {
                 throw protocolError("View is already attached to a parent");
-              if (held !== undefined)
+              }
+              if (held !== undefined) {
                 throw limitError("The window's content view is already replaced");
+              }
               const previous = window.get();
               window.set(state.native);
               let left = false;
               const detachNative = () => {
-                if (left) return;
+                if (left) {
+                  return;
+                }
                 left = true;
                 held = undefined;
-                if (state.attachment?.detachNative === detachNative) state.attachment = undefined;
-                if (window.state() !== "destroyed") window.set(previous);
+                if (state.attachment?.detachNative === detachNative) {
+                  state.attachment = undefined;
+                }
+                if (window.state() !== "destroyed") {
+                  window.set(previous);
+                }
               };
               state.attachment = { detachNative };
               held = view.id;

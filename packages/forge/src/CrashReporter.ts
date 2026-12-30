@@ -3,7 +3,8 @@ import { mkdirSync } from "node:fs";
 import { Effect, Schema } from "effect";
 import { Declaration as SewedDeclaration } from "@sewed/core/main";
 import { MainContext, SewedError } from "@sewed/core";
-import { Declaration, Key, type Parameters, type Report, Value } from "./CrashReporterSchema.ts";
+import { Declaration, Key, Value } from "./CrashReporterSchema.ts";
+import type { Parameters, Report } from "./CrashReporterSchema.ts";
 
 export { Declaration, Key, Options, Parameters, Report, Value } from "./CrashReporterSchema.ts";
 
@@ -24,18 +25,18 @@ export const declare = (options: Declaration): SewedDeclaration.Declaration =>
     if (directory !== undefined) {
       try {
         mkdirSync(directory, { recursive: true });
-      } catch (cause) {
+      } catch (error) {
         throw new Error(`Could not create the crash reporter directory at "${directory}"`, {
-          cause,
+          cause: error,
         });
       }
       app.setPath("crashDumps", directory);
     }
     crashReporter.start({
       ...rest,
-      ...(submitUrl === undefined ? {} : { submitURL: submitUrl }),
-      ...(extra === undefined ? {} : { extra: { ...extra } }),
-      ...(globalExtra === undefined ? {} : { globalExtra: { ...globalExtra } }),
+      ...(submitUrl === undefined ? null : { submitURL: submitUrl }),
+      ...(extra === undefined ? null : { extra: { ...extra } }),
+      ...(globalExtra === undefined ? null : { globalExtra: { ...globalExtra } }),
     });
   });
 
@@ -66,9 +67,12 @@ export const lastReport: Effect.Effect<Report | null, SewedError, MainContext> =
     return report === null ? null : project(report);
   },
 );
-export const uploadedReports: Effect.Effect<readonly Report[], SewedError, MainContext> = operation(
-  "Could not read uploaded crash reports",
-  () => crashReporter.getUploadedReports().map(project),
+export const uploadedReports: Effect.Effect<
+  ReadonlyArray<Report>,
+  SewedError,
+  MainContext
+> = operation("Could not read uploaded crash reports", () =>
+  crashReporter.getUploadedReports().map(project),
 );
 export const uploadToServer: Effect.Effect<boolean, SewedError, MainContext> = operation(
   "Could not read the upload setting",

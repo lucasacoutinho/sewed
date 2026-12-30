@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import * as Capability from "./Capability.ts";
+import { define as capabilityDefine } from "./Capability.ts";
 import { SewedError } from "./SewedError.ts";
 
 const Text = Schema.String.check(Schema.isMinLength(1));
@@ -79,4 +79,4 @@ export const protocol = RpcGroup.make(
  * it, `Capability.client` reaches it from a document, and `Testing.Notification.memory` stands in
  * for tests. The surface carries no policy; the options are checked on every call.
  */
-export const capability = Capability.define("notification", protocol);
+export const capability = capabilityDefine("notification", protocol);

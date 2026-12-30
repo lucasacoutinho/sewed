@@ -1,60 +1,126 @@
 import { Effect, Layer, Stream } from "effect";
 import type { Scope } from "effect";
 import type { Rpc } from "effect/rpc";
-import type * as Application from "./Application.ts";
+import type { PathName, WindowEntry } from "./Application.ts";
 import type { Bound, Complete, Declaration } from "./Binding.ts";
-import * as CapabilityBase from "./Capability.ts";
-import * as ClipboardSchema from "./Clipboard.ts";
-import * as CookieSchema from "./Cookie.ts";
-import type * as Decision from "./Decision.ts";
-import type * as DialogSchema from "./Dialog.ts";
-import type * as GlobalShortcutSchema from "./GlobalShortcut.ts";
-import type * as Launch from "./Launch.ts";
-import type * as MenuSchema from "./Menu.ts";
-import * as NativeThemeSchema from "./NativeTheme.ts";
-import * as NotificationSchema from "./Notification.ts";
-import * as Renderer from "./Renderer.ts";
+import { fromHandlers } from "./Capability.ts";
+import {
+  Content as ClipboardSchemaContent,
+  Format as ClipboardSchemaFormat,
+  Policy as ClipboardSchemaPolicy,
+  capability as clipboardSchemaCapability,
+  protocol as clipboardSchemaProtocol,
+} from "./Clipboard.ts";
+import {
+  Change as CookieSchemaChange,
+  Cookie as CookieSchemaCookie,
+  Details as CookieSchemaDetails,
+  Filter as CookieSchemaFilter,
+  Policy as CookieSchemaPolicy,
+  SameSite as CookieSchemaSameSite,
+  capability as cookieSchemaCapability,
+  protocol as cookieSchemaProtocol,
+} from "./Cookie.ts";
+import type { Decidable, Composition, DeciderFor } from "./Decision.ts";
+import type {
+  OpenOptions,
+  OpenResult as DialogSchemaOpenResult,
+  SaveOptions,
+  SaveResult,
+  MessageOptions,
+  MessageResult,
+} from "./Dialog.ts";
+import type { Accelerator } from "./GlobalShortcut.ts";
+import type { Request } from "./Launch.ts";
+import type { ApplicationOptions, DockOptions } from "./Menu.ts";
+import {
+  Source as NativeThemeSchemaSource,
+  State as NativeThemeSchemaState,
+  capability as nativeThemeSchemaCapability,
+  protocol as nativeThemeSchemaProtocol,
+} from "./NativeTheme.ts";
+import type { Options as NativeThemeSchemaOptions } from "./NativeTheme.ts";
+import {
+  Action as NotificationSchemaAction,
+  Event as NotificationSchemaEvent,
+  Options as NotificationSchemaOptions,
+  Timeout as NotificationSchemaTimeout,
+  Urgency as NotificationSchemaUrgency,
+  capability as notificationSchemaCapability,
+  protocol as notificationSchemaProtocol,
+} from "./Notification.ts";
+import { entry as rendererEntry } from "./Renderer.ts";
+import type { Entry } from "./Renderer.ts";
 import type { MainContext } from "./RuntimeContext.ts";
-import type * as ScreenSchema from "./Screen.ts";
+import type { Display, Point, Change as ScreenSchemaChange } from "./Screen.ts";
 import type { Partition } from "./SessionPartition.ts";
 import type { SewedError } from "./SewedError.ts";
-import * as ShellSchema from "./Shell.ts";
-import type * as TraySchema from "./Tray.ts";
-import * as UpdaterSchema from "./Updater.ts";
-import * as UtilityBase from "./Utility.ts";
-import * as ClipboardPolicy from "./internal/ClipboardPolicy.ts";
-import * as CookiePolicy from "./internal/CookiePolicy.ts";
-import * as NativeThemePolicy from "./internal/NativeThemePolicy.ts";
-import * as NotificationPolicy from "./internal/NotificationPolicy.ts";
-import * as ShellPolicy from "./internal/ShellPolicy.ts";
-import * as UpdaterRuntime from "./internal/UpdaterRuntime.ts";
-import * as WindowControlsCore from "./internal/WindowControls.ts";
-import * as CapabilityServe from "./internal/CapabilityServe.ts";
-import * as WorkerHost from "./WorkerHost.ts";
-import { host } from "./Host.ts";
 import {
-  DesktopHost,
-  type Activation,
-  type DesktopContext,
-  type DesktopDriver,
-  type DialogOperations,
-  type DockOperations,
-  type DownloadEvent,
-  type HostKind,
-  type MenuHandle,
-  type NativeThemeOperations,
-  type SessionHandle,
-  type TitleBarOverlayOptions,
-  type TrayHandle,
-  type UpdaterHandle,
-  type UtilityHandle,
-  type WebContentsHandle,
-  type WindowHandle,
-  type WindowOptions,
+  Grants as ShellSchemaGrants,
+  OpenResult as ShellSchemaOpenResult,
+  Policy as ShellSchemaPolicy,
+  capability as shellSchemaCapability,
+  protocol as shellSchemaProtocol,
+} from "./Shell.ts";
+import type { Options as ShellSchemaOptions } from "./Shell.ts";
+import type { Options as TraySchemaOptions } from "./Tray.ts";
+import {
+  Status as UpdaterSchemaStatus,
+  State as UpdaterSchemaState,
+  GithubFeed as UpdaterSchemaGithubFeed,
+  GenericFeed as UpdaterSchemaGenericFeed,
+  HostFeed as UpdaterSchemaHostFeed,
+  Feed as UpdaterSchemaFeed,
+  capability as updaterSchemaCapability,
+  protocol as updaterSchemaProtocol,
+  githubReleaseBaseUrl as updaterSchemaGithubReleaseBaseUrl,
+  electronUpdateFeedUrl as updaterSchemaElectronUpdateFeedUrl,
+} from "./Updater.ts";
+import type { Options as UpdaterSchemaOptions } from "./Updater.ts";
+import { entry as utilityBaseEntry } from "./Utility.ts";
+import type { Entry as UtilityBaseEntry } from "./Utility.ts";
+import { operations as clipboardPolicyOperations } from "./internal/ClipboardPolicy.ts";
+import { operations as cookiePolicyOperations } from "./internal/CookiePolicy.ts";
+import { operations as nativeThemePolicyOperations } from "./internal/NativeThemePolicy.ts";
+import { operations as notificationPolicyOperations } from "./internal/NotificationPolicy.ts";
+import { operations as shellPolicyOperations } from "./internal/ShellPolicy.ts";
+import { updaterNativeLayer } from "./internal/UpdaterRuntime.ts";
+import {
+  AlwaysOnTopLevel as WindowControlsCoreAlwaysOnTopLevel,
+  Bounds as WindowControlsCoreBounds,
+  BoundsUpdate as WindowControlsCoreBoundsUpdate,
+  Opacity as WindowControlsCoreOpacity,
+  Progress as WindowControlsCoreProgress,
+  ProgressMode as WindowControlsCoreProgressMode,
+  State as WindowControlsCoreState,
+  capability as windowControlsCoreCapability,
+  protocol as windowControlsCoreProtocol,
+  native as windowControlsCoreNative,
+} from "./internal/WindowControls.ts";
+import { host } from "./Host.ts";
+import { DesktopHost } from "./DesktopHost.ts";
+import type {
+  Activation,
+  DesktopContext,
+  DesktopDriver,
+  DialogOperations,
+  DockOperations,
+  DownloadEvent,
+  HostKind,
+  MenuHandle,
+  NativeThemeOperations,
+  SessionHandle,
+  TitleBarOverlayOptions,
+  TrayHandle,
+  UpdaterHandle,
+  UtilityHandle,
+  WebContentsHandle,
+  WindowHandle,
+  WindowOptions,
 } from "./DesktopHost.ts";
-import * as DesktopBridge from "./DesktopBridge.ts";
+export * as DesktopBridge from "./DesktopBridge.ts";
 
-export { DesktopHost, DesktopBridge, host };
+export { DesktopHost, host };
 export type {
   Bridge,
   BridgeConnection,
@@ -89,21 +155,21 @@ export type {
 };
 
 function resolveRenderer<Keys extends string = never>(options?: {
-  readonly bindings: readonly Declaration<Keys>[];
-}): Effect.Effect<Renderer.Entry<Keys>, SewedError, DesktopContext>;
+  readonly bindings: ReadonlyArray<Declaration<Keys>>;
+}): Effect.Effect<Entry<Keys>, SewedError, DesktopContext>;
 function resolveRenderer<Keys extends string = never>(
   name: string,
-  options?: { readonly bindings: readonly Declaration<Keys>[] },
-): Effect.Effect<Renderer.Entry<Keys>, SewedError, DesktopContext>;
+  options?: { readonly bindings: ReadonlyArray<Declaration<Keys>> },
+): Effect.Effect<Entry<Keys>, SewedError, DesktopContext>;
 function resolveRenderer<Keys extends string = never>(
-  nameOrOptions?: string | { readonly bindings: readonly Declaration<Keys>[] },
-  maybeOptions?: { readonly bindings: readonly Declaration<Keys>[] },
-): Effect.Effect<Renderer.Entry<Keys>, SewedError, DesktopContext> {
+  nameOrOptions?: string | { readonly bindings: ReadonlyArray<Declaration<Keys>> },
+  maybeOptions?: { readonly bindings: ReadonlyArray<Declaration<Keys>> },
+): Effect.Effect<Entry<Keys>, SewedError, DesktopContext> {
   const name = typeof nameOrOptions === "string" ? nameOrOptions : "main";
   const options = typeof nameOrOptions === "string" ? maybeOptions : nameOrOptions;
   return Effect.flatMap(DesktopHost, (driver) =>
     Effect.map(driver.app.rendererUrl(name), (url) =>
-      Renderer.entry(url, options ?? { bindings: [] }),
+      rendererEntry(url, options ?? { bindings: [] }),
     ),
   );
 }
@@ -112,7 +178,7 @@ function resolveRenderer<Keys extends string = never>(
 export const App = {
   host: Effect.map(DesktopHost, (driver) => driver.host),
   info: Effect.flatMap(DesktopHost, (driver) => driver.app.info),
-  path: (name: Application.PathName): Effect.Effect<string, SewedError, DesktopContext> =>
+  path: (name: PathName): Effect.Effect<string, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.app.path(name)),
   renderer: resolveRenderer,
   asset: (assetPath: string): Effect.Effect<URL, SewedError, DesktopContext> =>
@@ -121,7 +187,7 @@ export const App = {
   exit: (code: number): Effect.Effect<never, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.app.exit(code)),
   menu: (
-    options: MenuSchema.ApplicationOptions,
+    options: ApplicationOptions,
   ): Effect.Effect<MenuHandle, SewedError, DesktopContext | Scope.Scope> =>
     Effect.flatMap(DesktopHost, (driver) => driver.app.menu(options)),
   dock: {
@@ -133,22 +199,19 @@ export const App = {
     show: Effect.flatMap(DesktopHost, (driver) => driver.app.dock.show),
     visible: Effect.flatMap(DesktopHost, (driver) => driver.app.dock.visible),
     menu: (
-      options: MenuSchema.DockOptions,
-    ): Effect.Effect<
-      MenuHandle<MenuSchema.DockOptions>,
-      SewedError,
-      DesktopContext | Scope.Scope
-    > => Effect.flatMap(DesktopHost, (driver) => driver.app.dock.menu(options)),
+      options: DockOptions,
+    ): Effect.Effect<MenuHandle<DockOptions>, SewedError, DesktopContext | Scope.Scope> =>
+      Effect.flatMap(DesktopHost, (driver) => driver.app.dock.menu(options)),
   },
   launches: Stream.unwrap(
     Effect.map(DesktopHost, (driver) => driver.app.launches),
-  ) as Stream.Stream<Launch.Request, SewedError, DesktopContext>,
+  ) as Stream.Stream<Request, SewedError, DesktopContext>,
   activations: Stream.unwrap(
     Effect.map(DesktopHost, (driver) => driver.app.activations),
   ) as Stream.Stream<Activation, SewedError, DesktopContext>,
   decide: <Event, Answer, Timing extends "sync" | "async", R = never>(
-    decidable: Decision.Decidable<Event, Answer, Timing, Decision.Composition, "app">,
-    decider: Decision.DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
+    decidable: Decidable<Event, Answer, Timing, Composition, "app">,
+    decider: DeciderFor<NoInfer<Event>, NoInfer<Answer>, NoInfer<Timing>, R>,
   ): Effect.Effect<void, SewedError, DesktopContext | Scope.Scope | R> =>
     Effect.flatMap(DesktopHost, (driver) => driver.app.decide(decidable, decider)),
   windows: Effect.flatMap(DesktopHost, (driver) => driver.app.windows),
@@ -157,7 +220,7 @@ export const App = {
   focusedWindow: Effect.flatMap(DesktopHost, (driver) => driver.app.focusedWindow),
   windowsCreated: Stream.unwrap(
     Effect.map(DesktopHost, (driver) => driver.app.windowsCreated),
-  ) as Stream.Stream<Application.WindowEntry, SewedError, DesktopContext>,
+  ) as Stream.Stream<WindowEntry, SewedError, DesktopContext>,
   willQuit: Stream.unwrap(
     Effect.map(DesktopHost, (driver) => driver.app.willQuit),
   ) as Stream.Stream<void, SewedError, DesktopContext>,
@@ -173,38 +236,32 @@ export const BrowserWindow = {
 
 /** Portable window-controls capability over any acquired `WindowHandle`. */
 export const WindowControls = {
-  AlwaysOnTopLevel: WindowControlsCore.AlwaysOnTopLevel,
-  Bounds: WindowControlsCore.Bounds,
-  BoundsUpdate: WindowControlsCore.BoundsUpdate,
-  Opacity: WindowControlsCore.Opacity,
-  Progress: WindowControlsCore.Progress,
-  ProgressMode: WindowControlsCore.ProgressMode,
-  State: WindowControlsCore.State,
-  capability: WindowControlsCore.capability,
-  protocol: WindowControlsCore.protocol,
-  native: WindowControlsCore.native,
+  AlwaysOnTopLevel: WindowControlsCoreAlwaysOnTopLevel,
+  Bounds: WindowControlsCoreBounds,
+  BoundsUpdate: WindowControlsCoreBoundsUpdate,
+  Opacity: WindowControlsCoreOpacity,
+  Progress: WindowControlsCoreProgress,
+  ProgressMode: WindowControlsCoreProgressMode,
+  State: WindowControlsCoreState,
+  capability: windowControlsCoreCapability,
+  protocol: windowControlsCoreProtocol,
+  native: windowControlsCoreNative,
 };
 
 /** Portable standalone dialog operations backed by `DesktopHost`. */
 export const Dialog = {
-  open: (
-    options: DialogSchema.OpenOptions,
-  ): Effect.Effect<DialogSchema.OpenResult, SewedError, DesktopContext> =>
+  open: (options: OpenOptions): Effect.Effect<DialogSchemaOpenResult, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.dialog.open(options)),
-  save: (
-    options?: DialogSchema.SaveOptions,
-  ): Effect.Effect<DialogSchema.SaveResult, SewedError, DesktopContext> =>
+  save: (options?: SaveOptions): Effect.Effect<SaveResult, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.dialog.save(options)),
-  message: (
-    options: DialogSchema.MessageOptions,
-  ): Effect.Effect<DialogSchema.MessageResult, SewedError, DesktopContext> =>
+  message: (options: MessageOptions): Effect.Effect<MessageResult, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.dialog.message(options)),
 };
 
 /** Portable system tray operations backed by `DesktopHost`. */
 export const Tray = {
   make: (
-    options: TraySchema.Options,
+    options: TraySchemaOptions,
   ): Effect.Effect<TrayHandle, SewedError, DesktopContext | Scope.Scope> =>
     Effect.flatMap(DesktopHost, (driver) => driver.tray.make(options)),
 };
@@ -212,62 +269,60 @@ export const Tray = {
 /** Portable display and cursor queries backed by `DesktopHost`. */
 export const Screen = {
   primary: Effect.flatMap(DesktopHost, (driver) => driver.screen.primary) as Effect.Effect<
-    ScreenSchema.Display,
+    Display,
     SewedError,
     DesktopContext
   >,
   all: Effect.flatMap(DesktopHost, (driver) => driver.screen.all) as Effect.Effect<
-    readonly ScreenSchema.Display[],
+    ReadonlyArray<Display>,
     SewedError,
     DesktopContext
   >,
   cursor: Effect.flatMap(DesktopHost, (driver) => driver.screen.cursor) as Effect.Effect<
-    ScreenSchema.Point,
+    Point,
     SewedError,
     DesktopContext
   >,
   changes: Stream.unwrap(
     Effect.map(DesktopHost, (driver) => driver.screen.changes),
-  ) as Stream.Stream<ScreenSchema.Change, SewedError, DesktopContext>,
+  ) as Stream.Stream<ScreenSchemaChange, SewedError, DesktopContext>,
 };
 
 /** Portable global shortcut registration backed by `DesktopHost`. */
 export const GlobalShortcut = {
   register: (
-    accelerator: GlobalShortcutSchema.Accelerator,
+    accelerator: Accelerator,
   ): Effect.Effect<
     Stream.Stream<void, SewedError, MainContext>,
     SewedError,
     DesktopContext | Scope.Scope
   > => Effect.flatMap(DesktopHost, (driver) => driver.globalShortcut.register(accelerator)),
-  isRegistered: (
-    accelerator: GlobalShortcutSchema.Accelerator,
-  ): Effect.Effect<boolean, SewedError, DesktopContext> =>
+  isRegistered: (accelerator: Accelerator): Effect.Effect<boolean, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.globalShortcut.isRegistered(accelerator)),
 };
 
 /** Portable clipboard operations and policy-enforced capability layer backed by `DesktopHost`. */
 export const Clipboard = {
-  Content: ClipboardSchema.Content,
-  Format: ClipboardSchema.Format,
-  Policy: ClipboardSchema.Policy,
-  capability: ClipboardSchema.capability,
-  protocol: ClipboardSchema.protocol,
+  Content: ClipboardSchemaContent,
+  Format: ClipboardSchemaFormat,
+  Policy: ClipboardSchemaPolicy,
+  capability: clipboardSchemaCapability,
+  protocol: clipboardSchemaProtocol,
   read: (
-    format: ClipboardSchema.Format,
-  ): Effect.Effect<ClipboardSchema.Content | null, SewedError, DesktopContext> =>
+    format: ClipboardSchemaFormat,
+  ): Effect.Effect<ClipboardSchemaContent | null, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.clipboard.read(format)),
-  write: (content: ClipboardSchema.Content): Effect.Effect<void, SewedError, DesktopContext> =>
+  write: (content: ClipboardSchemaContent): Effect.Effect<void, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.clipboard.write(content)),
   formats: Effect.flatMap(DesktopHost, (driver) => driver.clipboard.formats),
   clear: Effect.flatMap(DesktopHost, (driver) => driver.clipboard.clear),
   native: (
-    policy: ClipboardSchema.Policy,
-  ): Layer.Layer<typeof ClipboardSchema.capability, SewedError, DesktopContext> =>
+    policy: ClipboardSchemaPolicy,
+  ): Layer.Layer<typeof clipboardSchemaCapability, SewedError, DesktopContext> =>
     Layer.unwrap(
       Effect.flatMap(DesktopHost, (driver) =>
-        Effect.map(ClipboardPolicy.operations(policy, driver.clipboard), (checked) =>
-          CapabilityBase.fromHandlers(ClipboardSchema.capability, (implement) =>
+        Effect.map(clipboardPolicyOperations(policy, driver.clipboard), (checked) =>
+          fromHandlers(clipboardSchemaCapability, (implement) =>
             implement(
               Effect.succeed({
                 read: ({ format }) => checked.read(format),
@@ -284,14 +339,14 @@ export const Clipboard = {
 
 /** Portable shell operations and policy-enforced capability layer backed by `DesktopHost`. */
 export const Shell = {
-  Grants: ShellSchema.Grants,
-  OpenResult: ShellSchema.OpenResult,
-  Policy: ShellSchema.Policy,
-  capability: ShellSchema.capability,
-  protocol: ShellSchema.protocol,
+  Grants: ShellSchemaGrants,
+  OpenResult: ShellSchemaOpenResult,
+  Policy: ShellSchemaPolicy,
+  capability: shellSchemaCapability,
+  protocol: shellSchemaProtocol,
   openExternal: (url: string): Effect.Effect<void, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.shell.openExternal(url)),
-  openPath: (target: string): Effect.Effect<ShellSchema.OpenResult, SewedError, DesktopContext> =>
+  openPath: (target: string): Effect.Effect<ShellSchemaOpenResult, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.shell.openPath(target)),
   showItemInFolder: (target: string): Effect.Effect<void, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.shell.showItemInFolder(target)),
@@ -299,13 +354,13 @@ export const Shell = {
     Effect.flatMap(DesktopHost, (driver) => driver.shell.trashItem(target)),
   beep: Effect.flatMap(DesktopHost, (driver) => driver.shell.beep),
   native: (
-    options: ShellSchema.Options,
-  ): Layer.Layer<typeof ShellSchema.capability | ShellSchema.Grants, SewedError, DesktopContext> =>
+    options: ShellSchemaOptions,
+  ): Layer.Layer<typeof shellSchemaCapability | ShellSchemaGrants, SewedError, DesktopContext> =>
     Layer.unwrap(
       Effect.flatMap(DesktopHost, (driver) =>
-        Effect.map(ShellPolicy.operations(options, driver.shell), ({ operations, allow }) =>
+        Effect.map(shellPolicyOperations(options, driver.shell), ({ operations, allow }) =>
           Layer.mergeAll(
-            CapabilityBase.fromHandlers(ShellSchema.capability, (implement) =>
+            fromHandlers(shellSchemaCapability, (implement) =>
               implement(
                 Effect.succeed({
                   openExternal: ({ url }) => operations.openExternal(url),
@@ -316,7 +371,7 @@ export const Shell = {
                 }),
               ),
             ),
-            Layer.succeed(ShellSchema.Grants, { allow }),
+            Layer.succeed(ShellSchemaGrants, { allow }),
           ),
         ),
       ),
@@ -325,23 +380,23 @@ export const Shell = {
 
 /** Portable desktop notification operations and capability layer backed by `DesktopHost`. */
 export const Notification = {
-  Action: NotificationSchema.Action,
-  Event: NotificationSchema.Event,
-  Options: NotificationSchema.Options,
-  Timeout: NotificationSchema.Timeout,
-  Urgency: NotificationSchema.Urgency,
-  capability: NotificationSchema.capability,
-  protocol: NotificationSchema.protocol,
+  Action: NotificationSchemaAction,
+  Event: NotificationSchemaEvent,
+  Options: NotificationSchemaOptions,
+  Timeout: NotificationSchemaTimeout,
+  Urgency: NotificationSchemaUrgency,
+  capability: notificationSchemaCapability,
+  protocol: notificationSchemaProtocol,
   supported: Effect.flatMap(DesktopHost, (driver) => driver.notification.supported),
   show: (
-    options: NotificationSchema.Options,
-  ): Stream.Stream<NotificationSchema.Event, SewedError, DesktopContext> =>
+    options: NotificationSchemaOptions,
+  ): Stream.Stream<NotificationSchemaEvent, SewedError, DesktopContext> =>
     Stream.unwrap(Effect.map(DesktopHost, (driver) => driver.notification.show(options))),
-  native: (): Layer.Layer<typeof NotificationSchema.capability, SewedError, DesktopContext> =>
+  native: (): Layer.Layer<typeof notificationSchemaCapability, SewedError, DesktopContext> =>
     Layer.unwrap(
       Effect.flatMap(DesktopHost, (driver) =>
-        Effect.map(NotificationPolicy.operations(driver.notification), (checked) =>
-          CapabilityBase.fromHandlers(NotificationSchema.capability, (implement) =>
+        Effect.map(notificationPolicyOperations(driver.notification), (checked) =>
+          fromHandlers(notificationSchemaCapability, (implement) =>
             implement(
               Effect.succeed({
                 show: (options) => checked.show(options),
@@ -362,21 +417,21 @@ export const Session = {
 
 /** Portable policy-enforced cookie capability layer over any `SessionHandle`. */
 export const Cookies = {
-  Change: CookieSchema.Change,
-  Cookie: CookieSchema.Cookie,
-  Details: CookieSchema.Details,
-  Filter: CookieSchema.Filter,
-  Policy: CookieSchema.Policy,
-  SameSite: CookieSchema.SameSite,
-  capability: CookieSchema.capability,
-  protocol: CookieSchema.protocol,
+  Change: CookieSchemaChange,
+  Cookie: CookieSchemaCookie,
+  Details: CookieSchemaDetails,
+  Filter: CookieSchemaFilter,
+  Policy: CookieSchemaPolicy,
+  SameSite: CookieSchemaSameSite,
+  capability: cookieSchemaCapability,
+  protocol: cookieSchemaProtocol,
   native: (
     session: SessionHandle,
-    policy: CookieSchema.Policy,
-  ): Layer.Layer<typeof CookieSchema.capability, SewedError, MainContext> =>
+    policy: CookieSchemaPolicy,
+  ): Layer.Layer<typeof cookieSchemaCapability, SewedError, MainContext> =>
     Layer.unwrap(
-      Effect.map(CookiePolicy.operations(policy, session.cookies), (checked) =>
-        CapabilityBase.fromHandlers(CookieSchema.capability, (implement) =>
+      Effect.map(cookiePolicyOperations(policy, session.cookies), (checked) =>
+        fromHandlers(cookieSchemaCapability, (implement) =>
           implement(
             Effect.succeed({
               get: ({ filter }) => checked.get(filter),
@@ -393,27 +448,27 @@ export const Cookies = {
 
 /** Portable native theme operations and capability layer backed by `DesktopHost`. */
 export const NativeTheme = {
-  Source: NativeThemeSchema.Source,
-  State: NativeThemeSchema.State,
-  capability: NativeThemeSchema.capability,
-  protocol: NativeThemeSchema.protocol,
+  Source: NativeThemeSchemaSource,
+  State: NativeThemeSchemaState,
+  capability: nativeThemeSchemaCapability,
+  protocol: nativeThemeSchemaProtocol,
   current: Effect.flatMap(DesktopHost, (driver) => driver.nativeTheme.current) as Effect.Effect<
-    NativeThemeSchema.State,
+    NativeThemeSchemaState,
     SewedError,
     DesktopContext
   >,
   state: Stream.unwrap(
     Effect.map(DesktopHost, (driver) => driver.nativeTheme.state),
-  ) as Stream.Stream<NativeThemeSchema.State, SewedError, DesktopContext>,
-  setSource: (source: NativeThemeSchema.Source): Effect.Effect<void, SewedError, DesktopContext> =>
+  ) as Stream.Stream<NativeThemeSchemaState, SewedError, DesktopContext>,
+  setSource: (source: NativeThemeSchemaSource): Effect.Effect<void, SewedError, DesktopContext> =>
     Effect.flatMap(DesktopHost, (driver) => driver.nativeTheme.setSource(source)),
   native: (
-    options: NativeThemeSchema.Options = {},
-  ): Layer.Layer<typeof NativeThemeSchema.capability, SewedError, DesktopContext> =>
+    options: NativeThemeSchemaOptions = {},
+  ): Layer.Layer<typeof nativeThemeSchemaCapability, SewedError, DesktopContext> =>
     Layer.unwrap(
       Effect.flatMap(DesktopHost, (driver) =>
-        Effect.map(NativeThemePolicy.operations(options, driver.nativeTheme), (checked) =>
-          CapabilityBase.fromHandlers(NativeThemeSchema.capability, (implement) =>
+        Effect.map(nativeThemePolicyOperations(options, driver.nativeTheme), (checked) =>
+          fromHandlers(nativeThemeSchemaCapability, (implement) =>
             implement(
               Effect.succeed({
                 state: () => checked.state,
@@ -428,38 +483,42 @@ export const NativeTheme = {
 
 /** Portable desktop auto-updater backed by Electron (`electron-updater` / Squirrel) or Electrobun (`bsdiff`). */
 export const Updater = {
-  Status: UpdaterSchema.Status,
-  State: UpdaterSchema.State,
-  GithubFeed: UpdaterSchema.GithubFeed,
-  GenericFeed: UpdaterSchema.GenericFeed,
-  HostFeed: UpdaterSchema.HostFeed,
-  Feed: UpdaterSchema.Feed,
-  capability: UpdaterSchema.capability,
-  protocol: UpdaterSchema.protocol,
-  githubReleaseBaseUrl: UpdaterSchema.githubReleaseBaseUrl,
-  electronUpdateFeedUrl: UpdaterSchema.electronUpdateFeedUrl,
+  Status: UpdaterSchemaStatus,
+  State: UpdaterSchemaState,
+  GithubFeed: UpdaterSchemaGithubFeed,
+  GenericFeed: UpdaterSchemaGenericFeed,
+  HostFeed: UpdaterSchemaHostFeed,
+  Feed: UpdaterSchemaFeed,
+  capability: updaterSchemaCapability,
+  protocol: updaterSchemaProtocol,
+  githubReleaseBaseUrl: updaterSchemaGithubReleaseBaseUrl,
+  electronUpdateFeedUrl: updaterSchemaElectronUpdateFeedUrl,
   make: (
-    options?: UpdaterSchema.Options,
+    options?: UpdaterSchemaOptions,
   ): Effect.Effect<UpdaterHandle, SewedError, DesktopContext | Scope.Scope> =>
     Effect.flatMap(DesktopHost, (driver) => driver.updater.make(options)),
   native: (
     handle: UpdaterHandle,
-  ): Layer.Layer<typeof UpdaterSchema.capability, SewedError, MainContext> =>
-    UpdaterRuntime.updaterNativeLayer(handle),
+  ): Layer.Layer<typeof updaterSchemaCapability, SewedError, MainContext> =>
+    updaterNativeLayer(handle),
 };
 
 /** Portable worker-thread hosting (`node:worker_threads`, works on Node and Bun). */
-export const Worker = WorkerHost;
+export * as Worker from "./WorkerHost.ts";
 
 /** Portable out-of-process utility hosting backed by `DesktopHost`. */
 export const Utility = {
-  entry: UtilityBase.entry,
-  spawn: <Rpcs extends Rpc.Any, Keys extends string, const B extends readonly Bound<Keys>[] = []>(
-    entry: UtilityBase.Entry<Rpcs, Keys> & Complete<Keys, B>,
+  entry: utilityBaseEntry,
+  spawn: <
+    Rpcs extends Rpc.Any,
+    Keys extends string,
+    const B extends ReadonlyArray<Bound<Keys>> = [],
+  >(
+    entry: UtilityBaseEntry<Rpcs, Keys> & Complete<Keys, B>,
     options?: { readonly bindings: B },
   ): Effect.Effect<UtilityHandle<Rpcs>, SewedError, DesktopContext | Scope.Scope> =>
     Effect.flatMap(DesktopHost, (driver) => driver.utility.spawn(entry, options)),
 };
 
 /** Serves any capability as a `Binding.Owner` reachable by windows, workers, or utilities. */
-export const Capability = CapabilityServe;
+export * as Capability from "./internal/CapabilityServe.ts";

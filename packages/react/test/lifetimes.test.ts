@@ -2,29 +2,34 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { Cause, Context, Deferred, Effect, Stream } from "effect";
 import { SewedError } from "@sewed/core";
-import * as Action from "../src/internal/Action.ts";
-import * as Connection from "../src/internal/Connection.ts";
-import * as Streams from "../src/internal/Stream.ts";
-import * as Store from "../src/internal/Store.ts";
-import * as Resource from "../src/internal/Resource.ts";
-import * as Testing from "../src/testing.ts";
+import { make as actionMake } from "../src/internal/Action.ts";
+import { runWith } from "../src/internal/Connection.ts";
+import type { RuntimeState } from "../src/internal/Connection.ts";
+import { make as streamsMake } from "../src/internal/Stream.ts";
+import { make as storeMake } from "../src/internal/Store.ts";
+import { make as resourceMake } from "../src/internal/Resource.ts";
+import { store as testingStore } from "../src/testing.ts";
 import { sourceOf } from "./runtime.ts";
 
-const testStore = Testing.store([]);
+const testStore = testingStore([]);
 const runtime = testStore.runtime;
 after(() => testStore.close());
 const waitFor = async (predicate: () => boolean, description: string): Promise<void> => {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + 2000;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
-    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${description}`);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2);
+    });
   }
 };
 
-test("run observes an abort fired by synchronous acquisition before its fiber is returned", async () => {
+void test("run observes an abort fired by synchronous acquisition before its fiber is returned", async () => {
   const controller = new AbortController();
   let finalized = 0;
-  const pending = Connection.runWith(
+  const pending = runWith(
     testStore,
     Effect.acquireRelease(
       Effect.sync(() => controller.abort()),
@@ -45,11 +50,11 @@ test("run observes an abort fired by synchronous acquisition before its fiber is
   }
 });
 
-test("an abort during uninterruptible startup waits for the program before closing its scope", async () => {
+void test("an abort during uninterruptible startup waits for the program before closing its scope", async () => {
   const gate = Deferred.makeUnsafe<void>();
   const controller = new AbortController();
-  const events: string[] = [];
-  const pending = Connection.runWith(
+  const events: Array<string> = [];
+  const pending = runWith(
     testStore,
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -70,9 +75,9 @@ test("an abort during uninterruptible startup waits for the program before closi
   assert.deepEqual(events, ["acquire", "release"]);
 });
 
-test("an action can cancel itself during acquisition without leaking its invocation scope", async () => {
+void test("an action can cancel itself during acquisition without leaking its invocation scope", async () => {
   let finalized = 0;
-  const action = Action.make<void, never>(testStore);
+  const action = actionMake<void, never>(testStore);
   const unsubscribe = action.subscribe(() => {});
   try {
     action.run(
@@ -92,9 +97,9 @@ test("an action can cancel itself during acquisition without leaking its invocat
 });
 
 for (const mode of ["latest", "exhaust"] as const) {
-  test(`a ${mode} action triggered from the starting invocation obeys its replacement policy`, async () => {
-    const events: string[] = [];
-    const action = Action.make<string, never>(testStore);
+  void test(`a ${mode} action triggered from the starting invocation obeys its replacement policy`, async () => {
+    const events: Array<string> = [];
+    const action = actionMake<string, never>(testStore);
     const unsubscribe = action.subscribe(() => {});
     try {
       action.run(
@@ -144,12 +149,14 @@ for (const mode of ["latest", "exhaust"] as const) {
   });
 }
 
-test("a replacement requested by a running-state subscriber is not cancelled by the superseded run", async () => {
-  const acquired: string[] = [];
-  const action = Action.make<string, never>(testStore);
+void test("a replacement requested by a running-state subscriber is not cancelled by the superseded run", async () => {
+  const acquired: Array<string> = [];
+  const action = actionMake<string, never>(testStore);
   let replaced = false;
   const unsubscribe = action.subscribe(() => {
-    if (action.getSnapshot().status !== "running" || replaced) return;
+    if (action.getSnapshot().status !== "running" || replaced) {
+      return;
+    }
     replaced = true;
     action.run(
       () =>
@@ -176,10 +183,12 @@ test("a replacement requested by a running-state subscriber is not cancelled by 
   }
 });
 
-test("a run requested by a cancellation subscriber survives that earlier cancellation", async () => {
-  const action = Action.make<string, never>(testStore);
+void test("a run requested by a cancellation subscriber survives that earlier cancellation", async () => {
+  const action = actionMake<string, never>(testStore);
   const unsubscribe = action.subscribe(() => {
-    if (action.getSnapshot().status !== "interrupted") return;
+    if (action.getSnapshot().status !== "interrupted") {
+      return;
+    }
     action.run(() => Effect.succeed("after cancellation"), "latest");
   });
   try {
@@ -191,10 +200,10 @@ test("a run requested by a cancellation subscriber survives that earlier cancell
   }
 });
 
-test("runtime loss triggered from an action's factory closes its scope and reports Closed", async () => {
-  const desktop = Testing.store([]);
+void test("runtime loss triggered from an action's factory closes its scope and reports Closed", async () => {
+  const desktop = testingStore([]);
   let finalized = 0;
-  const action = Action.make<void, never>(desktop);
+  const action = actionMake<void, never>(desktop);
   const unsubscribe = action.subscribe(() => {});
   try {
     action.run(
@@ -218,16 +227,18 @@ test("runtime loss triggered from an action's factory closes its scope and repor
   }
 });
 
+const noop = (): void => {};
+
 for (const trigger of ["factory", "first value"] as const) {
-  test(`runtime loss from a stream's ${trigger} cannot leave its startup fiber running`, async () => {
+  void test(`runtime loss from a stream's ${trigger} cannot leave its startup fiber running`, async () => {
     let finalized = 0;
-    let state: Connection.RuntimeState = { status: "ready" };
-    let notify = () => {};
+    let state: RuntimeState = { status: "ready" };
+    let notify: () => void = noop;
     const lose = () => {
       state = { status: "unavailable", cause: Cause.fail(new Error("startup runtime loss")) };
       notify();
     };
-    const stream = Streams.make(
+    const stream = streamsMake(
       {
         runtime,
         getSnapshot: () => state,
@@ -248,7 +259,9 @@ for (const trigger of ["factory", "first value"] as const) {
         ).pipe(Stream.concat(Stream.never)),
     );
     const unsubscribe = stream.subscribe(() => {
-      if (trigger === "first value" && stream.getSnapshot().status === "value") lose();
+      if (trigger === "first value" && stream.getSnapshot().status === "value") {
+        lose();
+      }
     });
     try {
       await waitFor(() => stream.getSnapshot().status === "failure", "startup stream cancellation");
@@ -263,16 +276,16 @@ for (const trigger of ["factory", "first value"] as const) {
   });
 }
 
-test("subscribing the same listener twice cannot start a second activation or lose cleanup", () => {
+void test("subscribing the same listener twice cannot start a second activation or lose cleanup", () => {
   let activations = 0;
   let cleanups = 0;
-  const store = Store.make(0, () => {
+  const store = storeMake(0, () => {
     activations++;
     return () => {
       cleanups++;
     };
   });
-  const listener = () => {};
+  const listener = noop;
   const stop = store.subscribe(listener);
   const stopDuplicate = store.subscribe(listener);
   stopDuplicate();
@@ -283,12 +296,12 @@ test("subscribing the same listener twice cannot start a second activation or lo
   assert.equal(cleanups, 1);
 });
 
-test("a stale unsubscribe cannot stop a newer subscription with the same callback", () => {
+void test("a stale unsubscribe cannot stop a newer subscription with the same callback", () => {
   let cleanups = 0;
-  const store = Store.make(0, () => () => {
+  const store = storeMake(0, () => () => {
     cleanups++;
   });
-  const listener = () => {};
+  const listener = noop;
   const first = store.subscribe(listener);
   first();
   const second = store.subscribe(listener);
@@ -298,10 +311,10 @@ test("a stale unsubscribe cannot stop a newer subscription with the same callbac
   assert.equal(cleanups, 2);
 });
 
-test("a stale resource unsubscribe cannot release a newer subscription's lease", async () => {
+void test("a stale resource unsubscribe cannot release a newer subscription's lease", async () => {
   let acquisitions = 0;
   let releases = 0;
-  const resource = Resource.make<number, never, never>(
+  const resource = resourceMake<number, never, never>(
     sourceOf(Effect.succeed(Context.empty())),
   ).createStore(() =>
     Effect.acquireRelease(
@@ -312,7 +325,7 @@ test("a stale resource unsubscribe cannot release a newer subscription's lease",
         }),
     ),
   );
-  const listener = () => {};
+  const listener = noop;
   const first = resource.subscribe(listener);
   await waitFor(() => resource.getSnapshot().status === "ready", "first resource lease");
   first();
@@ -329,8 +342,8 @@ test("a stale resource unsubscribe cannot release a newer subscription's lease",
   }
 });
 
-test("a stale testing-runtime unsubscribe cannot remove its replacement listener", () => {
-  const desktop = Testing.store([]);
+void test("a stale testing-runtime unsubscribe cannot remove its replacement listener", () => {
+  const desktop = testingStore([]);
   let notified = 0;
   const listener = () => {
     notified++;
@@ -344,8 +357,8 @@ test("a stale testing-runtime unsubscribe cannot remove its replacement listener
   assert.equal(notified, 1);
 });
 
-test("closing a runtime store cancels plain run work and waits for its finalizer", async () => {
-  const desktop = Testing.store([]);
+void test("closing a runtime store cancels plain run work and waits for its finalizer", async () => {
+  const desktop = testingStore([]);
   const controller = new AbortController();
   const gate = Deferred.makeUnsafe<void>();
   let releasing = false;
@@ -391,8 +404,8 @@ test("closing a runtime store cancels plain run work and waits for its finalizer
   assert.equal(released, true);
 });
 
-test("runtime loss during synchronous plain run acquisition is observed before its fiber is returned", async () => {
-  const desktop = Testing.store([]);
+void test("runtime loss during synchronous plain run acquisition is observed before its fiber is returned", async () => {
+  const desktop = testingStore([]);
   const controller = new AbortController();
   let finalized = 0;
   const pending = desktop
@@ -417,8 +430,8 @@ test("runtime loss during synchronous plain run acquisition is observed before i
   assert.ok(error instanceof SewedError && error.code === "Closed");
 });
 
-test("plain run preserves a typed failure produced during runtime loss", async () => {
-  const desktop = Testing.store([]);
+void test("plain run preserves a typed failure produced during runtime loss", async () => {
+  const desktop = testingStore([]);
   const original = new SewedError({
     code: "Unknown",
     message: "The operation may have been handled",
@@ -430,12 +443,12 @@ test("plain run preserves a typed failure produced during runtime loss", async (
         Effect.uninterruptible,
       ),
     )
-    .catch((failure: unknown) => failure);
+    .catch((error_: unknown) => error_);
   assert.equal(error, original);
 });
 
-test("plain run preserves a cleanup defect when the runtime closes", async () => {
-  const desktop = Testing.store([]);
+void test("plain run preserves a cleanup defect when the runtime closes", async () => {
+  const desktop = testingStore([]);
   const defect = new Error("plain run cleanup failed");
   const pending = desktop.run(
     Effect.acquireRelease(Effect.void, () => Effect.die(defect)).pipe(Effect.andThen(Effect.never)),
@@ -445,10 +458,10 @@ test("plain run preserves a cleanup defect when the runtime closes", async () =>
   await rejected;
 });
 
-test("plain run removes its runtime watcher after successful completion", async () => {
+void test("plain run removes its runtime watcher after successful completion", async () => {
   let subscriptions = 0;
   let unsubscriptions = 0;
-  const value = await Connection.runWith(
+  const value = await runWith(
     {
       runtime,
       getSnapshot: () => ({ status: "ready" }),

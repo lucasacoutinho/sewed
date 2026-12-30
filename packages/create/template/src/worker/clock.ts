@@ -1,10 +1,10 @@
 import { Stream } from "effect";
-import * as Worker from "@sewed/core/worker";
+import { define as workerDefine, threadId } from "@sewed/core/worker";
 import { ClockProtocol } from "../shared/contracts.js";
 
-export default Worker.define(ClockProtocol, (implement) =>
+export default workerDefine(ClockProtocol, (implement) =>
   implement({
-    thread: () => Worker.threadId,
+    thread: () => threadId,
     ticks: () =>
       Stream.tick(250).pipe(
         Stream.scan(

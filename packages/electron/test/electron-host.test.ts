@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect } from "effect";
 import { App, BrowserWindow, Clipboard, Session } from "@sewed/core/desktop";
-import * as Testing from "@sewed/core/testing";
+import { desktop } from "@sewed/core/testing";
 
-test("portable @sewed/core/desktop program runs on Testing.desktop() without Electron", async () => {
-  const memory = Testing.desktop({ appName: "electron-test-portable" });
+void test("portable @sewed/core/desktop program runs on Testing.desktop() without Electron", async () => {
+  const memory = desktop({ appName: "electron-test-portable" });
   const output = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {

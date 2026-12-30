@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 const workspace = fileURLToPath(new URL("../../", import.meta.url));
 
-test("build removes obsolete packaged guides and refreshes every package's notices", () => {
+void test("build removes obsolete packaged guides and refreshes every package's notices", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "sewed-build-")));
   /** @param {string} path @param {string} value */
   const write = (path, value) => {
@@ -32,8 +32,9 @@ test("build removes obsolete packaged guides and refreshes every package's notic
       readFileSync(join(workspace, "scripts/build-preload.mjs"), "utf8"),
     );
     symlinkSync(join(workspace, "node_modules"), join(root, "node_modules"), "junction");
-    for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md", "README.md"])
+    for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md", "README.md"]) {
       write(file, `Current ${file}\n`);
+    }
     for (const name of [
       "sewed",
       "electron",
@@ -45,8 +46,9 @@ test("build removes obsolete packaged guides and refreshes every package's notic
       "forge",
       "builder",
       "mcp",
-    ])
+    ]) {
       write(`packages/${name}/THIRD_PARTY_LICENSES.md`, "Stale notices\n");
+    }
     write("packages/sewed/src/internal/preload.ts", "export const preload = true;\n");
     write("packages/sewed/docs/deleted-guide.md", "Deleted\n");
     write("docs/devtools.md", "DevTools\n");
@@ -89,7 +91,7 @@ test("build removes obsolete packaged guides and refreshes every package's notic
   }
 });
 
-test("build owns its output paths and rejects unexpected arguments", () => {
+void test("build owns its output paths and rejects unexpected arguments", () => {
   fixture(({ root }) => {
     const script = join(root, "scripts/build-preload.mjs");
     const invalid = spawnSync(process.execPath, [script, "--unknown"], {
@@ -135,8 +137,9 @@ function fixture(runTest) {
       "docs/forge.md",
       "docs/builder.md",
       "docs/mcp.md",
-    ])
+    ]) {
       write(file, `Current ${file}\n`);
+    }
     for (const name of [
       "sewed",
       "electron",
@@ -148,8 +151,9 @@ function fixture(runTest) {
       "forge",
       "builder",
       "mcp",
-    ])
+    ]) {
       mkdirSync(join(root, "packages", name), { recursive: true });
+    }
     write("packages/sewed/src/internal/preload.ts", "export const preload = true;\n");
     write("packages/sewed/docs/accepted.md", "Accepted guide\n");
     runTest({ root });

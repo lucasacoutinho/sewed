@@ -1,39 +1,49 @@
 import { isAbsolute } from "node:path";
 import type { BaseWindow as NativeBaseWindow } from "electron";
-import { Deferred, Effect, Schema, Stream } from "effect";
-import * as Decidables from "../Decidables.ts";
+import type { Effect } from "effect";
+import { Deferred, Schema, Stream } from "effect";
+import { Window } from "../Decidables.ts";
 import type { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as WindowControls from "../WindowControls.ts";
-import type * as Registry from "./DecisionRegistry.ts";
+import {
+  Vibrancy,
+  BackgroundMaterial,
+  AccentColor,
+  AppDetails,
+  ThumbarButton,
+  Bounds,
+} from "../WindowControls.ts";
+import type { WindowMessage } from "../WindowControls.ts";
+import type { Resolver } from "./DecisionRegistry.ts";
 import { Point } from "./Geometry.ts";
 import { nativeImageOf } from "./ImageSource.ts";
-import * as Observation from "./Observation.ts";
-import * as Observers from "./Observers.ts";
-import { only, type Platform } from "./Platform.ts";
+import { listen } from "./Observation.ts";
+import { make as observersMake } from "./Observers.ts";
+import { only } from "./Platform.ts";
+import type { Platform } from "./Platform.ts";
 
 const decodeBoolean = Schema.decodeUnknownSync(Schema.Boolean);
 const decodeString = Schema.decodeUnknownSync(Schema.String);
-const decodeVibrancy = Schema.decodeUnknownSync(WindowControls.Vibrancy);
-const decodeMaterial = Schema.decodeUnknownSync(WindowControls.BackgroundMaterial);
-const decodeAccent = Schema.decodeUnknownSync(WindowControls.AccentColor);
-const decodeDetails = Schema.decodeUnknownSync(WindowControls.AppDetails);
+const decodeVibrancy = Schema.decodeUnknownSync(Vibrancy);
+const decodeMaterial = Schema.decodeUnknownSync(BackgroundMaterial);
+const decodeAccent = Schema.decodeUnknownSync(AccentColor);
+const decodeDetails = Schema.decodeUnknownSync(AppDetails);
 const decodeButtons = Schema.decodeUnknownSync(
-  Schema.Array(WindowControls.ThumbarButton).check(Schema.isMaxLength(7)),
+  Schema.Array(ThumbarButton).check(Schema.isMaxLength(7)),
 );
-const decodeRectangle = Schema.decodeUnknownSync(WindowControls.Bounds);
+const decodeRectangle = Schema.decodeUnknownSync(Bounds);
 const decodePosition = Schema.decodeUnknownSync(Schema.NullOr(Point));
 const decodeOffset = Schema.decodeUnknownSync(
   Schema.Struct({ y: Schema.Finite, x: Schema.optionalKey(Schema.Finite) }),
 );
 const decodeMessage = Schema.decodeUnknownSync(
-  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff })),
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff_ff })),
 );
 
 export interface Helpers {
   readonly id: string;
   readonly closed: Deferred.Deferred<void>;
-  readonly registry: Registry.Resolver<"window">;
+  readonly registry: Resolver<"window">;
   readonly operation: <A>(run: () => A) => Effect.Effect<A, SewedError, MainContext>;
   readonly read: <A>(message: string, run: () => A) => Effect.Effect<A, SewedError, MainContext>;
   /** Decodes first, so invalid input fails `Protocol`, then applies and republishes state. */
@@ -72,14 +82,16 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
       return run();
     });
 
-  const thumbarClicks = Observers.make<string>("Thumbnail toolbar");
-  const hooked = new Map<number, Set<(message: WindowControls.WindowMessage) => void>>();
+  const thumbarClicks = observersMake<string>("Thumbnail toolbar");
+  const hooked = new Map<number, Set<(message: WindowMessage) => void>>();
   const querySessionEnd = (event: Electron.WindowSessionEndEvent) => {
-    const answer = helpers.registry.resolveSync(Decidables.Window.SessionEnd, {
+    const answer = helpers.registry.resolveSync(Window.SessionEnd, {
       windowId: helpers.id,
       reasons: [...event.reasons],
     });
-    if (answer === "deny") event.preventDefault();
+    if (answer === "deny") {
+      event.preventDefault();
+    }
   };
   native.on("query-session-end", querySessionEnd);
 
@@ -117,7 +129,7 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
       documentEdited: query(["darwin"], "the document-edited mark", () =>
         native.isDocumentEdited(),
       ),
-      setVibrancy: (vibrancy: WindowControls.Vibrancy) =>
+      setVibrancy: (vibrancy: Vibrancy) =>
         setting(
           () => decodeVibrancy(vibrancy),
           (value) => {
@@ -151,8 +163,9 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
       previewFile: (path: string, displayName?: string) =>
         setting(
           () => {
-            if (!isAbsolute(decodeString(path)))
+            if (!isAbsolute(decodeString(path))) {
               throw new SewedError({ code: "Protocol", message: "Preview path must be absolute" });
+            }
             return [
               path,
               displayName === undefined ? undefined : decodeString(displayName),
@@ -204,7 +217,7 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
             native.addTabbedWindow(helpers.nativeOf(window));
           }),
       },
-      setAccentColor: (color: WindowControls.AccentColor) =>
+      setAccentColor: (color: AccentColor) =>
         setting(
           () => decodeAccent(color),
           (value) => {
@@ -212,7 +225,7 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
             native.setAccentColor(value);
           },
         ),
-      setAppDetails: (details: WindowControls.AppDetails) =>
+      setAppDetails: (details: AppDetails) =>
         setting(
           () => decodeDetails(details),
           (value) => {
@@ -220,7 +233,7 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
             native.setAppDetails({ ...value });
           },
         ),
-      setBackgroundMaterial: (material: WindowControls.BackgroundMaterial) =>
+      setBackgroundMaterial: (material: BackgroundMaterial) =>
         setting(
           () => decodeMaterial(material),
           (value) => {
@@ -232,29 +245,30 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
        * Sets the buttons of the Windows taskbar thumbnail toolbar, at most seven; an empty list
        * removes them. A press arrives on `thumbarClicks` as the button's `id`.
        */
-      setThumbarButtons: (buttons: ReadonlyArray<WindowControls.ThumbarButton>) =>
+      setThumbarButtons: (buttons: ReadonlyArray<ThumbarButton>) =>
         setting(
           () =>
             decodeButtons(buttons).map((button) => ({
               icon: nativeImageOf(button.icon, "Thumbnail toolbar icon"),
               click: () => thumbarClicks.publish(button.id),
-              ...(button.tooltip === undefined ? {} : { tooltip: button.tooltip }),
-              ...(button.flags === undefined ? {} : { flags: [...button.flags] }),
+              ...(button.tooltip === undefined ? null : { tooltip: button.tooltip }),
+              ...(button.flags === undefined ? null : { flags: [...button.flags] }),
             })),
           (value) => {
             only(["win32"], "The thumbnail toolbar");
-            if (!native.setThumbarButtons(value))
+            if (!native.setThumbarButtons(value)) {
               throw new SewedError({
                 code: "Native",
                 message: "Windows refused the thumbnail toolbar",
               });
+            }
           },
         ),
       thumbarClicks: thumbarClicks.stream.pipe(
         Stream.interruptWhen(Deferred.await(helpers.closed)),
       ),
       /** The part of the window shown as its Windows taskbar thumbnail. */
-      setThumbnailClip: (region: WindowControls.Bounds) =>
+      setThumbnailClip: (region: Bounds) =>
         setting(
           () => decodeRectangle(region),
           (value) => {
@@ -276,10 +290,8 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
        * A raw Windows message as it reaches the window, by message code. Observers of one code
        * share Electron's single hook for it, removed with the last of them.
        */
-      windowMessages: (
-        message: number,
-      ): Stream.Stream<WindowControls.WindowMessage, SewedError, MainContext> =>
-        Observation.listen<WindowControls.WindowMessage>("Window message", (offer) =>
+      windowMessages: (message: number): Stream.Stream<WindowMessage, SewedError, MainContext> =>
+        listen<WindowMessage>("Window message", (offer) =>
           operation(() => {
             const code = decodeProtocol(() => decodeMessage(message));
             only(["win32"], "Window messages");
@@ -290,14 +302,20 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
               hooked.set(code, offers);
               native.hookWindowMessage(code, (wParam, lParam) => {
                 const value = { wParam: new Uint8Array(wParam), lParam: new Uint8Array(lParam) };
-                for (const each of offers) each(value);
+                for (const each of offers) {
+                  each(value);
+                }
               });
             }
             return () => {
               offers.delete(offer);
-              if (offers.size > 0) return;
+              if (offers.size > 0) {
+                return;
+              }
               hooked.delete(code);
-              if (!native.isDestroyed()) native.unhookWindowMessage(code);
+              if (!native.isDestroyed()) {
+                native.unhookWindowMessage(code);
+              }
             };
           }),
         ).pipe(Stream.interruptWhen(Deferred.await(helpers.closed))),
@@ -308,7 +326,11 @@ export const make = (native: NativeBaseWindow, helpers: Helpers) => {
 const decodeProtocol = <A>(run: () => A): A => {
   try {
     return run();
-  } catch (cause) {
-    throw new SewedError({ code: "Protocol", message: "Invalid window message code", cause });
+  } catch (error) {
+    throw new SewedError({
+      code: "Protocol",
+      message: "Invalid window message code",
+      cause: error,
+    });
   }
 };

@@ -1,11 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import {
-  expandResourceTemplate,
-  type BuildArch,
-  type BuildPlatform,
-  type ExtraResourceSpec,
-} from "./Config.ts";
+import { expandResourceTemplate } from "./Config.ts";
+import type { BuildArch, BuildPlatform, ExtraResourceSpec } from "./Config.ts";
 
 const isWithin = (root: string, candidate: string): boolean => {
   const rel = relative(root, candidate);
@@ -14,18 +10,21 @@ const isWithin = (root: string, candidate: string): boolean => {
 
 const toPosix = (value: string): string => value.split(sep).join("/");
 
-const expandBraces = (pattern: string): readonly string[] => {
+const expandBraces = (pattern: string): ReadonlyArray<string> => {
   const match = /\{([^{}]+)\}/.exec(pattern);
-  if (match === null) return [pattern];
+  const group = match?.[1];
+  if (match === null || group === undefined) {
+    return [pattern];
+  }
   const prefix = pattern.slice(0, match.index);
   const suffix = pattern.slice(match.index + match[0].length);
-  return match[1]!.split(",").flatMap((part) => expandBraces(`${prefix}${part}${suffix}`));
+  return group.split(",").flatMap((part) => expandBraces(`${prefix}${part}${suffix}`));
 };
 
 const globToRegExp = (pattern: string): RegExp => {
   let out = "^";
   for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]!;
+    const ch = pattern.charAt(i);
     const next = pattern[i + 1];
     if (ch === "*" && next === "*") {
       if (pattern[i + 2] === "/") {
@@ -50,21 +49,26 @@ const globToRegExp = (pattern: string): RegExp => {
 };
 
 interface CompiledFilter {
-  readonly includes: readonly RegExp[];
-  readonly excludes: readonly RegExp[];
+  readonly includes: ReadonlyArray<RegExp>;
+  readonly excludes: ReadonlyArray<RegExp>;
 }
 
-const compileFilter = (patterns: readonly string[] | undefined): CompiledFilter | undefined => {
-  if (patterns === undefined || patterns.length === 0) return undefined;
-  const includes: RegExp[] = [];
-  const excludes: RegExp[] = [];
+const compileFilter = (patterns: ReadonlyArray<string> | undefined): CompiledFilter | undefined => {
+  if (patterns === undefined || patterns.length === 0) {
+    return undefined;
+  }
+  const includes: Array<RegExp> = [];
+  const excludes: Array<RegExp> = [];
   for (const raw of patterns) {
     const negated = raw.startsWith("!");
     const body = (negated ? raw.slice(1) : raw).replace(/^\/+/, "");
     for (const expanded of expandBraces(body)) {
       const re = globToRegExp(expanded);
-      if (negated) excludes.push(re);
-      else includes.push(re);
+      if (negated) {
+        excludes.push(re);
+      } else {
+        includes.push(re);
+      }
     }
   }
   return { includes, excludes };
@@ -75,10 +79,18 @@ const matchesFilter = (
   isDir: boolean,
   filter: CompiledFilter | undefined,
 ): boolean => {
-  if (filter === undefined) return true;
-  if (filter.excludes.some((re) => re.test(relPosix))) return false;
-  if (isDir) return true;
-  if (filter.includes.length === 0) return true;
+  if (filter === undefined) {
+    return true;
+  }
+  if (filter.excludes.some((re) => re.test(relPosix))) {
+    return false;
+  }
+  if (isDir) {
+    return true;
+  }
+  if (filter.includes.length === 0) {
+    return true;
+  }
   return filter.includes.some((re) => re.test(relPosix));
 };
 
@@ -86,7 +98,7 @@ const copyFilteredTree = (
   sourceRoot: string,
   destRoot: string,
   filter: CompiledFilter | undefined,
-  copied: string[],
+  copied: Array<string>,
   currentRel = "",
 ): void => {
   const sourceDir = currentRel === "" ? sourceRoot : join(sourceRoot, currentRel);
@@ -96,10 +108,14 @@ const copyFilteredTree = (
     const src = join(sourceDir, entry.name);
     const dst = join(destDir, entry.name);
     if (entry.isDirectory()) {
-      if (!matchesFilter(rel, true, filter)) continue;
+      if (!matchesFilter(rel, true, filter)) {
+        continue;
+      }
       copyFilteredTree(sourceRoot, destRoot, filter, copied, rel);
     } else if (entry.isFile() || entry.isSymbolicLink()) {
-      if (!matchesFilter(rel, false, filter)) continue;
+      if (!matchesFilter(rel, false, filter)) {
+        continue;
+      }
       mkdirSync(destDir, { recursive: true });
       cpSync(src, dst, { force: true, dereference: true });
       copied.push(dst);
@@ -113,18 +129,20 @@ const copyFilteredTree = (
  * root containment.
  */
 export const stageExtraResources = (
-  resources: readonly ExtraResourceSpec[] | undefined,
+  resources: ReadonlyArray<ExtraResourceSpec> | undefined,
   options: {
     readonly cwd: string;
     readonly resourcesDir: string;
     readonly platform: BuildPlatform;
     readonly arch: BuildArch;
   },
-): readonly string[] => {
-  if (resources === undefined || resources.length === 0) return [];
+): ReadonlyArray<string> => {
+  if (resources === undefined || resources.length === 0) {
+    return [];
+  }
   const resolvedResourcesDir = resolve(options.resourcesDir);
   mkdirSync(resolvedResourcesDir, { recursive: true });
-  const copied: string[] = [];
+  const copied: Array<string> = [];
 
   for (const spec of resources) {
     const expandedFrom = expandResourceTemplate(spec.from, options.platform, options.arch);
@@ -152,7 +170,10 @@ export const stageExtraResources = (
       const before = copied.length;
       copyFilteredTree(sourcePath, destPath, filter, copied);
       for (let i = before; i < copied.length; i++) {
-        copied[i] = toPosix(relative(resolvedResourcesDir, copied[i]!));
+        const item = copied[i];
+        if (item !== undefined) {
+          copied[i] = toPosix(relative(resolvedResourcesDir, item));
+        }
       }
     }
   }

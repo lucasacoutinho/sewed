@@ -4,8 +4,8 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { Binary, Binding, Capability, Diagnostics, SewedError } from "@sewed/core";
 import { Capability as Serving, Net, Utility, Worker } from "@sewed/core/main";
 import type { Session } from "@sewed/core/main";
-import * as UtilityDefinition from "@sewed/core/utility";
-import * as WorkerDefinition from "@sewed/core/worker";
+import { define as utilityDefinitionDefine, processId } from "@sewed/core/utility";
+import { define as workerDefinitionDefine, threadId } from "@sewed/core/worker";
 
 /**
  * The third file of guide examples, under the rules `guide-examples-types.ts` states. These are
@@ -57,9 +57,9 @@ export const bindingComposition = Effect.gen(function* () {
 const CountProtocol = RpcGroup.make(
   Rpc.make("count", { payload: { n: Schema.Finite }, success: Schema.Finite }),
 );
-export const apiWorkerDefine = WorkerDefinition.define(CountProtocol, (implement) =>
+export const apiWorkerDefine = workerDefinitionDefine(CountProtocol, (implement) =>
   implement({
-    count: ({ n }) => Effect.map(WorkerDefinition.threadId, (thread) => n + thread),
+    count: ({ n }) => Effect.map(threadId, (thread) => n + thread),
   }),
 );
 
@@ -118,7 +118,7 @@ const ClockProtocol = RpcGroup.make(
 );
 const Clock = Binding.slot("clock", ClockProtocol);
 
-export const clockProxyDefinition = WorkerDefinition.define(
+export const clockProxyDefinition = workerDefinitionDefine(
   ClockProtocol,
   ClockProtocol.toLayer({
     ticks: () => Stream.unwrap(Effect.map(Clock(), (clock) => clock.ticks())),
@@ -144,9 +144,9 @@ const UtilityProtocol = RpcGroup.make(
 );
 const UtilityCompute = Binding.slot("utility-compute", UtilityProtocol);
 
-export const utilityDefinition = UtilityDefinition.define(UtilityProtocol, (implement) =>
+export const utilityDefinition = utilityDefinitionDefine(UtilityProtocol, (implement) =>
   implement({
-    value: () => UtilityDefinition.processId,
+    value: () => processId,
   }),
 );
 

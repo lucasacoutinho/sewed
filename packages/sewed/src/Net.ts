@@ -31,7 +31,7 @@ export const Emulation = Schema.Struct({
 export type Emulation = typeof Emulation.Type;
 
 /** A 16-bit TLS cipher suite identifier, as in `0xC002`. */
-export const CipherSuite = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff }));
+export const CipherSuite = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff_ff }));
 
 /**
  * The TLS versions and cipher suites a session accepts for new connections. Each bound is

@@ -1,13 +1,19 @@
 import path from "node:path";
 import { WebContentsView } from "electron";
-import { Channel, Deferred, Effect, Exit, PubSub, Scope, Schema, Stream } from "effect";
-import type * as Take from "effect/Take";
-import * as Download from "../Download.ts";
+import type { Scope } from "effect";
+import { Channel, Deferred, Effect, Exit, PubSub, Schema, Stream } from "effect";
+import type { Take } from "effect/Take";
+import { Options as DownloadOptions } from "../Download.ts";
+import type {
+  State as DownloadState,
+  Outcome as DownloadOutcome,
+  Handle as DownloadHandle,
+} from "../Download.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 import { detailsOf } from "./DownloadItem.ts";
 import type { Handle as SessionHandle } from "./Session.ts";
-import * as Session from "./Session.ts";
+import { resolve as sessionResolve } from "./Session.ts";
 import { protocolError } from "./ProtocolError.ts";
 import { nativeError } from "./NativeOperation.ts";
 
@@ -15,10 +21,10 @@ export { Options, State, Outcome } from "../Download.ts";
 export type { Handle } from "../Download.ts";
 
 const maximumEntries = 128;
-const decodeOptions = (value: unknown): Download.Options =>
-  Schema.decodeUnknownSync(Download.Options)(value);
+const decodeOptions = (value: unknown): DownloadOptions =>
+  Schema.decodeUnknownSync(DownloadOptions)(value);
 
-type Update = Take.Take<Download.State, SewedError>;
+type Update = Take<DownloadState, SewedError>;
 
 interface Reservation {
   readonly release: () => void;
@@ -40,20 +46,24 @@ const reserve = (nativeSession: Electron.Session): Reservation => {
     state = { entries: new Set() };
     entriesBySession.set(nativeSession, state);
   }
-  if (state.entries.size >= maximumEntries) throw limitError();
+  if (state.entries.size >= maximumEntries) {
+    throw limitError();
+  }
   const token = {};
   state.entries.add(token);
   let released = false;
   return {
     release: () => {
-      if (released) return;
+      if (released) {
+        return;
+      }
       released = true;
       state?.entries.delete(token);
     },
   };
 };
 
-const initialState: Download.State = {
+const initialState: DownloadState = {
   status: "pending",
   receivedBytes: 0,
   totalBytes: 0,
@@ -67,13 +77,13 @@ class Resource {
   readonly view: WebContentsView;
   readonly contents: Electron.WebContents;
   private readonly nativeSession: Electron.Session;
-  private readonly options: Download.Options;
+  private readonly options: DownloadOptions;
   private readonly updates: PubSub.PubSub<Update>;
-  private readonly done: Deferred.Deferred<Download.Outcome, SewedError>;
+  private readonly done: Deferred.Deferred<DownloadOutcome, SewedError>;
   private readonly reservation: Reservation;
-  private state: Download.State = initialState;
+  private state: DownloadState = initialState;
   private item: Electron.DownloadItem | undefined;
-  private terminal: Download.Outcome | undefined;
+  private terminal: DownloadOutcome | undefined;
   private closed = false;
   private cancelRequested = false;
   private pendingCancellation = false;
@@ -85,9 +95,9 @@ class Resource {
 
   constructor(
     nativeSession: Electron.Session,
-    options: Download.Options,
+    options: DownloadOptions,
     updates: PubSub.PubSub<Update>,
-    done: Deferred.Deferred<Download.Outcome, SewedError>,
+    done: Deferred.Deferred<DownloadOutcome, SewedError>,
     reservation: Reservation,
   ) {
     this.nativeSession = nativeSession;
@@ -111,7 +121,9 @@ class Resource {
     item: Electron.DownloadItem,
     contents: Electron.WebContents,
   ) => {
-    if (contents !== this.contents) return;
+    if (contents !== this.contents) {
+      return;
+    }
     if (this.closed || this.cancelRequested || this.item !== undefined) {
       event.preventDefault();
       this.noteCleanupFailure(this.cancelNativeItem(item));
@@ -123,11 +135,13 @@ class Resource {
       item.on("updated", this.onUpdated);
       item.once("done", this.onDone);
       this.publish(this.readItemState("progressing"));
-      if (this.cancelRequested) item.cancel();
-    } catch (cause) {
+      if (this.cancelRequested) {
+        item.cancel();
+      }
+    } catch (error) {
       event.preventDefault();
       this.noteCleanupFailure(this.cancelNativeItem(item));
-      this.fail(nativeError("Could not configure download item", cause));
+      this.fail(nativeError("Could not configure download item", error));
     }
   };
 
@@ -137,12 +151,13 @@ class Resource {
       this.terminal !== undefined ||
       this.failure !== undefined ||
       this.closed
-    )
+    ) {
       return;
+    }
     try {
       this.publish(this.readItemState(state));
-    } catch (cause) {
-      this.fail(nativeError("Could not read download progress", cause));
+    } catch (error) {
+      this.fail(nativeError("Could not read download progress", error));
     }
   };
 
@@ -155,8 +170,9 @@ class Resource {
       this.terminal !== undefined ||
       this.failure !== undefined ||
       this.closed
-    )
+    ) {
       return;
+    }
     this.finish({ kind: state });
   };
 
@@ -164,16 +180,18 @@ class Resource {
     try {
       item.cancel();
       return undefined;
-    } catch (cause) {
-      return nativeError("Could not cancel download item", cause);
+    } catch (error) {
+      return nativeError("Could not cancel download item", error);
     }
   }
 
   private noteCleanupFailure(error: SewedError | undefined): void {
-    if (error !== undefined && this.cleanupFailure === undefined) this.cleanupFailure = error;
+    if (error !== undefined && this.cleanupFailure === undefined) {
+      this.cleanupFailure = error;
+    }
   }
 
-  private readItemState(phase: "progressing" | "interrupted"): Download.State {
+  private readItemState(phase: "progressing" | "interrupted"): DownloadState {
     const item = this.item;
     if (item === undefined) {
       return {
@@ -199,7 +217,7 @@ class Resource {
     };
   }
 
-  private terminalState(outcome: Download.Outcome): Download.State {
+  private terminalState(outcome: DownloadOutcome): DownloadState {
     const item = this.item;
     return {
       status: "terminal",
@@ -213,22 +231,26 @@ class Resource {
     };
   }
 
-  private publish(state: Download.State): void {
+  private publish(state: DownloadState): void {
     this.state = state;
     PubSub.publishUnsafe(this.updates, [state]);
   }
 
-  private finish(outcome: Download.Outcome): void {
-    if (this.terminal !== undefined || this.failure !== undefined) return;
+  private finish(outcome: DownloadOutcome): void {
+    if (this.terminal !== undefined || this.failure !== undefined) {
+      return;
+    }
     const state = (() => {
       try {
         return this.terminalState(outcome);
-      } catch (cause) {
-        this.fail(nativeError("Could not read completed download state", cause));
+      } catch (error) {
+        this.fail(nativeError("Could not read completed download state", error));
         return undefined;
       }
     })();
-    if (state === undefined) return;
+    if (state === undefined) {
+      return;
+    }
     this.terminal = outcome;
     this.publish(state);
     Deferred.doneUnsafe(this.done, Effect.succeed(outcome));
@@ -237,11 +259,16 @@ class Resource {
   }
 
   private fail(error: SewedError): void {
-    if (this.terminal !== undefined || this.failure !== undefined) return;
+    if (this.terminal !== undefined || this.failure !== undefined) {
+      return;
+    }
     this.failure = error;
     this.cancelRequested = true;
-    if (this.item !== undefined) this.noteCleanupFailure(this.cancelNativeItem(this.item));
-    else this.pendingCancellation = true;
+    if (this.item !== undefined) {
+      this.noteCleanupFailure(this.cancelNativeItem(this.item));
+    } else {
+      this.pendingCancellation = true;
+    }
     Deferred.doneUnsafe(this.done, Effect.fail(error));
     PubSub.publishUnsafe(this.updates, Exit.fail(error));
     this.streamEnded = true;
@@ -249,13 +276,17 @@ class Resource {
   }
 
   private endStream(): void {
-    if (this.streamEnded) return;
+    if (this.streamEnded) {
+      return;
+    }
     this.streamEnded = true;
     PubSub.publishUnsafe(this.updates, Exit.succeed(undefined));
   }
 
   private async disposeNative(): Promise<void> {
-    if (this.cleanupPromise !== undefined) return this.cleanupPromise;
+    if (this.cleanupPromise !== undefined) {
+      return this.cleanupPromise;
+    }
     this.cleanupPromise = (async () => {
       const destroyed = this.contents.isDestroyed()
         ? Promise.resolve()
@@ -284,11 +315,11 @@ class Resource {
   private async disposeObserved(): Promise<void> {
     try {
       await this.disposeNative();
-    } catch (cause) {
+    } catch (error) {
       this.noteCleanupFailure(
-        cause instanceof SewedError
-          ? cause
-          : nativeError("Could not clean up download contents", cause),
+        error instanceof SewedError
+          ? error
+          : nativeError("Could not clean up download contents", error),
       );
     }
   }
@@ -296,22 +327,27 @@ class Resource {
   open(): void {
     this.nativeSession.on("will-download", this.onWillDownload);
     this.listenerInstalled = true;
-    if (this.options.headers === undefined) this.contents.downloadURL(this.options.url);
-    else this.contents.downloadURL(this.options.url, { headers: this.options.headers });
+    if (this.options.headers === undefined) {
+      this.contents.downloadURL(this.options.url);
+    } else {
+      this.contents.downloadURL(this.options.url, { headers: this.options.headers });
+    }
   }
 
   async close(): Promise<void> {
     if (this.closed) {
       try {
         await this.disposeNative();
-      } catch (cause) {
+      } catch (error) {
         this.noteCleanupFailure(
-          cause instanceof SewedError
-            ? cause
-            : nativeError("Could not clean up download contents", cause),
+          error instanceof SewedError
+            ? error
+            : nativeError("Could not clean up download contents", error),
         );
       }
-      if (this.cleanupFailure !== undefined) throw this.cleanupFailure;
+      if (this.cleanupFailure !== undefined) {
+        throw this.cleanupFailure;
+      }
       return;
     }
     this.closed = true;
@@ -326,19 +362,22 @@ class Resource {
     }
     try {
       await this.disposeNative();
-    } catch (cause) {
+    } catch (error) {
       this.noteCleanupFailure(
-        cause instanceof SewedError
-          ? cause
-          : nativeError("Could not clean up download contents", cause),
+        error instanceof SewedError
+          ? error
+          : nativeError("Could not clean up download contents", error),
       );
     }
-    if (this.cleanupFailure !== undefined) throw this.cleanupFailure;
+    if (this.cleanupFailure !== undefined) {
+      throw this.cleanupFailure;
+    }
   }
 
   cancel(): Promise<void> {
-    if (this.closed || this.terminal !== undefined || this.failure !== undefined)
+    if (this.closed || this.terminal !== undefined || this.failure !== undefined) {
       return Promise.resolve();
+    }
     this.cancelRequested = true;
     if (this.item === undefined) {
       this.pendingCancellation = true;
@@ -347,8 +386,8 @@ class Resource {
     }
     try {
       this.item.cancel();
-    } catch (cause) {
-      const error = nativeError("Could not cancel download", cause);
+    } catch (error_) {
+      const error = nativeError("Could not cancel download", error_);
       this.fail(error);
       return Promise.reject(error);
     }
@@ -356,24 +395,31 @@ class Resource {
   }
 
   private checkOpen(): void {
-    if (this.closed) throw closedError();
-    if (this.failure !== undefined) throw this.failure;
+    if (this.closed) {
+      throw closedError();
+    }
+    if (this.failure !== undefined) {
+      throw this.failure;
+    }
   }
 
   private checkActive(): void {
     this.checkOpen();
-    if (this.terminal !== undefined) throw closedError();
+    if (this.terminal !== undefined) {
+      throw closedError();
+    }
   }
 
-  snapshot(): Download.State {
+  snapshot(): DownloadState {
     this.checkOpen();
     return this.state;
   }
 
   pause(): void {
     this.checkActive();
-    if (this.item === undefined)
+    if (this.item === undefined) {
       throw nativeError("Download is not ready", new Error("The native download item is pending"));
+    }
     this.item.pause();
     this.publish(
       this.readItemState(
@@ -386,35 +432,50 @@ class Resource {
 
   resume(): void {
     this.checkActive();
-    if (this.item === undefined)
+    if (this.item === undefined) {
       throw nativeError("Download is not ready", new Error("The native download item is pending"));
+    }
     this.item.resume();
     this.publish(this.readItemState("progressing"));
   }
 
-  awaitDone(): Effect.Effect<Download.Outcome, SewedError, MainContext> {
+  awaitDone(): Effect.Effect<DownloadOutcome, SewedError, MainContext> {
     return Effect.andThen(
       MainContext,
       Effect.suspend(() => {
-        if (this.closed) return Effect.fail(closedError());
+        if (this.closed) {
+          return Effect.fail(closedError());
+        }
         return Deferred.await(this.done);
       }),
     );
   }
 
-  progress(): Stream.Stream<Download.State, SewedError, MainContext> {
+  progress(): Stream.Stream<DownloadState, SewedError, MainContext> {
     const resource = this;
     return Stream.unwrap(
       Effect.gen(function* () {
         yield* MainContext;
-        if (resource.closed) return Stream.fail(closedError());
-        if (resource.failure !== undefined) return Stream.fail(resource.failure);
-        if (resource.terminal !== undefined) return Stream.succeed(resource.state);
+        if (resource.closed) {
+          return Stream.fail(closedError());
+        }
+        if (resource.failure !== undefined) {
+          return Stream.fail(resource.failure);
+        }
+        if (resource.terminal !== undefined) {
+          return Stream.succeed(resource.state);
+        }
         const subscription: PubSub.Subscription<Update> = yield* PubSub.subscribe(resource.updates);
         yield* PubSub.takeUpTo(subscription, 2);
-        if (resource.failure !== undefined) return Stream.fail(resource.failure);
-        if (resource.closed) return Stream.empty;
-        if (resource.terminal !== undefined) return Stream.succeed(resource.state);
+        if (resource.failure !== undefined) {
+          return Stream.fail(resource.failure);
+        }
+        if (resource.closed) {
+          return Stream.empty;
+        }
+        if (resource.terminal !== undefined) {
+          return Stream.succeed(resource.state);
+        }
         const snapshot = resource.state;
         const updates = Stream.fromChannel(Channel.fromEffectTake(PubSub.take(subscription)));
         return Stream.concat(Stream.succeed(snapshot), updates);
@@ -422,7 +483,7 @@ class Resource {
     );
   }
 
-  handle(): Download.Handle {
+  handle(): DownloadHandle {
     const operation = <A>(run: () => A): Effect.Effect<A, SewedError, MainContext> =>
       Effect.andThen(
         MainContext,
@@ -445,11 +506,12 @@ class Resource {
     return {
       snapshot: operation(() => this.snapshot()),
       details: operation(() => {
-        if (this.item === undefined)
+        if (this.item === undefined) {
           throw nativeError(
             "Download is not ready",
             new Error("The native download item is pending"),
           );
+        }
         return detailsOf(this.item);
       }),
       progress: this.progress(),
@@ -461,13 +523,15 @@ class Resource {
   }
 }
 
-const validate = (options: Download.Options): Download.Options => {
+const validate = (options: DownloadOptions): DownloadOptions => {
   const value = decodeOptions(options);
   try {
     const url = new URL(value.url);
-    if (url.protocol.length === 0) throw new Error("URL has no protocol");
-  } catch (cause) {
-    throw protocolError("Download URL must be absolute", cause);
+    if (url.protocol.length === 0) {
+      throw new Error("URL has no protocol");
+    }
+  } catch (error) {
+    throw protocolError("Download URL must be absolute", error);
   }
   if (!path.isAbsolute(value.savePath)) {
     throw protocolError("Download savePath must be absolute");
@@ -477,8 +541,8 @@ const validate = (options: Download.Options): Download.Options => {
 
 export const start = (
   session: SessionHandle,
-  options: Download.Options,
-): Effect.Effect<Download.Handle, SewedError, MainContext | Scope.Scope> =>
+  options: DownloadOptions,
+): Effect.Effect<DownloadHandle, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
     const value = yield* Effect.try({
@@ -489,11 +553,11 @@ export const start = (
           : protocolError("Could not validate download options", cause),
     });
     const nativeSession = yield* Effect.try({
-      try: () => Session.resolve(session),
+      try: () => sessionResolve(session),
       catch: (cause) => nativeError("Could not resolve download session", cause),
     });
     const updates = yield* PubSub.sliding<Update>({ capacity: 2, replay: 2 });
-    const done = yield* Deferred.make<Download.Outcome, SewedError>();
+    const done = yield* Deferred.make<DownloadOutcome, SewedError>();
     PubSub.publishUnsafe(updates, [initialState]);
     const resource = yield* Effect.acquireRelease(
       Effect.try({
@@ -501,9 +565,9 @@ export const start = (
           const reservation = reserve(nativeSession);
           try {
             return new Resource(nativeSession, value, updates, done, reservation);
-          } catch (cause) {
+          } catch (error) {
             reservation.release();
-            throw cause;
+            throw error;
           }
         },
         catch: (cause) =>

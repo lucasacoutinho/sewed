@@ -1,7 +1,7 @@
 import type { Diagnostics } from "@sewed/core";
 
 export interface Span extends Diagnostics.TraceSpan {
-  readonly events: readonly Pick<Diagnostics.TraceEvent, "name" | "time">[];
+  readonly events: ReadonlyArray<Pick<Diagnostics.TraceEvent, "name" | "time">>;
 }
 
 export interface RuntimeStats extends Diagnostics.Placement {
@@ -59,16 +59,16 @@ export interface HealthBudget {
 
 export interface HealthReport {
   readonly ok: boolean;
-  readonly violations: readonly string[];
+  readonly violations: ReadonlyArray<string>;
 }
 
 export interface Health {
-  readonly runtimes: readonly Diagnostics.RuntimeSample[];
-  readonly runtimeStats: readonly RuntimeStats[];
-  readonly blocking: readonly Diagnostics.BlockingEvent[];
-  readonly memory: readonly MemorySummary[];
-  readonly leaks: readonly LeakWarning[];
-  readonly queues: readonly Diagnostics.QueueSample[];
+  readonly runtimes: ReadonlyArray<Diagnostics.RuntimeSample>;
+  readonly runtimeStats: ReadonlyArray<RuntimeStats>;
+  readonly blocking: ReadonlyArray<Diagnostics.BlockingEvent>;
+  readonly memory: ReadonlyArray<MemorySummary>;
+  readonly leaks: ReadonlyArray<LeakWarning>;
+  readonly queues: ReadonlyArray<Diagnostics.QueueSample>;
   readonly dropped: number;
   readonly evicted: number;
   readonly complete: boolean;
@@ -78,7 +78,7 @@ export interface Snapshot {
   readonly capturedAt: number;
   readonly capacity: number;
   readonly diagnostics: Diagnostics.Snapshot;
-  readonly spans: readonly Span[];
+  readonly spans: ReadonlyArray<Span>;
   readonly evictedSpans: number;
   readonly droppedTraceEvents: number;
   readonly health: Health;

@@ -42,7 +42,7 @@ const SubmenuFields = {
   enabled: Schema.optionalKey(Schema.Boolean),
 };
 interface Submenu extends Schema.Struct.Type<typeof SubmenuFields> {
-  readonly items: readonly [Item, ...Item[]];
+  readonly items: readonly [Item, ...Array<Item>];
 }
 const Items = Schema.NonEmptyArray(Schema.suspend((): Schema.Codec<Item> => Item)).check(
   Schema.makeFilter(
@@ -132,15 +132,15 @@ const RoledSubmenuFields = {
 
 interface RoledOpenSubmenu extends Schema.Struct.Type<typeof RoledSubmenuFields> {
   readonly role: (typeof OpenSubmenuRoles)[number];
-  readonly items: readonly [ApplicationItem, ...ApplicationItem[]];
+  readonly items: readonly [ApplicationItem, ...Array<ApplicationItem>];
 }
 interface LabeledOpenSubmenu extends Schema.Struct.Type<typeof SubmenuFields> {
-  readonly items: readonly [ApplicationItem, ...ApplicationItem[]];
+  readonly items: readonly [ApplicationItem, ...Array<ApplicationItem>];
 }
 type OpenApplicationSubmenu = RoledOpenSubmenu | LabeledOpenSubmenu;
 interface FilledApplicationSubmenu extends Schema.Struct.Type<typeof RoledSubmenuFields> {
   readonly role: (typeof FilledSubmenuRoles)[number];
-  readonly items: readonly ApplicationItem[];
+  readonly items: ReadonlyArray<ApplicationItem>;
 }
 type ApplicationSubmenu = OpenApplicationSubmenu | FilledApplicationSubmenu;
 
@@ -199,13 +199,19 @@ export const ApplicationItem = Schema.Union([
 ]);
 export type ApplicationItem = typeof ApplicationItem.Type;
 
-const uniqueIds = (items: readonly (Item | ApplicationItem)[]) => {
+const uniqueIds = (items: ReadonlyArray<Item | ApplicationItem>) => {
   const ids = new Set<string>();
-  const unique = (items: readonly (Item | ApplicationItem)[]): boolean =>
+  const unique = (items: ReadonlyArray<Item | ApplicationItem>): boolean =>
     items.every((item) => {
-      if (item.kind === "separator" || item.kind === "role") return true;
-      if (item.kind === "submenu") return unique(item.items);
-      if (ids.has(item.id)) return false;
+      if (item.kind === "separator" || item.kind === "role") {
+        return true;
+      }
+      if (item.kind === "submenu") {
+        return unique(item.items);
+      }
+      if (ids.has(item.id)) {
+        return false;
+      }
       ids.add(item.id);
       return true;
     });

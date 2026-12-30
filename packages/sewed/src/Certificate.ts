@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import * as Decision from "./Decision.ts";
+import { definePolicy, Pass } from "./Decision.ts";
 
 /** How a host's certificate is judged: Chromium's verdict, unconditional trust, or one pinned fingerprint. */
 export const Trust = Schema.Union([
@@ -72,11 +72,17 @@ const withinDnsBounds = (host: string): boolean =>
 const canonicalPattern = (
   pattern: string,
 ): { readonly wildcard: boolean; readonly host: string } | undefined => {
-  if (!spelling.test(pattern)) return undefined;
+  if (!spelling.test(pattern)) {
+    return undefined;
+  }
   const wildcard = pattern.startsWith("*.");
   const parsed = URL.parse(`https://${wildcard ? pattern.slice(2) : pattern}`)?.hostname;
-  if (parsed === undefined || parsed === "") return undefined;
-  if (wildcard && isAddress(parsed)) return undefined;
+  if (parsed === undefined || parsed === "") {
+    return undefined;
+  }
+  if (wildcard && isAddress(parsed)) {
+    return undefined;
+  }
   const host = bare(parsed);
   return withinDnsBounds(host) ? { wildcard, host } : undefined;
 };
@@ -146,7 +152,7 @@ export type Presented = typeof Presented.Type;
  * malformed pattern that could otherwise match it, but this is the belt to that schema's braces —
  * it covers the event this compiles against, not the rules.
  */
-export const Policy = Decision.definePolicy({
+export const Policy = definePolicy({
   rules: Rules,
   compile: (rules) => {
     // `Rule`'s own schema already proved every hostname here decodes through canonicalPattern —
@@ -161,14 +167,18 @@ export const Policy = Decision.definePolicy({
       readonly certificate: { readonly fingerprint: string };
     }) => {
       const hostname = bare(event.hostname);
-      if (hostname === "") return Decision.Pass;
+      if (hostname === "") {
+        return Pass;
+      }
       const rule = compiled.find(
         ({ pattern }) =>
           pattern !== undefined &&
           (hostname === pattern.host ||
             (pattern.wildcard && hostname.endsWith(`.${pattern.host}`))),
       );
-      if (rule === undefined || rule.trust === "system") return Decision.Pass;
+      if (rule === undefined || rule.trust === "system") {
+        return Pass;
+      }
       return rule.trust === "always" || event.certificate.fingerprint === rule.trust.fingerprint
         ? "trust"
         : "reject";

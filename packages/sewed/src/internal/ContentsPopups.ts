@@ -1,16 +1,17 @@
-import { BrowserWindow, screen, type WebContents } from "electron";
+import { BrowserWindow, screen } from "electron";
+import type { WebContents } from "electron";
 import { Deferred, Effect, Exit, Scope } from "effect";
 import type { Context, Stream } from "effect";
 import { MainContext } from "../RuntimeContext.ts";
 import type { SewedError } from "../SewedError.ts";
 import type { Blocked } from "../WebContents.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as Handles from "./Handles.ts";
+import { handleIdOf } from "./ContentsRegistry.ts";
+import { contents as handlesContents } from "./Handles.ts";
 import { nativeImageOf } from "./ImageSource.ts";
-import * as Observers from "./Observers.ts";
-import * as GuestContents from "./GuestContents.ts";
+import { make as observersMake } from "./Observers.ts";
+import { acquire } from "./GuestContents.ts";
 import type { Core } from "./WebContentsCore.ts";
-import * as Window from "./Window.ts";
+import { register as windowRegister } from "./Window.ts";
 
 /**
  * The window a page opened with `window.open`, once `Decidables.WebContents.Popup` allowed it, as
@@ -49,7 +50,7 @@ export interface Installed {
  * their Effects with.
  */
 export const install = (opener: WebContents, services: Context.Context<MainContext>): Installed => {
-  const opened = Observers.make<Handle>("Popup");
+  const opened = observersMake<Handle>("Popup");
   const live = new Set<BrowserWindow>();
   const own = (window: BrowserWindow, url: string) =>
     Effect.gen(function* () {
@@ -61,34 +62,33 @@ export const install = (opener: WebContents, services: Context.Context<MainConte
         first = undefined;
       });
       const nested = install(guest, services);
-      const { lifetime, blocked, contents, control, id, release } = yield* GuestContents.acquire(
-        guest,
-        {
-          imageOf: nativeImageOf,
-          displayScaleFactor: () =>
-            window.isDestroyed()
-              ? screen.getPrimaryDisplay().scaleFactor
-              : screen.getDisplayMatching(window.getBounds()).scaleFactor,
-          popup: nested.create,
-          allows: (target) => first !== undefined && target.href === first,
-        },
-      );
+      const { lifetime, blocked, contents, control, id, release } = yield* acquire(guest, {
+        imageOf: nativeImageOf,
+        displayScaleFactor: () =>
+          window.isDestroyed()
+            ? screen.getPrimaryDisplay().scaleFactor
+            : screen.getDisplayMatching(window.getBounds()).scaleFactor,
+        popup: nested.create,
+        allows: (target) => first !== undefined && target.href === first,
+      });
       const handle: Handle = {
         id,
-        openerId: ContentsRegistry.handleIdOf(opener.id) ?? null,
+        openerId: handleIdOf(opener.id) ?? null,
         webContents: contents,
         blocked: blocked.stream,
         popups: nested.popups,
         close: Effect.andThen(
           MainContext,
           Effect.sync(() => {
-            if (!window.isDestroyed()) window.destroy();
+            if (!window.isDestroyed()) {
+              window.destroy();
+            }
           }),
         ),
         awaitClosed: Effect.andThen(MainContext, Deferred.await(control.closed)),
       };
-      Window.register(handle, window);
-      const unpublish = Handles.contents.publish(id, contents, () => guest.isDestroyed());
+      windowRegister(handle, window);
+      const unpublish = handlesContents.publish(id, contents, () => guest.isDestroyed());
       yield* Scope.addFinalizer(
         lifetime,
         Effect.sync(() => {
@@ -101,8 +101,11 @@ export const install = (opener: WebContents, services: Context.Context<MainConte
       const end = () => {
         Effect.runForkWith(services)(Scope.close(lifetime, Exit.void));
       };
-      if (window.isDestroyed()) end();
-      else window.once("closed", end);
+      if (window.isDestroyed()) {
+        end();
+      } else {
+        window.once("closed", end);
+      }
       opened.publish(handle);
     });
   return {
@@ -128,7 +131,13 @@ export const install = (opener: WebContents, services: Context.Context<MainConte
     },
     popups: opened.stream,
     release: () => {
-      for (const window of [...live]) if (!window.isDestroyed()) window.destroy();
+      // Destroying a window removes it from `live`.
+      const windows = [...live];
+      for (const window of windows) {
+        if (!window.isDestroyed()) {
+          window.destroy();
+        }
+      }
       live.clear();
       opened.finish();
     },

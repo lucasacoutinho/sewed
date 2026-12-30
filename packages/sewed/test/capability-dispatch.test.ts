@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Context, Effect, Exit, Layer, Schema } from "effect";
-import * as Headers from "effect/http/Headers";
+import { empty } from "effect/http/Headers";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { RequestId } from "effect/rpc/RpcMessage";
 
@@ -22,12 +22,12 @@ const metadataFor = (rpc: EchoRpc) => ({
   rpc,
   requestId: RequestId("1"),
   remoteParentSpan: undefined,
-  headers: Headers.empty,
+  headers: empty,
   client: new Rpc.ServerClient(0),
 });
 
-describe("handler entries", () => {
-  it("resolves one entry per rpc key and invokes it with the payload", async () => {
+void describe("handler entries", () => {
+  void it("resolves one entry per rpc key and invokes it with the payload", async () => {
     const handlers = Protocol.toLayer({ echo: ({ value }) => Effect.succeed(value) });
     const result = await Effect.runPromise(
       Effect.scoped(
@@ -51,7 +51,7 @@ describe("handler entries", () => {
   // the entry's own context is the only place it comes from: without it the call fails. (A handler
   // layer built from an Effect closes over its services instead, and needs nothing at call time.)
   // Dispatching in process therefore has to provide entry.context, exactly as RpcServer does.
-  it("carries the context its layer was built with, which the handler needs", async () => {
+  void it("carries the context its layer was built with, which the handler needs", async () => {
     const handlers = Protocol.toLayer({
       echo: ({ value }) =>
         Effect.map(Greeting, (greeting) => `${greeting.prefix}:${String(value)}`),

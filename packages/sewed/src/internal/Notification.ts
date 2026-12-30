@@ -1,13 +1,22 @@
 import { Notification as NativeNotification } from "electron";
-import { Effect, Layer, Schema, Stream } from "effect";
-import type { Scope } from "effect";
-import * as Capability from "../Capability.ts";
-import * as Notification from "../Notification.ts";
+import { Effect, Schema, Stream } from "effect";
+import type { Scope, Layer } from "effect";
+import { fromHandlers } from "../Capability.ts";
+import {
+  Options as NotificationOptions,
+  capability as notificationCapability,
+} from "../Notification.ts";
+import type {
+  Event as NotificationEvent,
+  Delivered as NotificationDelivered,
+  Activation as NotificationActivation,
+} from "../Notification.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as NotificationPolicy from "./NotificationPolicy.ts";
-import * as Observation from "./Observation.ts";
-import * as Observers from "./Observers.ts";
+import { operations as notificationPolicyOperations } from "./NotificationPolicy.ts";
+import type { Core } from "./NotificationPolicy.ts";
+import { listen } from "./Observation.ts";
+import { make as observersMake } from "./Observers.ts";
 import { only } from "./Platform.ts";
 import { nativeError } from "./NativeOperation.ts";
 
@@ -23,7 +32,7 @@ export {
   protocol,
 } from "../Notification.ts";
 
-const decodeOptions = Schema.decodeUnknownSync(Notification.Options);
+const decodeOptions = Schema.decodeUnknownSync(NotificationOptions);
 
 const closedError = () => new SewedError({ code: "Closed", message: "Notification is closed" });
 
@@ -43,13 +52,13 @@ export const supported: Effect.Effect<boolean, SewedError, MainContext> = operat
 
 export interface Handle {
   /** Finishes when the notification closes or fails; late observers fail with `Closed`. */
-  readonly events: Stream.Stream<Notification.Event, SewedError, MainContext>;
+  readonly events: Stream.Stream<NotificationEvent, SewedError, MainContext>;
   readonly close: Effect.Effect<void, SewedError, MainContext>;
 }
 
 /** Shows a notification for the acquiring scope; closing the scope closes it. */
 export const show = (
-  options: Notification.Options,
+  options: NotificationOptions,
 ): Effect.Effect<Handle, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -58,13 +67,15 @@ export const show = (
       catch: (cause) =>
         new SewedError({ code: "Protocol", message: "Invalid notification options", cause }),
     });
-    const observers = Observers.make<Notification.Event>("Notification");
+    const observers = observersMake<NotificationEvent>("Notification");
     const publish = observers.publish;
     const finish = observers.finish;
     let released = false;
     const release = (notification: NativeNotification) =>
       Effect.sync(() => {
-        if (released) return;
+        if (released) {
+          return;
+        }
         released = true;
         finish();
         try {
@@ -79,28 +90,28 @@ export const show = (
         try: () => {
           const notification = new NativeNotification({
             title: settings.title,
-            ...(settings.body === undefined ? {} : { body: settings.body }),
-            ...(settings.subtitle === undefined ? {} : { subtitle: settings.subtitle }),
-            ...(settings.silent === undefined ? {} : { silent: settings.silent }),
-            ...(settings.urgency === undefined ? {} : { urgency: settings.urgency }),
-            ...(settings.timeout === undefined ? {} : { timeoutType: settings.timeout }),
-            ...(settings.icon === undefined ? {} : { icon: settings.icon }),
+            ...(settings.body === undefined ? null : { body: settings.body }),
+            ...(settings.subtitle === undefined ? null : { subtitle: settings.subtitle }),
+            ...(settings.silent === undefined ? null : { silent: settings.silent }),
+            ...(settings.urgency === undefined ? null : { urgency: settings.urgency }),
+            ...(settings.timeout === undefined ? null : { timeoutType: settings.timeout }),
+            ...(settings.icon === undefined ? null : { icon: settings.icon }),
             ...(settings.actions === undefined
-              ? {}
+              ? null
               : {
                   actions: settings.actions.map(({ text }) => ({ type: "button" as const, text })),
                 }),
             ...(settings.reply === undefined
-              ? {}
+              ? null
               : { hasReply: true, replyPlaceholder: settings.reply.placeholder }),
             ...(settings.closeButtonText === undefined
-              ? {}
+              ? null
               : { closeButtonText: settings.closeButtonText }),
-            ...(settings.id === undefined ? {} : { id: settings.id }),
-            ...(settings.groupId === undefined ? {} : { groupId: settings.groupId }),
-            ...(settings.groupTitle === undefined ? {} : { groupTitle: settings.groupTitle }),
-            ...(settings.sound === undefined ? {} : { sound: settings.sound }),
-            ...(settings.toastXml === undefined ? {} : { toastXml: settings.toastXml }),
+            ...(settings.id === undefined ? null : { id: settings.id }),
+            ...(settings.groupId === undefined ? null : { groupId: settings.groupId }),
+            ...(settings.groupTitle === undefined ? null : { groupTitle: settings.groupTitle }),
+            ...(settings.sound === undefined ? null : { sound: settings.sound }),
+            ...(settings.toastXml === undefined ? null : { toastXml: settings.toastXml }),
           });
           return notification;
         },
@@ -132,7 +143,9 @@ export const show = (
     return {
       events,
       close: operation(() => {
-        if (observers.finished) throw closedError();
+        if (observers.finished) {
+          throw closedError();
+        }
         native.close();
         finish();
       }),
@@ -141,7 +154,7 @@ export const show = (
 
 // Electron only ever sees options the schema accepted. One request is one notification: the
 // request's own scope owns it, so interrupting the request closes it.
-const core: NotificationPolicy.Core<MainContext> = {
+const core: Core<MainContext> = {
   show: (options) =>
     Stream.scoped(Stream.unwrap(Effect.map(show(options), (handle) => handle.events))),
 };
@@ -151,10 +164,10 @@ const core: NotificationPolicy.Core<MainContext> = {
  * `Capability.serve(Notification.capability)` gives a document exactly the checks a main-side call
  * obeys.
  */
-export const native = (): Layer.Layer<typeof Notification.capability, SewedError, MainContext> =>
-  Capability.fromHandlers(Notification.capability, (implement) =>
+export const native = (): Layer.Layer<typeof notificationCapability, SewedError, MainContext> =>
+  fromHandlers(notificationCapability, (implement) =>
     implement(
-      Effect.map(NotificationPolicy.operations(core), (operations) => ({
+      Effect.map(notificationPolicyOperations(core), (operations) => ({
         show: (options) => operations.show(options),
       })),
     ),
@@ -175,7 +188,7 @@ const refused = <A>(message: string, run: () => A): Effect.Effect<A, SewedError>
  * delivered none, so this answers an empty list there.
  */
 export const delivered: Effect.Effect<
-  ReadonlyArray<Notification.Delivered>,
+  ReadonlyArray<NotificationDelivered>,
   SewedError,
   MainContext
 > = Effect.andThen(
@@ -230,17 +243,17 @@ export const removeAll: Effect.Effect<void, SewedError, MainContext> = operation
  * it was collected, and for the toast that launched the application. Electron keeps one handler,
  * so one observer at a time receives them.
  */
-export const activations: Stream.Stream<Notification.Activation, SewedError, MainContext> =
-  Observation.listen<Notification.Activation>("Notification activation", (offer) =>
+export const activations: Stream.Stream<NotificationActivation, SewedError, MainContext> =
+  listen<NotificationActivation>("Notification activation", (offer) =>
     operation(() => {
       only(["win32"], "Notification activation");
       NativeNotification.handleActivation((details) =>
         offer({
           type: details.type,
           arguments: details.arguments,
-          ...(details.actionIndex === undefined ? {} : { actionIndex: details.actionIndex }),
-          ...(details.reply === undefined ? {} : { reply: details.reply }),
-          ...(details.userInputs === undefined ? {} : { userInputs: { ...details.userInputs } }),
+          ...(details.actionIndex === undefined ? null : { actionIndex: details.actionIndex }),
+          ...(details.reply === undefined ? null : { reply: details.reply }),
+          ...(details.userInputs === undefined ? null : { userInputs: { ...details.userInputs } }),
         }),
       );
       return () => {

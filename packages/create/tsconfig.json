@@ -1,0 +1,8 @@
+{
+  "extends": "./template/tsconfig.json",
+  "compilerOptions": {
+    "rootDirs": ["template", "template-electrobun"],
+    "types": ["bun", "vite/client"]
+  },
+  "include": ["template-electrobun/**/*.ts", "template-electrobun/**/*.tsx"]
+}

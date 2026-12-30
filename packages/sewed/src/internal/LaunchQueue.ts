@@ -25,10 +25,12 @@ export const make = <A>(what: string, decode: (value: unknown) => A): LaunchQueu
   let state: "Idle" | "Observing" | "Closed" = "Idle";
   return {
     offer(value) {
-      if (state === "Closed") return;
+      if (state === "Closed") {
+        return;
+      }
       try {
         const request = decode(value);
-        if (Buffer.byteLength(JSON.stringify(request)) > 262144) {
+        if (Buffer.byteLength(JSON.stringify(request)) > 262_144) {
           throw new SewedError({ code: "Limit", message: `${what} exceeds 256 KiB` });
         }
         if (!Queue.offerUnsafe(queue, request)) {
@@ -37,16 +39,16 @@ export const make = <A>(what: string, decode: (value: unknown) => A): LaunchQueu
             Cause.fail(new SewedError({ code: "Limit", message: `${what} queue is full` })),
           );
         }
-      } catch (cause) {
+      } catch (error) {
         Queue.failCauseUnsafe(
           queue,
           Cause.fail(
-            cause instanceof SewedError
-              ? cause
+            error instanceof SewedError
+              ? error
               : new SewedError({
                   code: "Protocol",
                   message: `Invalid ${what.toLowerCase()}`,
-                  cause,
+                  cause: error,
                 }),
           ),
         );
@@ -56,20 +58,24 @@ export const make = <A>(what: string, decode: (value: unknown) => A): LaunchQueu
       Effect.gen(function* () {
         yield* Effect.acquireRelease(
           Effect.suspend(() => {
-            if (state === "Closed")
+            if (state === "Closed") {
               return Effect.fail(
                 new SewedError({ code: "Closed", message: `${what} owner is closed` }),
               );
-            if (state === "Observing")
+            }
+            if (state === "Observing") {
               return Effect.fail(
                 new SewedError({ code: "Limit", message: `${what} already has a consumer` }),
               );
+            }
             state = "Observing";
             return Effect.void;
           }),
           () =>
             Effect.sync(() => {
-              if (state === "Observing") state = "Idle";
+              if (state === "Observing") {
+                state = "Idle";
+              }
             }),
         );
         return Stream.fromQueue(queue);

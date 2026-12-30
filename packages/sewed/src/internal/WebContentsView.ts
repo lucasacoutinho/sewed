@@ -1,14 +1,15 @@
-import * as Handles from "./Handles.ts";
+import { contentsOfView, registerView, contents as handlesContents } from "./Handles.ts";
 import { WebContentsView as NativeWebContentsView, session as nativeSession } from "electron";
 import { Effect, Exit, Schema, Scope } from "effect";
 import { preloadPath } from "../PreloadPath.ts";
 import { generateInstanceId } from "../InstanceId.ts";
-import type * as Public from "../WebContentsView.ts";
+import type { Options } from "../WebContentsView.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as ContentsRegistry from "./ContentsRegistry.ts";
-import * as Session from "./Session.ts";
-import { type Attachable, contentsLifecycle, register, viewIdentity } from "./View.ts";
+import { register as contentsRegistryRegister } from "./ContentsRegistry.ts";
+import { fromNative, resolve as sessionResolve } from "./Session.ts";
+import { contentsLifecycle, register, viewIdentity } from "./View.ts";
+import type { Attachable } from "./View.ts";
 import { webContents } from "./WebContents.ts";
 import { protocolError } from "./ProtocolError.ts";
 import { decoded } from "./WebContentsCore.ts";
@@ -24,7 +25,7 @@ export interface Handle extends Attachable {
 }
 
 export const make = (
-  options: Public.Options = {},
+  options: Options = {},
 ): Effect.Effect<Handle, SewedError, MainContext | Scope.Scope> =>
   Effect.gen(function* () {
     yield* MainContext;
@@ -41,20 +42,23 @@ export const make = (
       try: () => {
         if (options.cloneOf !== undefined) {
           // The clone's preferences are its original's, which this module fixed when it made it.
-          if (options.session !== undefined || throttling !== undefined)
+          if (options.session !== undefined || throttling !== undefined) {
             throw protocolError(
               "A cloned view takes its session and preferences from its original",
             );
-          const original = Handles.contentsOfView(options.cloneOf);
-          if (original === undefined)
+          }
+          const original = contentsOfView(options.cloneOf);
+          if (original === undefined) {
             throw protocolError("The view to clone is not a Sewed WebContentsView");
-          if (original.isDestroyed())
+          }
+          if (original.isDestroyed()) {
             throw new SewedError({ code: "Closed", message: "The view to clone is closed" });
+          }
           return new NativeWebContentsView({ webContents: original.clone() });
         }
         const session =
           options.session === undefined
-            ? Session.fromNative(nativeSession.defaultSession)
+            ? fromNative(nativeSession.defaultSession)
             : options.session;
         return new NativeWebContentsView({
           webPreferences: {
@@ -62,8 +66,8 @@ export const make = (
             contextIsolation: true,
             sandbox: true,
             nodeIntegration: false,
-            ...(throttling === undefined ? {} : { backgroundThrottling: throttling }),
-            session: Session.resolve(session),
+            ...(throttling === undefined ? null : { backgroundThrottling: throttling }),
+            session: sessionResolve(session),
           },
         });
       },
@@ -79,7 +83,7 @@ export const make = (
       const { contents } = yield* webContents(nativeContents).pipe(Scope.provide(lifetime));
       yield* view.observe;
       const id = yield* generateInstanceId();
-      const unregister = ContentsRegistry.register(nativeContents.id, id);
+      const unregister = contentsRegistryRegister(nativeContents.id, id);
       yield* Scope.addFinalizer(lifetime, Effect.sync(unregister));
       const handle: Handle = {
         [viewIdentity]: true,
@@ -89,12 +93,14 @@ export const make = (
         awaitClosed: view.awaitClosed,
       };
       register(handle, view.state);
-      Handles.registerView(handle, nativeContents);
+      registerView(handle, nativeContents);
       yield* Scope.addFinalizer(
         lifetime,
-        Effect.sync(Handles.contents.publish(id, contents, () => nativeContents.isDestroyed())),
+        Effect.sync(handlesContents.publish(id, contents, () => nativeContents.isDestroyed())),
       );
-      if (nativeContents.isDestroyed()) view.onDestroyed();
+      if (nativeContents.isDestroyed()) {
+        view.onDestroyed();
+      }
       return handle;
     }).pipe(Effect.onError(() => Scope.close(lifetime, Exit.void)));
   });

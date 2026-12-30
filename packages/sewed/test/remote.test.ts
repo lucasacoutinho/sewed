@@ -12,11 +12,21 @@ import {
   Scope,
   Stream,
 } from "effect";
-import * as Headers from "effect/http/Headers";
+import { get as headersGet, fromInput } from "effect/http/Headers";
 import { Rpc, RpcClient, RpcGroup, RpcMiddleware } from "effect/rpc";
-import * as Binding from "../src/Binding.ts";
-import * as Remote from "../src/Remote.ts";
-import * as Testing from "../src/Testing.ts";
+import {
+  slot as bindingSlot,
+  makeBound,
+  layer as bindingLayer,
+  client as bindingClient,
+  to as bindingTo,
+} from "../src/Binding.ts";
+import {
+  make as remoteMake,
+  layer as remoteLayer,
+  acquire as remoteAcquire,
+} from "../src/Remote.ts";
+import { layer as testingLayer, main, host } from "../src/Testing.ts";
 import { SewedError } from "../src/SewedError.ts";
 import type { ClientContext } from "../src/RuntimeContext.ts";
 import type { HandlerServices } from "../src/Runtime.ts";
@@ -64,12 +74,12 @@ const Methods = RpcGroup.make(
   }).middleware(ResourceAuth),
 );
 
-const Definition = Remote.make({
+const Definition = remoteMake({
   payload: Schema.Struct({ path: Schema.String }),
   protocol: Methods,
   error: AcquisitionFailure,
 });
-const Readers = Binding.slot("remote-test/readers", Definition.protocol);
+const Readers = bindingSlot("remote-test/readers", Definition.protocol);
 type WireRpcs = RpcGroup.Rpcs<typeof Definition.protocol>;
 type RemoteHandlers = Layer.Layer<
   HandlerServices<WireRpcs>,
@@ -104,8 +114,10 @@ const fixture = (
     waitCalls: 0,
     streamHeader: undefined,
   };
-  if (!delayedCleanup) Deferred.doneUnsafe(stats.allowCleanup, Effect.void);
-  const handlers: RemoteHandlers = Remote.layer(Definition, ({ path }) => {
+  if (!delayedCleanup) {
+    Deferred.doneUnsafe(stats.allowCleanup, Effect.void);
+  }
+  const handlers: RemoteHandlers = remoteLayer(Definition, ({ path }) => {
     const stateLayer = Layer.effect(
       ResourceState,
       Effect.acquireRelease(
@@ -128,7 +140,7 @@ const fixture = (
     const auth = Layer.succeed(ResourceAuth, (effect, options) =>
       Effect.sync(() => {
         if (options.rpc._tag === "events") {
-          stats.streamHeader = Option.getOrUndefined(Headers.get(options.headers, "x-remote-test"));
+          stats.streamHeader = Option.getOrUndefined(headersGet(options.headers, "x-remote-test"));
         }
       }).pipe(
         Effect.andThen(
@@ -174,22 +186,22 @@ const provideReader = <A, E>(
   program: Effect.Effect<A, E, ClientContext | Scope.Scope>,
   handlers: ReturnType<typeof fixture>["handlers"],
 ): Effect.Effect<A, E | AcquisitionFailure | SewedError, Scope.Scope> =>
-  program.pipe(Effect.provide(Testing.layer(Readers, handlers)));
+  program.pipe(Effect.provide(testingLayer(Readers, handlers)));
 
 const allowCleanup = (stats: Stats) => Deferred.succeed(stats.allowCleanup, undefined);
 
-test("Remote acquisitions keep separate resource contexts and release finalizers", async () => {
+void test("Remote acquisitions keep separate resource contexts and release finalizers", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const first = yield* Remote.acquire(Definition, Readers, { path: "first" });
-          const second = yield* Remote.acquire(Definition, Readers, { path: "second" });
+          const first = yield* remoteAcquire(Definition, Readers, { path: "first" });
+          const second = yield* remoteAcquire(Definition, Readers, { path: "second" });
           assert.equal(yield* first.client.read({ suffix: "x" }), "authorized:first:1:x");
           assert.equal(yield* second.client.read({ suffix: "y" }), "authorized:second:2:y");
           const methodError = yield* first.client.reject().pipe(Effect.flip);
-          assert.ok(methodError instanceof MethodFailure);
+          assert.ok(Schema.is(MethodFailure)(methodError));
           yield* first.release;
           yield* second.release;
           yield* allowCleanup(current.stats);
@@ -202,20 +214,20 @@ test("Remote acquisitions keep separate resource contexts and release finalizers
   assert.equal(current.stats.cleaned, 2);
 });
 
-test("Remote acquisition errors close the pending resource scope", async () => {
+void test("Remote acquisition errors close the pending resource scope", async () => {
   const current = fixture();
   await assert.rejects(
     () =>
       Effect.runPromise(
         Effect.scoped(
           provideReader(
-            Effect.asVoid(Remote.acquire(Definition, Readers, { path: "reject" })),
+            Effect.asVoid(remoteAcquire(Definition, Readers, { path: "reject" })),
             current.handlers,
           ),
         ),
       ),
     (cause: unknown) => {
-      assert.ok(cause instanceof AcquisitionFailure || cause instanceof SewedError);
+      assert.ok(Schema.is(AcquisitionFailure)(cause) || cause instanceof SewedError);
       return true;
     },
   );
@@ -224,13 +236,13 @@ test("Remote acquisition errors close the pending resource scope", async () => {
   assert.equal(current.stats.cleaned, 1);
 });
 
-test("Remote release interrupts active calls and waits for resource finalizers", async () => {
+void test("Remote release interrupts active calls and waits for resource finalizers", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const handle = yield* Remote.acquire(Definition, Readers, { path: "active" });
+          const handle = yield* remoteAcquire(Definition, Readers, { path: "active" });
           const pending = yield* handle.client.wait().pipe(Effect.forkScoped);
           yield* Effect.sleep(20);
           const release = yield* handle.release.pipe(Effect.forkScoped);
@@ -249,13 +261,13 @@ test("Remote release interrupts active calls and waits for resource finalizers",
   assert.equal(current.stats.cleaned, 1);
 });
 
-test("Remote release is idempotent and closes the resource client", async () => {
+void test("Remote release is idempotent and closes the resource client", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const handle = yield* Remote.acquire(Definition, Readers, { path: "closed" });
+          const handle = yield* remoteAcquire(Definition, Readers, { path: "closed" });
           const release = yield* handle.release.pipe(Effect.forkScoped);
           yield* Deferred.await(current.stats.cleanupStarted);
           yield* allowCleanup(current.stats);
@@ -272,13 +284,13 @@ test("Remote release is idempotent and closes the resource client", async () => 
   assert.equal(current.stats.cleaned, 1);
 });
 
-test("Remote caller scope cleanup releases before the binding closes", async () => {
+void test("Remote caller scope cleanup releases before the binding closes", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const handle = yield* Remote.acquire(Definition, Readers, { path: "scope" });
+          const handle = yield* remoteAcquire(Definition, Readers, { path: "scope" });
           assert.equal(
             yield* handle.client.read({ suffix: "cleanup" }),
             "authorized:scope:1:cleanup",
@@ -291,13 +303,13 @@ test("Remote caller scope cleanup releases before the binding closes", async () 
   assert.equal(current.stats.cleaned, 1);
 });
 
-test("Remote explicit release completes while a stream consumer is suspended", async () => {
+void test("Remote explicit release completes while a stream consumer is suspended", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const handle = yield* Remote.acquire(Definition, Readers, { path: "stream" });
+          const handle = yield* remoteAcquire(Definition, Readers, { path: "stream" });
           const consumer = yield* Stream.runForEach(
             handle.client.events(),
             () => Effect.never,
@@ -315,18 +327,18 @@ test("Remote explicit release completes while a stream consumer is suspended", a
   assert.equal(current.stats.cleaned, 1);
 });
 
-test("Remote streamed methods preserve caller headers", async () => {
+void test("Remote streamed methods preserve caller headers", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const handle = yield* Remote.acquire(Definition, Readers, { path: "stream-headers" });
+          const handle = yield* remoteAcquire(Definition, Readers, { path: "stream-headers" });
           const head = yield* Stream.runHead(
             Stream.provideService(
               handle.client.events(),
               RpcClient.CurrentHeaders,
-              Headers.fromInput([["x-remote-test", "caller"]]),
+              fromInput([["x-remote-test", "caller"]]),
             ),
           );
           assert.equal(Option.isSome(head), true);
@@ -340,18 +352,18 @@ test("Remote streamed methods preserve caller headers", async () => {
   assert.equal(current.stats.cleaned, 1);
 });
 
-test("Remote cancels a pending acquisition while the caller scope remains usable", async () => {
+void test("Remote cancels a pending acquisition while the caller scope remains usable", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const pending = yield* Remote.acquire(Definition, Readers, { path: "pending" }).pipe(
+          const pending = yield* remoteAcquire(Definition, Readers, { path: "pending" }).pipe(
             Effect.forkScoped,
           );
           yield* Deferred.await(current.stats.buildStarted);
           yield* Fiber.interrupt(pending);
-          const handle = yield* Remote.acquire(Definition, Readers, { path: "after-pending" });
+          const handle = yield* remoteAcquire(Definition, Readers, { path: "after-pending" });
           assert.equal(
             yield* handle.client.read({ suffix: "usable" }),
             "authorized:after-pending:2:usable",
@@ -367,13 +379,13 @@ test("Remote cancels a pending acquisition while the caller scope remains usable
   assert.equal(current.stats.cleaned, 2);
 });
 
-test("Remote keeps a release lane available at method saturation", async () => {
+void test("Remote keeps a release lane available at method saturation", async () => {
   const current = fixture(true);
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const handle = yield* Remote.acquire(Definition, Readers, { path: "saturated" });
+          const handle = yield* remoteAcquire(Definition, Readers, { path: "saturated" });
           const pending: Array<Fiber.Fiber<string, SewedError>> = [];
           for (let index = 0; index < 62; index += 1) {
             pending.push(yield* handle.client.wait().pipe(Effect.forkScoped));
@@ -398,7 +410,7 @@ test("Remote keeps a release lane available at method saturation", async () => {
           }).pipe(Effect.timeout("2 seconds"));
           assert.equal(outcomes.filter((exit) => exit._tag === "Failure").length, 62);
 
-          const reusable = yield* Remote.acquire(Definition, Readers, { path: "reusable" });
+          const reusable = yield* remoteAcquire(Definition, Readers, { path: "reusable" });
           assert.equal(
             yield* reusable.client.read({ suffix: "after-saturation" }),
             "authorized:reusable:2:after-saturation",
@@ -412,7 +424,7 @@ test("Remote keeps a release lane available at method saturation", async () => {
   assert.equal(current.stats.cleaned, 2);
 });
 
-test("Remote closes its lease scope when connection setup fails", async () => {
+void test("Remote closes its lease scope when connection setup fails", async () => {
   let closed = false;
   const connection: Connection = {
     send: () => undefined,
@@ -421,8 +433,8 @@ test("Remote closes its lease scope when connection setup fails", async () => {
     },
     close: () => undefined,
   };
-  const slot = Binding.slot("remote-test/interrupted-connection", Definition.protocol);
-  const bound = Binding.makeBound(slot, "interrupted-owner", {
+  const slot = bindingSlot("remote-test/interrupted-connection", Definition.protocol);
+  const bound = makeBound(slot, "interrupted-owner", {
     connect: Effect.gen(function* () {
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -436,28 +448,29 @@ test("Remote closes its lease scope when connection setup fails", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const result = yield* Remote.acquire(Definition, slot, { path: "interrupted" }).pipe(
+        const result = yield* remoteAcquire(Definition, slot, { path: "interrupted" }).pipe(
           Effect.exit,
         );
         assert.equal(result._tag, "Failure");
         assert.equal(closed, true);
-      }).pipe(Effect.provide(Layer.provideMerge(Binding.layer([bound]), Testing.main))),
+      }).pipe(Effect.provide(Layer.provideMerge(bindingLayer([bound]), main))),
     ),
   );
 });
 
-test("Remote rejects cross-client and stale lease headers", async () => {
+void test("Remote rejects cross-client and stale lease headers", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       provideReader(
         Effect.gen(function* () {
-          const first = yield* Binding.client(Readers);
-          const second = yield* Binding.client(Readers);
-          const dynamic = first as unknown as Record<string, (input: unknown) => unknown>;
-          const acquire = dynamic["__sewed_remote_acquire"];
-          if (typeof acquire !== "function") throw new Error("Remote acquire client is missing");
-          const stream = acquire({ path: "headers" }) as Stream.Stream<string, unknown>;
+          const first = yield* bindingClient(Readers);
+          const second = yield* bindingClient(Readers);
+          const acquire = first.__sewed_remote_acquire;
+          if (typeof acquire !== "function") {
+            throw new Error("Remote acquire client is missing");
+          }
+          const stream = acquire({ path: "headers" });
           const tokenReady = Deferred.makeUnsafe<string>();
           const acquisition = yield* Stream.runForEach(stream, (token) =>
             Deferred.succeed(tokenReady, token).pipe(Effect.asVoid),
@@ -472,11 +485,15 @@ test("Remote rejects cross-client and stale lease headers", async () => {
           assert.equal(crossClient.code, "Closed");
           const own = yield* RpcClient.withHeaders(first.read({ suffix: "own" }), headers);
           assert.equal(own, "authorized:headers:1:own");
-          const release = dynamic["__sewed_remote_release"];
-          if (typeof release !== "function") throw new Error("Remote release client is missing");
+          const release = first.__sewed_remote_release;
+          if (typeof release !== "function") {
+            throw new Error("Remote release client is missing");
+          }
           const releaseValue = release(undefined);
-          if (!Effect.isEffect(releaseValue)) throw new Error("Remote release client is invalid");
-          yield* RpcClient.withHeaders(releaseValue as Effect.Effect<unknown, unknown>, headers);
+          if (!Effect.isEffect(releaseValue)) {
+            throw new Error("Remote release client is invalid");
+          }
+          yield* RpcClient.withHeaders(releaseValue, headers);
           yield* Fiber.join(acquisition);
           const stale = yield* RpcClient.withHeaders(first.read({ suffix: "stale" }), headers).pipe(
             Effect.flip,
@@ -490,26 +507,24 @@ test("Remote rejects cross-client and stale lease headers", async () => {
   );
 });
 
-test("Remote owner loss finalizes a lease without recreating it", async () => {
+void test("Remote owner loss finalizes a lease without recreating it", async () => {
   const current = fixture();
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const ownerScope = yield* Scope.fork(yield* Effect.scope, "sequential");
-        const owner = yield* Scope.provide(ownerScope)(
-          Testing.host(Definition.protocol, current.handlers),
-        );
+        const owner = yield* Scope.provide(ownerScope)(host(Definition.protocol, current.handlers));
         const call = Effect.gen(function* () {
-          const handle = yield* Remote.acquire(Definition, Readers, { path: "owner-loss" });
+          const handle = yield* remoteAcquire(Definition, Readers, { path: "owner-loss" });
           yield* Scope.close(ownerScope, Exit.void);
           const failure = yield* handle.client.read({ suffix: "after" }).pipe(Effect.flip);
           assert.ok(failure instanceof SewedError);
           const release = yield* handle.release.pipe(Effect.flip);
           assert.ok(release instanceof SewedError);
-        }).pipe(Effect.provide(Binding.layer([Binding.to(Readers, owner)])));
+        }).pipe(Effect.provide(bindingLayer([bindingTo(Readers, owner)])));
         yield* call;
         yield* allowCleanup(current.stats);
-      }).pipe(Effect.provide(Testing.main)),
+      }).pipe(Effect.provide(main)),
     ),
   );
   assert.equal(current.stats.cleaned, 1);

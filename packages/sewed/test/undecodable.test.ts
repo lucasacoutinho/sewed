@@ -5,18 +5,25 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { Binary, Binding, Capability, SewedError } from "../lib/index.js";
 import { makeOwner } from "../lib/Binding.js";
 import { scopedConnection, server } from "../lib/Runtime.js";
-import * as Testing from "../lib/Testing.js";
+import { main, client as testingClient, layer as testingLayer } from "../lib/Testing.js";
+import type { Tamper } from "../lib/Testing.js";
 import { encodeBinary } from "../lib/internal/BinaryWire.js";
 import { isBytes } from "../lib/internal/Bytes.js";
-import {
-  decodeClient,
-  decodeServer,
-  maxMessageBytes,
-  pair,
-  type Connection,
-  type Wire,
-} from "../lib/internal/Transport.js";
+import { decodeClient, decodeServer, maxMessageBytes, pair } from "../lib/internal/Transport.js";
+import type { Connection, Wire } from "../lib/internal/Transport.js";
 import { waitUntil } from "./wait.ts";
+
+const rewrite = (message: Wire, field: "exit" | "headers", value: string): Wire => {
+  if (typeof message !== "string" || !message.includes(`"${value}"`)) {
+    return message;
+  }
+  const parsed: unknown = JSON.parse(message);
+  return typeof parsed === "object" && parsed !== null
+    ? JSON.stringify({ ...parsed, [field]: "bogus" })
+    : message;
+};
+
+const corrupt = (tags: ReadonlyArray<string>) => (tag: string) => tags.includes(tag);
 
 /**
  * One message that fails to decode fails the one call it names, typed, and leaves the connection
@@ -36,9 +43,13 @@ const str8 = Uint8Array.from([
   ...new TextEncoder().encode(marker.slice(1)),
 ]);
 const poison = (message: Wire, poisoned: { count: number }): Wire => {
-  if (typeof message === "string") return message;
+  if (typeof message === "string") {
+    return message;
+  }
   const at = Buffer.from(message.buffer, message.byteOffset, message.byteLength).indexOf(fixstr);
-  if (at < 0) return message;
+  if (at < 0) {
+    return message;
+  }
   const copy = Uint8Array.from(message);
   copy.set(str8, at);
   poisoned.count++;
@@ -77,7 +88,7 @@ const Calls = Capability.define("undecodable", protocol);
 
 interface Tap {
   /** Every connection the client opened. */
-  readonly live: Connection[];
+  readonly live: Array<Connection>;
   /** Opens `slow`'s gate. */
   readonly open: () => void;
   /** Resolves when the owner finalizes `values`' stream. */
@@ -85,13 +96,15 @@ interface Tap {
   /** How many packets `poison` rewrote, either direction. */
   readonly poisoned: { count: number };
   /** The tags of the requests the client has sent, in order. */
-  readonly requests: string[];
+  readonly requests: Array<string>;
   /** Replaces an owner packet before the client receives it; `poison` by default. */
   answer: (message: Wire) => Wire;
 }
 
 const failureOf = (exit: Exit.Exit<unknown, unknown>): SewedError | undefined => {
-  if (Exit.isSuccess(exit)) return undefined;
+  if (Exit.isSuccess(exit)) {
+    return undefined;
+  }
   const error: unknown = Cause.squash(exit.cause);
   return error instanceof SewedError ? error : undefined;
 };
@@ -100,11 +113,11 @@ const overTap = <A, E>(use: (tap: Tap) => Effect.Effect<A, E, typeof Calls | Sco
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const live: Connection[] = [];
+        const live: Array<Connection> = [];
         const gate = Deferred.makeUnsafe<void>();
         const streamEnded = Deferred.makeUnsafe<void>();
         const poisoned = { count: 0 };
-        const requests: string[] = [];
+        const requests: Array<string> = [];
         const tap: Tap = {
           live,
           open: () => Deferred.doneUnsafe(gate, Effect.void),
@@ -119,7 +132,7 @@ const overTap = <A, E>(use: (tap: Tap) => Effect.Effect<A, E, typeof Calls | Sco
             answer: () => Effect.succeed(marker),
             slow: ({ value }) => Deferred.await(gate).pipe(Effect.as(value)),
             values: () =>
-              Stream.make<unknown[]>(1, marker, 3).pipe(
+              Stream.make<Array<unknown>>(1, marker, 3).pipe(
                 Stream.rechunk(1),
                 Stream.concat(Stream.never),
                 Stream.ensuring(Deferred.succeed(streamEnded, undefined)),
@@ -149,8 +162,9 @@ const overTap = <A, E>(use: (tap: Tap) => Effect.Effect<A, E, typeof Calls | Sco
                   const packet = Effect.runSync(
                     Effect.option(Effect.try(() => decodeClient(message, "binary"))),
                   );
-                  if (packet._tag === "Some" && packet.value._tag === "Request")
+                  if (packet._tag === "Some" && packet.value._tag === "Request") {
                     requests.push(packet.value.tag);
+                  }
                   client.send(poison(message, poisoned));
                 },
                 subscribe: (receive, close) =>
@@ -173,7 +187,7 @@ const overTap = <A, E>(use: (tap: Tap) => Effect.Effect<A, E, typeof Calls | Sco
                 Capability.client(Calls),
                 Binding.layer([Binding.to(Calls.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
@@ -217,7 +231,7 @@ const assertOneCallFailed = (
   );
 };
 
-test("an answer that fails the canonical check fails its own call, and a concurrent call succeeds", async () => {
+void test("an answer that fails the canonical check fails its own call, and a concurrent call succeeds", async () => {
   await overTap((tap) =>
     Effect.gen(function* () {
       const calls = yield* Calls;
@@ -230,7 +244,7 @@ test("an answer that fails the canonical check fails its own call, and a concurr
   );
 });
 
-test("an answer that parses but fails the envelope schema fails its own call", async () => {
+void test("an answer that parses but fails the envelope schema fails its own call", async () => {
   await overTap((tap) =>
     Effect.gen(function* () {
       const calls = yield* Calls;
@@ -246,11 +260,11 @@ test("an answer that parses but fails the envelope schema fails its own call", a
   );
 });
 
-test("an undecodable stream value fails its stream, and the owner stops producing", async () => {
+void test("an undecodable stream value fails its stream, and the owner stops producing", async () => {
   await overTap((tap) =>
     Effect.gen(function* () {
       const calls = yield* Calls;
-      const received: unknown[] = [];
+      const received: Array<unknown> = [];
       const result = yield* alongside(
         tap,
         calls.values().pipe(Stream.runForEach((value) => Effect.sync(() => received.push(value)))),
@@ -262,7 +276,7 @@ test("an undecodable stream value fails its stream, and the owner stops producin
   );
 });
 
-test("a bulk answer whose assembled packet fails to decode fails its own call", async () => {
+void test("a bulk answer whose assembled packet fails to decode fails its own call", async () => {
   await overTap((tap) =>
     Effect.gen(function* () {
       const calls = yield* Calls;
@@ -273,7 +287,7 @@ test("a bulk answer whose assembled packet fails to decode fails its own call", 
   );
 });
 
-test("a request the owner cannot decode fails its own call typed, the handler not run", async () => {
+void test("a request the owner cannot decode fails its own call typed, the handler not run", async () => {
   await overTap((tap) =>
     Effect.gen(function* () {
       const calls = yield* Calls;
@@ -284,7 +298,7 @@ test("a request the owner cannot decode fails its own call typed, the handler no
   );
 });
 
-test("an assembled bulk request the owner cannot decode fails its own call typed", async () => {
+void test("an assembled bulk request the owner cannot decode fails its own call typed", async () => {
   await overTap((tap) =>
     Effect.gen(function* () {
       const calls = yield* Calls;
@@ -296,7 +310,7 @@ test("an assembled bulk request the owner cannot decode fails its own call typed
   );
 });
 
-test("a packet that cannot be attributed still fails the connection", async () => {
+void test("a packet that cannot be attributed still fails the connection", async () => {
   for (const [label, packet] of [
     ["malformed", () => new Uint8Array([0xc1])],
     [
@@ -318,7 +332,9 @@ test("a packet that cannot be attributed still fails the connection", async () =
         );
         let sent = false;
         tap.answer = (message) => {
-          if (sent) return message;
+          if (sent) {
+            return message;
+          }
           sent = true;
           return packet();
         };
@@ -332,7 +348,7 @@ test("a packet that cannot be attributed still fails the connection", async () =
   }
 });
 
-test("a request packet naming no request id still closes its connection", async () => {
+void test("a request packet naming no request id still closes its connection", async () => {
   await overTap((tap) =>
     Effect.gen(function* () {
       const calls = yield* Calls;
@@ -362,7 +378,7 @@ test("a request packet naming no request id still closes its connection", async 
   );
 });
 
-test("over the JSON protocol too, a message that parses but does not decode fails its own call", async () => {
+void test("over the JSON protocol too, a message that parses but does not decode fails its own call", async () => {
   const json = RpcGroup.make(
     Rpc.make("echo", {
       payload: { value: Schema.Unknown },
@@ -377,16 +393,10 @@ test("over the JSON protocol too, a message that parses but does not decode fail
   );
   const Json = Capability.define("undecodable-json", json);
   const gate = Deferred.makeUnsafe<void>();
-  const live: Connection[] = [];
+  const live: Array<Connection> = [];
   // The answer to `echo("answer")` loses its exit; the request `echo("request")` loses its
   // headers. Both still parse as JSON and name their request.
-  const rewrite = (message: Wire, field: "exit" | "headers", value: string): Wire => {
-    if (typeof message !== "string" || !message.includes(`"${value}"`)) return message;
-    const parsed: unknown = JSON.parse(message);
-    return typeof parsed === "object" && parsed !== null
-      ? JSON.stringify({ ...parsed, [field]: "bogus" })
-      : message;
-  };
+
   const exits = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -435,7 +445,7 @@ test("over the JSON protocol too, a message that parses but does not decode fail
                 Capability.client(Json),
                 Binding.layer([Binding.to(Json.slot, owner)]),
               ),
-              Testing.main,
+              main,
             ),
           ),
         );
@@ -449,7 +459,7 @@ test("over the JSON protocol too, a message that parses but does not decode fail
   assert.equal(live.length, 1);
 });
 
-test("an undecodable request whose refusal cannot fit one message closes only its own connection", async () => {
+void test("an undecodable request whose refusal cannot fit one message closes only its own connection", async () => {
   // The refusal names the peer's own request id, so a peer can make it too large to send; the
   // owner must end that connection, never throw out of its handler, and keep serving the rest.
   const protocol = Binary.protocol(
@@ -491,7 +501,7 @@ test("an undecodable request whose refusal cannot fit one message closes only it
   await waitUntil(() => hostileClosed, "the hostile connection to close");
 
   const [honest, honestEnd] = pair();
-  const answers: unknown[] = [];
+  const answers: Array<unknown> = [];
   honest.subscribe(
     (message) => answers.push(decodeServer(message, "binary")),
     () => {},
@@ -527,7 +537,7 @@ for (const [name, protocol] of [
   ["the JSON protocol", tamperProtocol("json")],
 ] as const) {
   const capability = Capability.define("tampered", protocol);
-  test(`Testing.client's tamper fails one answer or one request typed over ${name}, and the rest continue`, async () => {
+  void test(`Testing.client's tamper fails one answer or one request typed over ${name}, and the rest continue`, async () => {
     let ran = 0;
     const gate = Deferred.makeUnsafe<void>();
     const handlers = capability.protocol.toLayer({
@@ -536,8 +546,8 @@ for (const [name, protocol] of [
       values: () => Stream.make(1, 2, 3),
       bare: () => Effect.succeed("bare"),
     });
-    const corrupt = (tags: ReadonlyArray<string>) => (tag: string) => tags.includes(tag);
-    const run = (tamper: Testing.Tamper) =>
+
+    const run = (tamper: Tamper) =>
       Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
@@ -549,7 +559,7 @@ for (const [name, protocol] of [
             const after = yield* calls.echo({ value: "after" }).pipe(Effect.exit);
             const bare = yield* calls.bare().pipe(Effect.exit);
             return { echo, values, slow: yield* Fiber.join(slow), after, bare };
-          }).pipe(Effect.provide(Testing.client(capability, handlers, { tamper }))),
+          }).pipe(Effect.provide(testingClient(capability, handlers, { tamper }))),
         ),
       );
 
@@ -583,7 +593,7 @@ for (const [name, protocol] of [
   });
 }
 
-test("Testing.layer's tamper corrupts a bulk answer and a bulk request, each failing its own call", async () => {
+void test("Testing.layer's tamper corrupts a bulk answer and a bulk request, each failing its own call", async () => {
   const Bulk = Binary.protocol(
     RpcGroup.make(
       Binary.bulkAnswer(
@@ -616,7 +626,7 @@ test("Testing.layer's tamper corrupts a bulk answer and a bulk request, each fai
         return { big, upload };
       }).pipe(
         Effect.provide(
-          Testing.layer(slot, handlers, {
+          testingLayer(slot, handlers, {
             tamper: { answer: (tag) => tag === "big", request: (tag) => tag === "upload" },
           }),
         ),

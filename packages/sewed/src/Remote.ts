@@ -1,5 +1,7 @@
-import * as Headers from "effect/http/Headers";
-import { Rpc, RpcClient, RpcGroup, RpcMiddleware, RpcSchema } from "effect/rpc";
+import { get as headersGet, fromInput, merge } from "effect/http/Headers";
+import type { Headers, Input } from "effect/http/Headers";
+import type { RpcGroup } from "effect/rpc";
+import { Rpc, RpcClient, RpcMiddleware, RpcSchema } from "effect/rpc";
 import type { RequestId } from "effect/rpc/RpcMessage";
 import {
   Context,
@@ -14,21 +16,44 @@ import {
   Scope,
   Stream,
 } from "effect";
-import {
-  client as bindingClient,
-  methods,
-  propsOf,
-  table,
-  type Client as BindingClient,
-  type DynamicResult,
-  type Slot,
-} from "./Binding.ts";
+import { client as bindingClient, methods, propsOf, table } from "./Binding.ts";
+import type { Client as BindingClient, DynamicResult, Slot } from "./Binding.ts";
+import { dynamicHandlers } from "./internal/HandlerLayer.ts";
 import { generateInstanceId } from "./InstanceId.ts";
 import { maxRequestsPerConnection } from "./internal/Transport.ts";
 import { location, OwnerContext, sink } from "./internal/Diagnostics.ts";
 import type { HandlerServices } from "./Runtime.ts";
 import type { ClientContext } from "./RuntimeContext.ts";
 import { SewedError } from "./SewedError.ts";
+
+const closeOutcome = (
+  requestedExit: Exit.Exit<unknown, unknown>,
+  closeExit: Exit.Exit<unknown, unknown>,
+  reason: ResourceCloseReason,
+): ResourceCloseOutcome => {
+  if (reason === "release") {
+    if (closeExit._tag === "Success") {
+      return "success";
+    }
+    return Cause.hasInterruptsOnly(closeExit.cause) ? "interrupted" : "failure";
+  }
+  if (reason === "acquisition") {
+    if (closeExit._tag === "Failure" && !Cause.hasInterruptsOnly(closeExit.cause)) {
+      return "failure";
+    }
+    if (requestedExit._tag === "Failure") {
+      return Cause.hasInterruptsOnly(requestedExit.cause) ? "interrupted" : "failure";
+    }
+    return closeExit._tag === "Failure" ? "interrupted" : "failure";
+  }
+  if (closeExit._tag === "Failure") {
+    return Cause.hasInterruptsOnly(closeExit.cause) ? "interrupted" : "failure";
+  }
+  if (requestedExit._tag === "Failure") {
+    return Cause.hasInterruptsOnly(requestedExit.cause) ? "interrupted" : "failure";
+  }
+  return "success";
+};
 
 const acquireTag = "__sewed_remote_acquire" as const;
 const releaseTag = "__sewed_remote_release" as const;
@@ -81,39 +106,15 @@ export interface Definition<
   };
 }
 
-interface PreparedDefinition<
-  Payload extends Schema.Top,
-  Rpcs extends Rpc.Any,
-  Failure extends Schema.Top,
-  Wire extends Rpc.Any,
-> {
-  readonly original: RpcGroup.RpcGroup<Rpcs>;
-  /** The runtime group also contains the private acquisition procedures. */
-  readonly wire: RpcGroup.RpcGroup<Wire>;
-  readonly acquireTag: typeof acquireTag;
-  readonly releaseTag: typeof releaseTag;
-  readonly payload: Payload;
-  readonly failure: Failure;
-}
+const definitions = new WeakSet<object>();
 
-const definitions = new WeakMap<object, unknown>();
-
-const preparedOf = <
-  Payload extends Schema.Top,
-  Rpcs extends Rpc.Any,
-  Failure extends Schema.Top,
-  Wire extends Rpc.Any = WireRpcs<Rpcs, Payload, Failure>,
->(
-  definition: Definition<Payload, Rpcs, Failure, Wire>,
-): PreparedDefinition<Payload, Rpcs, Failure, Wire> => {
-  const prepared = definitions.get(definition);
-  if (prepared === undefined) {
+const validateDefinition = (definition: object) => {
+  if (!definitions.has(definition)) {
     throw new Error("Remote definition was not created by Sewed");
   }
-  return prepared as PreparedDefinition<Payload, Rpcs, Failure, Wire>;
 };
 
-export const make = <
+export function make<
   Payload extends Schema.Top,
   Rpcs extends Rpc.Any,
   Failure extends Schema.Top = Schema.Never,
@@ -121,11 +122,16 @@ export const make = <
   readonly payload: Payload;
   readonly protocol: RpcGroup.RpcGroup<Rpcs>;
   readonly error?: Failure | undefined;
-}): Definition<Payload, Rpcs, Failure, WireRpcs<Rpcs, Payload, Failure>> => {
+}): Definition<Payload, Rpcs, Failure, WireRpcs<Rpcs, Payload, Failure>>;
+export function make<Payload extends Schema.Top, Rpcs extends Rpc.Any>(options: {
+  readonly payload: Payload;
+  readonly protocol: RpcGroup.RpcGroup<Rpcs>;
+  readonly error?: Schema.Top | undefined;
+}): object {
   if (options.protocol.requests.has(acquireTag) || options.protocol.requests.has(releaseTag)) {
     throw new Error("Remote protocol uses Sewed's reserved acquisition tags");
   }
-  const failure = (options.error ?? Schema.Never) as Failure;
+  const failure = options.error ?? Schema.Never;
   const acquire = Rpc.make(acquireTag, {
     payload: options.payload,
     success: leaseToken,
@@ -144,22 +150,15 @@ export const make = <
     protocol: wire,
     methods: options.protocol,
     error: failure,
-  }) as Definition<Payload, Rpcs, Failure, WireRpcs<Rpcs, Payload, Failure>>;
-  definitions.set(definition, {
-    original: options.protocol,
-    wire,
-    acquireTag,
-    releaseTag,
-    payload: options.payload,
-    failure,
-  } satisfies PreparedDefinition<Payload, Rpcs, Failure, WireRpcs<Rpcs, Payload, Failure>>);
+  });
+  definitions.add(definition);
   return definition;
-};
+}
 
 type Metadata = {
   readonly client: Rpc.ServerClient;
   readonly requestId: RequestId;
-  readonly headers: Headers.Headers;
+  readonly headers: Headers;
   readonly rpc: Rpc.Any;
 };
 
@@ -203,7 +202,7 @@ type MiddlewareOptions = {
   readonly requestId: RequestId;
   readonly rpc: Rpc.Any;
   readonly payload: unknown;
-  readonly headers: Headers.Headers;
+  readonly headers: Headers;
 };
 
 type MiddlewareFunction = (effect: UnknownEffect, options: MiddlewareOptions) => UnknownEffect;
@@ -213,8 +212,8 @@ const error = (code: "Closed" | "Protocol" | "Limit", message: string): SewedErr
 
 const leaseKey = (clientId: number, token: string): string => `${clientId}:${token}`;
 
-const tokenOf = (headers: Headers.Headers): string | undefined =>
-  Option.getOrUndefined(Headers.get(headers, leaseHeader));
+const tokenOf = (headers: Headers): string | undefined =>
+  Option.getOrUndefined(headersGet(headers, leaseHeader));
 
 const withoutScope = <R>(context: Context.Context<R>): Context.Context<never> =>
   Context.omit(Scope.Scope)(context);
@@ -222,10 +221,11 @@ const withoutScope = <R>(context: Context.Context<R>): Context.Context<never> =>
 const contextFor = <R>(environment: Context.Context<R>, lease: Lease): Context.Context<never> =>
   withoutScope(Context.merge(environment, lease.context));
 
-const contextKey = (key: string): Context.Key<unknown, unknown> => Context.Service<unknown>(key);
+const contextKey = <Service>(key: string): Context.Key<unknown, Service> =>
+  Context.Service<unknown, Service>(key);
 
 const entryOf = (context: Context.Context<never>, key: string): HandlerEntry | undefined => {
-  const value = Context.getOrUndefined(context, contextKey(key));
+  const value = Context.getOrUndefined(context, contextKey<HandlerEntry>(key));
   if (
     typeof value !== "object" ||
     value === null ||
@@ -234,8 +234,10 @@ const entryOf = (context: Context.Context<never>, key: string): HandlerEntry | u
   ) {
     return undefined;
   }
-  if (typeof value.handler !== "function") return undefined;
-  return value as HandlerEntry;
+  if (typeof value.handler !== "function") {
+    return undefined;
+  }
+  return value;
 };
 
 const trackResult = (
@@ -247,7 +249,9 @@ const trackResult = (
   const value = wrapped ? result.value : result;
   const tracked: UnknownResult = Effect.isEffect(value)
     ? Effect.withFiber((fiber) => {
-        if (lease.releasing) return Effect.fail(error("Closed", "Remote lease is closed"));
+        if (lease.releasing) {
+          return Effect.fail(error("Closed", "Remote lease is closed"));
+        }
         lease.active.add(fiber);
         return Effect.ensuring(
           Effect.provideContext(value, context),
@@ -258,7 +262,9 @@ const trackResult = (
       })
     : Stream.unwrap(
         Effect.withFiber((fiber) => {
-          if (lease.releasing) return Effect.fail(error("Closed", "Remote lease is closed"));
+          if (lease.releasing) {
+            return Effect.fail(error("Closed", "Remote lease is closed"));
+          }
           lease.active.add(fiber);
           const stream = Stream.ensuring(
             Stream.provideContext(value, context),
@@ -281,14 +287,14 @@ const dynamicMethod = <
   Wire extends Rpc.Any,
   R,
 >(
-  prepared: PreparedDefinition<Payload, Rpcs, Failure, Wire>,
+  prepared: Definition<Payload, Rpcs, Failure, Wire>,
   leases: Map<string, Lease>,
   environment: Context.Context<R>,
   tag: string,
   payload: unknown,
   metadata: Metadata,
 ): UnknownWrappedResult => {
-  const request = prepared.original.requests.get(tag);
+  const request = prepared.methods.requests.get(tag);
   if (request === undefined) {
     return Effect.fail(error("Protocol", "Remote method was not declared"));
   }
@@ -337,14 +343,13 @@ const middlewareContext = <Rpcs extends Rpc.Any, R>(
   protocol: RpcGroup.RpcGroup<Rpcs>,
   leases: Map<string, Lease>,
   environment: Context.Context<R>,
-): Context.Context<never> => {
-  const services = new Map<string, unknown>();
-  const resolve = (
-    clientId: number,
-    headers: Headers.Headers,
-  ): Effect.Effect<Lease, SewedError> => {
+): Context.Context<Rpc.Middleware<Rpcs>> => {
+  const services = new Map<string, MiddlewareFunction>();
+  const resolve = (clientId: number, headers: Headers): Effect.Effect<Lease, SewedError> => {
     const token = tokenOf(headers);
-    if (token === undefined) return Effect.fail(error("Protocol", "Remote lease token is missing"));
+    if (token === undefined) {
+      return Effect.fail(error("Protocol", "Remote lease token is missing"));
+    }
     const lease = leases.get(leaseKey(clientId, token));
     return lease === undefined || lease.releasing
       ? Effect.fail(error("Closed", "Remote lease is closed"))
@@ -359,21 +364,26 @@ const middlewareContext = <Rpcs extends Rpc.Any, R>(
   const seen = new Set<string>([LeaseGuard.key]);
   for (const rpc of protocol.requests.values()) {
     for (const middleware of propsOf(rpc).middlewares) {
-      if (seen.has(middleware.key)) continue;
+      if (seen.has(middleware.key)) {
+        continue;
+      }
       seen.add(middleware.key);
       const proxy: MiddlewareFunction = (effect, options) =>
         Effect.flatMap(resolve(options.client.id, options.headers), (lease) => {
-          const value = Context.getOrUndefined(lease.context, contextKey(middleware.key));
+          const value = Context.getOrUndefined(
+            lease.context,
+            contextKey<MiddlewareFunction>(middleware.key),
+          );
           if (typeof value !== "function") {
             return Effect.fail(error("Protocol", "Remote middleware service is missing"));
           }
-          const transformed = (value as MiddlewareFunction)(effect, options);
+          const transformed = value(effect, options);
           return Effect.provideContext(transformed, contextFor(environment, lease));
         });
       services.set(middleware.key, proxy);
     }
   }
-  return Context.makeUnsafe<never>(services);
+  return Context.makeUnsafe<Rpc.Middleware<Rpcs>>(services);
 };
 
 const staticLayer = <
@@ -383,7 +393,7 @@ const staticLayer = <
   Wire extends Rpc.Any,
   R,
 >(
-  prepared: PreparedDefinition<Payload, Rpcs, Failure, Wire>,
+  prepared: Definition<Payload, Rpcs, Failure, Wire>,
   build: (
     payload: Payload["Type"],
   ) => Layer.Layer<
@@ -402,7 +412,11 @@ const staticLayer = <
       let pendingTotal = 0;
       const countForClient = (clientId: number): number => {
         let count = 0;
-        for (const lease of leases.values()) if (lease.clientId === clientId) count += 1;
+        for (const lease of leases.values()) {
+          if (lease.clientId === clientId) {
+            count += 1;
+          }
+        }
         return count;
       };
       const pendingCountForClient = (clientId: number): number =>
@@ -421,16 +435,21 @@ const staticLayer = <
       const releaseReservation = (clientId: number): void => {
         pendingTotal -= 1;
         const count = pendingCountForClient(clientId);
-        if (count <= 1) pendingByClient.delete(clientId);
-        else pendingByClient.set(clientId, count - 1);
+        if (count <= 1) {
+          pendingByClient.delete(clientId);
+        } else {
+          pendingByClient.set(clientId, count - 1);
+        }
       };
       const findLease = (
         clientId: number,
-        headers: Headers.Headers,
+        headers: Headers,
         allowReleasing = false,
       ): Lease | SewedError => {
         const token = tokenOf(headers);
-        if (token === undefined) return error("Protocol", "Remote lease token is missing");
+        if (token === undefined) {
+          return error("Protocol", "Remote lease token is missing");
+        }
         const lease = leases.get(leaseKey(clientId, token));
         if (lease === undefined || (!allowReleasing && lease.releasing)) {
           return error("Closed", "Remote lease is closed");
@@ -442,7 +461,9 @@ const staticLayer = <
           Stream.unwrap(
             Effect.gen(function* () {
               const admission = reserve(metadata.client.id);
-              if (admission !== undefined) return yield* admission;
+              if (admission !== undefined) {
+                return yield* admission;
+              }
               let reserved = true;
               const parentScope = yield* Effect.scope;
               yield* Scope.addFinalizer(
@@ -468,35 +489,18 @@ const staticLayer = <
               const token = yield* generateInstanceId();
               const key = leaseKey(metadata.client.id, token);
               let state: ResourceState = { _tag: "Acquiring" };
-              const closeOutcome = (
-                requestedExit: Exit.Exit<unknown, unknown>,
-                closeExit: Exit.Exit<unknown, unknown>,
-                reason: ResourceCloseReason,
-              ): ResourceCloseOutcome => {
-                if (reason === "release") {
-                  if (closeExit._tag === "Success") return "success";
-                  return Cause.hasInterruptsOnly(closeExit.cause) ? "interrupted" : "failure";
-                }
-                if (reason === "acquisition") {
-                  if (closeExit._tag === "Failure" && !Cause.hasInterruptsOnly(closeExit.cause))
-                    return "failure";
-                  if (requestedExit._tag === "Failure")
-                    return Cause.hasInterruptsOnly(requestedExit.cause) ? "interrupted" : "failure";
-                  return closeExit._tag === "Failure" ? "interrupted" : "failure";
-                }
-                if (closeExit._tag === "Failure")
-                  return Cause.hasInterruptsOnly(closeExit.cause) ? "interrupted" : "failure";
-                if (requestedExit._tag === "Failure")
-                  return Cause.hasInterruptsOnly(requestedExit.cause) ? "interrupted" : "failure";
-                return "success";
-              };
+
               const closeScope = (
                 exit: Exit.Exit<unknown, unknown>,
                 reason: ResourceCloseReason,
               ): CloseEffect =>
                 Effect.suspend(() => {
-                  if (state._tag === "Closing") return Deferred.await(state.done);
-                  if (state._tag === "Closed") return state.exit;
+                  if (state._tag === "Closing") {
+                    return Deferred.await(state.done);
+                  }
+                  if (state._tag === "Closed") {
+                    return state.exit;
+                  }
                   const done = Deferred.makeUnsafe<void>();
                   state = { _tag: "Closing", done };
                   return Effect.uninterruptible(
@@ -520,7 +524,9 @@ const staticLayer = <
                   );
                 });
               const emitResourceChanged = (state: "acquiring" | "ready" | "releasing"): void => {
-                if (observation === undefined) return;
+                if (observation === undefined) {
+                  return;
+                }
                 observation.emit({
                   _tag: "ResourceChanged",
                   resourceId: observation.resourceId,
@@ -531,7 +537,9 @@ const staticLayer = <
                 });
               };
               const markReleasing = (): void => {
-                if (state._tag !== "Ready") return;
+                if (state._tag !== "Ready") {
+                  return;
+                }
                 state = { _tag: "Releasing" };
                 emitResourceChanged("releasing");
               };
@@ -555,7 +563,7 @@ const staticLayer = <
                 }),
               );
               emitResourceChanged("acquiring");
-              const resourceLayer = build(payload as Payload["Type"]);
+              const resourceLayer = build(payload);
               const resourceContext = yield* Layer.buildWithScope(
                 resourceLayer,
                 resourceScope,
@@ -579,8 +587,9 @@ const staticLayer = <
                 markReleasing,
                 releasing: false,
               };
-              if (state._tag !== "Acquiring")
+              if (state._tag !== "Acquiring") {
                 return yield* error("Closed", "Remote lease is closed");
+              }
               state = { _tag: "Ready" };
               leases.set(lease.key, lease);
               reserved = false;
@@ -601,8 +610,12 @@ const staticLayer = <
         Rpc.fork(
           Effect.suspend(() => {
             const lease = findLease(metadata.client.id, metadata.headers, true);
-            if (lease instanceof SewedError) return Effect.fail(lease);
-            if (lease.releasing) return Deferred.await(lease.released).pipe(Effect.asVoid);
+            if (lease instanceof SewedError) {
+              return Effect.fail(lease);
+            }
+            if (lease.releasing) {
+              return Deferred.await(lease.released).pipe(Effect.asVoid);
+            }
             lease.releasing = true;
             lease.markReleasing();
             const cleanup = Fiber.interruptAll(lease.active).pipe(
@@ -619,36 +632,21 @@ const staticLayer = <
           }),
         );
 
-      const handlers: Record<string, DynamicHandler> = {
-        [prepared.acquireTag]: acquire,
-        [prepared.releaseTag]: release,
-      };
-      for (const tag of prepared.original.requests.keys()) {
-        handlers[tag] = (payload, metadata) =>
-          dynamicMethod(prepared, leases, environment, tag, payload, metadata);
-      }
-      // The dynamic table covers every wire tag: both lease procedures plus one dispatching
-      // entry per declared method, and each entry validates its lease before running.
-      const handlersLayer = prepared.wire.toLayer(
-        handlers as unknown as RpcGroup.HandlersFrom<Wire>,
+      const handlers = dynamicHandlers(prepared.protocol, environment, (tag) =>
+        tag === acquireTag
+          ? acquire
+          : tag === releaseTag
+            ? release
+            : (payload, metadata) =>
+                dynamicMethod(prepared, leases, environment, tag, payload, metadata),
       );
-      const combined = Layer.merge(
-        handlersLayer,
-        Layer.succeedContext(middlewareContext(prepared.wire, leases, environment)),
+      return Context.mergeAll(
+        environment,
+        handlers,
+        middlewareContext(prepared.protocol, leases, environment),
       );
-      const scope = yield* Effect.scope;
-      const built = yield* Layer.buildWithScope(combined, scope);
-      // middlewareContext installs the wire group's middleware services by key at runtime;
-      // the static context cannot name them, so the merged context is asserted once here.
-      return Context.merge(environment, built) as unknown as Context.Context<HandlerServices<Wire>>;
     }),
-    // Dynamic handlers cannot state requirements for a generic wire group. Each request receives
-    // its lease context at dispatch, so the layer itself needs only its build environment.
-  ) as Layer.Layer<
-    HandlerServices<Wire>,
-    Failure["Type"] | SewedError,
-    R | Rpc.ServicesServer<Wire>
-  >;
+  );
 
 type RemoteError<Failure extends Schema.Top> = Failure["Type"] | SewedError;
 
@@ -661,7 +659,7 @@ export interface Handle<Rpcs extends Rpc.Any, Failure extends Schema.Top> {
   >;
 }
 
-const withLeaseHeaders = (token: string): Headers.Input => [[leaseHeader, token]];
+const withLeaseHeaders = (token: string): Input => [[leaseHeader, token]];
 
 const resourceClient = <Rpcs extends Rpc.Any, Wire extends Rpc.Any>(
   protocol: RpcGroup.RpcGroup<Rpcs>,
@@ -672,7 +670,9 @@ const resourceClient = <Rpcs extends Rpc.Any, Wire extends Rpc.Any>(
   const dynamic = table(base);
   let activeOperations = 0;
   const admit = Effect.suspend(() => {
-    if (!isOpen()) return Effect.fail(error("Closed", "Remote lease is closed"));
+    if (!isOpen()) {
+      return Effect.fail(error("Closed", "Remote lease is closed"));
+    }
     if (activeOperations >= maxOperationsPerLease) {
       return Effect.fail(error("Limit", "Remote lease operation capacity is full"));
     }
@@ -683,16 +683,19 @@ const resourceClient = <Rpcs extends Rpc.Any, Wire extends Rpc.Any>(
     Effect.sync(() => {
       activeOperations -= 1;
     });
-  const headers = Headers.fromInput(withLeaseHeaders(token));
+  const headers = fromInput(withLeaseHeaders(token));
   return methods(protocol, (tag, rpc) => {
     const streaming = RpcSchema.isStreamSchema(rpc.successSchema);
     const failWith = (failure: SewedError): DynamicResult =>
       streaming ? Stream.fail(failure) : Effect.fail(failure);
     return (input) => {
-      if (!isOpen()) return failWith(error("Closed", "Remote lease is closed"));
+      if (!isOpen()) {
+        return failWith(error("Closed", "Remote lease is closed"));
+      }
       const method = dynamic[tag];
-      if (method === undefined)
+      if (method === undefined) {
         return failWith(error("Protocol", "Remote method client is missing"));
+      }
       if (streaming) {
         return Stream.unwrap(
           Effect.acquireRelease(
@@ -708,7 +711,7 @@ const resourceClient = <Rpcs extends Rpc.Any, Wire extends Rpc.Any>(
                 ? Stream.provideService(
                     result,
                     RpcClient.CurrentHeaders,
-                    Headers.merge(currentHeaders, headers),
+                    merge(currentHeaders, headers),
                   )
                 : Stream.fail(error("Protocol", "Remote method client returned an invalid value"));
             }),
@@ -744,8 +747,20 @@ export const layer = <
     Failure["Type"] | SewedError,
     R
   >,
-): Layer.Layer<HandlerServices<Wire>, Failure["Type"] | SewedError, R | Rpc.ServicesServer<Wire>> =>
-  staticLayer(preparedOf(definition), build);
+): Layer.Layer<
+  HandlerServices<Wire>,
+  Failure["Type"] | SewedError,
+  R | Rpc.ServicesServer<Wire>
+> => {
+  validateDefinition(definition);
+  return staticLayer(definition, build);
+};
+
+// The release tag is reserved by make() and is always a unary void RPC
+// with only SewedError in its error schema.
+const isRelease = (
+  value: DynamicResult | undefined,
+): value is Effect.Effect<void, SewedError, ClientContext | Scope.Scope> => Effect.isEffect(value);
 
 export const acquire = <
   Payload extends Schema.Top,
@@ -759,14 +774,14 @@ export const acquire = <
 ): Effect.Effect<
   Handle<Rpcs, Failure>,
   RemoteError<Failure>,
-  | import("./RuntimeContext.ts").ClientContext
+  | ClientContext
   | Scope.Scope
   | Rpc.MiddlewareClient<Wire>
   | Payload["EncodingServices"]
   | Failure["DecodingServices"]
 > =>
   Effect.gen(function* () {
-    const prepared = preparedOf(definition);
+    validateDefinition(definition);
     if (slot.protocol !== definition.protocol) {
       return yield* error("Protocol", "Remote acquisition slot does not match the definition");
     }
@@ -778,19 +793,19 @@ export const acquire = <
     const handle = yield* Effect.gen(function* () {
       const base = yield* Scope.provide(leaseScope)(bindingClient(slot));
       const dynamic = table(base);
-      const acquireValue = dynamic[prepared.acquireTag]?.(payload);
+      const acquireValue = dynamic[acquireTag]?.(payload);
       if (!Stream.isStream(acquireValue)) {
         return yield* error("Protocol", "Remote acquisition did not return a stream");
       }
       const tokenReady = yield* Deferred.make<string, unknown>();
       let tokenSeen = false;
-      const runner = Stream.runForEach(
-        acquireValue as Stream.Stream<string, unknown, unknown>,
-        (token) => {
-          tokenSeen = true;
-          return Deferred.succeed(tokenReady, token).pipe(Effect.asVoid);
-        },
-      ).pipe(
+      const runner = Stream.runForEach(acquireValue, (token) => {
+        if (typeof token !== "string") {
+          return Effect.fail(error("Protocol", "Remote acquisition returned an invalid lease"));
+        }
+        tokenSeen = true;
+        return Deferred.succeed(tokenReady, token).pipe(Effect.asVoid);
+      }).pipe(
         Effect.onExit((exit) =>
           tokenSeen
             ? Effect.void
@@ -812,23 +827,20 @@ export const acquire = <
         RemoteError<Failure>,
         ClientContext | Rpc.MiddlewareClient<Rpcs>
       > = Effect.suspend(() => {
-        if (state === "released") return Effect.void;
-        if (state === "releasing") return Deferred.await(releaseReady).pipe(Effect.asVoid);
+        if (state === "released") {
+          return Effect.void;
+        }
+        if (state === "releasing") {
+          return Deferred.await(releaseReady).pipe(Effect.asVoid);
+        }
         state = "releasing";
-        const releaseValue = dynamic[prepared.releaseTag]?.(undefined);
+        const releaseValue = dynamic[releaseTag]?.(undefined);
         const remote: Effect.Effect<
           void,
           RemoteError<Failure>,
           ClientContext | Rpc.MiddlewareClient<Rpcs> | Scope.Scope
-        > = Effect.isEffect(releaseValue)
-          ? RpcClient.withHeaders(
-              releaseValue as Effect.Effect<
-                void,
-                RemoteError<Failure>,
-                ClientContext | Rpc.MiddlewareClient<Rpcs> | Scope.Scope
-              >,
-              withLeaseHeaders(token),
-            )
+        > = isRelease(releaseValue)
+          ? RpcClient.withHeaders(releaseValue, withLeaseHeaders(token))
           : Effect.fail(error("Protocol", "Remote release did not return an effect"));
         return Scope.provide(leaseScope)(
           remote.pipe(
@@ -846,7 +858,7 @@ export const acquire = <
         callerScope,
         Effect.provideContext(release, callerContext).pipe(Effect.ignore),
       );
-      const client = resourceClient(prepared.original, base, token, () => state === "open");
+      const client = resourceClient(definition.methods, base, token, () => state === "open");
       return { client, release };
     }).pipe(
       Effect.onExit((exit) =>

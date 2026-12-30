@@ -3,8 +3,23 @@ import { Effect, Schema } from "effect";
 import type { Stream } from "effect";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
-import * as SystemPreferences from "../SystemPreferences.ts";
-import * as Observation from "./Observation.ts";
+import {
+  MediaKind as SystemPreferencesMediaKind,
+  ColorName as SystemPreferencesColorName,
+  SystemColor as SystemPreferencesSystemColor,
+  Defaults as SystemPreferencesDefaults,
+  NotificationCenter as SystemPreferencesNotificationCenter,
+  UserDefaultType,
+  UserDefault,
+} from "../SystemPreferences.ts";
+import type {
+  Animation as SystemPreferencesAnimation,
+  Appearance as SystemPreferencesAppearance,
+  MediaAccess as SystemPreferencesMediaAccess,
+  Change as SystemPreferencesChange,
+  CenterNotification as SystemPreferencesCenterNotification,
+} from "../SystemPreferences.ts";
+import { fromEmitter, listen } from "./Observation.ts";
 import { only } from "./Platform.ts";
 import { decoded, protocolError } from "./ProtocolError.ts";
 import { nativeError, operation } from "./NativeOperation.ts";
@@ -24,16 +39,17 @@ export {
 
 /** Electron leaves platform-specific functions undefined elsewhere; report that as Native. */
 const supported = <K extends keyof typeof systemPreferences>(name: K) => {
-  if (typeof systemPreferences[name] !== "function")
+  if (typeof systemPreferences[name] !== "function") {
     throw nativeError(`${String(name)} is unavailable on this platform`, undefined);
+  }
   return systemPreferences;
 };
 
-const decodeMediaKind = Schema.decodeUnknownSync(SystemPreferences.MediaKind);
-const decodeColorName = Schema.decodeUnknownSync(SystemPreferences.ColorName);
-const decodeSystemColor = Schema.decodeUnknownSync(SystemPreferences.SystemColor);
+const decodeMediaKind = Schema.decodeUnknownSync(SystemPreferencesMediaKind);
+const decodeColorName = Schema.decodeUnknownSync(SystemPreferencesColorName);
+const decodeSystemColor = Schema.decodeUnknownSync(SystemPreferencesSystemColor);
 
-export const animation: Effect.Effect<SystemPreferences.Animation, SewedError, MainContext> =
+export const animation: Effect.Effect<SystemPreferencesAnimation, SewedError, MainContext> =
   operation("Could not read animation settings", () => {
     const settings = systemPreferences.getAnimationSettings();
     return {
@@ -48,14 +64,14 @@ export const accentColor: Effect.Effect<string, SewedError, MainContext> = opera
   () => supported("getAccentColor").getAccentColor(),
 );
 
-export const appearance: Effect.Effect<SystemPreferences.Appearance, SewedError, MainContext> =
+export const appearance: Effect.Effect<SystemPreferencesAppearance, SewedError, MainContext> =
   operation("Could not read the effective appearance", () =>
     supported("getEffectiveAppearance").getEffectiveAppearance(),
   );
 
 export const mediaAccess = (
-  kind: SystemPreferences.MediaKind,
-): Effect.Effect<SystemPreferences.MediaAccess, SewedError, MainContext> =>
+  kind: SystemPreferencesMediaKind,
+): Effect.Effect<SystemPreferencesMediaAccess, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid media kind", () => decodeMediaKind(kind)),
     (value) =>
@@ -65,12 +81,14 @@ export const mediaAccess = (
   );
 
 export const askForMediaAccess = (
-  kind: Exclude<SystemPreferences.MediaKind, "screen">,
+  kind: Exclude<SystemPreferencesMediaKind, "screen">,
 ): Effect.Effect<boolean, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid media kind", () => {
       const value = decodeMediaKind(kind);
-      if (value === "screen") throw protocolError("Screen access cannot be requested");
+      if (value === "screen") {
+        throw protocolError("Screen access cannot be requested");
+      }
       return value;
     }),
     (value) =>
@@ -90,13 +108,15 @@ export const color = (name: string): Effect.Effect<string, SewedError, MainConte
   Effect.andThen(
     decoded("Invalid color name", () => decodeColorName(name)),
     (value) =>
-      operation("Could not read the system color", () =>
-        supported("getColor").getColor(value as Parameters<typeof systemPreferences.getColor>[0]),
-      ),
+      operation("Could not read the system color", () => {
+        // Electron refuses a name it does not know, so any decoded name may reach it.
+        const colors: { getColor(name: string): string } = supported("getColor");
+        return colors.getColor(value);
+      }),
   );
 
 export const systemColor = (
-  name: SystemPreferences.SystemColor,
+  name: SystemPreferencesSystemColor,
 ): Effect.Effect<string, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid system color", () => decodeSystemColor(name)),
@@ -107,8 +127,8 @@ export const systemColor = (
   );
 
 /** Accent and theme color changes; each observer owns its listeners and a queue of 128 changes. */
-export const changes: Stream.Stream<SystemPreferences.Change, SewedError, MainContext> =
-  Observation.fromEmitter<SystemPreferences.Change>("System preference", () => systemPreferences, [
+export const changes: Stream.Stream<SystemPreferencesChange, SewedError, MainContext> =
+  fromEmitter<SystemPreferencesChange>("System preference", () => systemPreferences, [
     [
       "accent-color-changed",
       (_event: unknown, color: unknown) => ({ kind: "accent-color", color: String(color) }),
@@ -118,8 +138,8 @@ export const changes: Stream.Stream<SystemPreferences.Change, SewedError, MainCo
 
 const decodeText = Schema.decodeUnknownSync(Schema.String.check(Schema.isMinLength(1)));
 const decodeFlag = Schema.decodeUnknownSync(Schema.Boolean);
-const decodeDefaults = Schema.decodeUnknownSync(SystemPreferences.Defaults);
-const decodeCenter = Schema.decodeUnknownSync(SystemPreferences.NotificationCenter);
+const decodeDefaults = Schema.decodeUnknownSync(SystemPreferencesDefaults);
+const decodeCenter = Schema.decodeUnknownSync(SystemPreferencesNotificationCenter);
 const decodeEvent = Schema.decodeUnknownSync(
   Schema.NullOr(Schema.String.check(Schema.isMinLength(1))),
 );
@@ -181,7 +201,7 @@ export const swipeTrackingFromScrollEvents: Effect.Effect<boolean, SewedError, M
 
 /** Registers fallback values in the macOS user defaults, used until a key is set. */
 export const registerDefaults = (
-  defaults: SystemPreferences.Defaults,
+  defaults: SystemPreferencesDefaults,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid defaults", () => decodeDefaults(defaults)),
@@ -192,8 +212,8 @@ export const registerDefaults = (
       }),
   );
 
-const decodeUserDefaultType = Schema.decodeUnknownSync(SystemPreferences.UserDefaultType);
-const decodeUserDefault = Schema.decodeUnknownSync(SystemPreferences.UserDefault);
+const decodeUserDefaultType = Schema.decodeUnknownSync(UserDefaultType);
+const decodeUserDefault = Schema.decodeUnknownSync(UserDefault);
 
 /**
  * Reads a key of the macOS user defaults as the given type. What comes back is checked against
@@ -201,8 +221,8 @@ const decodeUserDefault = Schema.decodeUnknownSync(SystemPreferences.UserDefault
  */
 export const userDefault = (
   key: string,
-  type: SystemPreferences.UserDefaultType,
-): Effect.Effect<SystemPreferences.UserDefault, SewedError, MainContext> =>
+  type: UserDefaultType,
+): Effect.Effect<UserDefault, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid user default", () => ({
       key: decodeText(key),
@@ -214,11 +234,11 @@ export const userDefault = (
         const value: unknown = systemPreferences.getUserDefault(request.key, request.type);
         try {
           return decodeUserDefault({ type: request.type, value });
-        } catch (cause) {
+        } catch (error) {
           throw new SewedError({
             code: "Protocol",
             message: `The user default is not stored as ${request.type}`,
-            cause,
+            cause: error,
           });
         }
       }),
@@ -227,7 +247,7 @@ export const userDefault = (
 /** Sets a key of the macOS user defaults to a value of a stated type. */
 export const setUserDefault = (
   key: string,
-  entry: SystemPreferences.UserDefault,
+  entry: UserDefault,
 ): Effect.Effect<void, SewedError, MainContext> =>
   Effect.andThen(
     decoded("Invalid user default", () => ({
@@ -268,7 +288,7 @@ export const removeUserDefault = (key: string): Effect.Effect<void, SewedError, 
       }),
   );
 
-type CenterCallback = (event: string, userInfo: Record<string, unknown>, object: string) => void;
+type CenterCallback = Parameters<typeof systemPreferences.subscribeNotification>[1];
 const centers = {
   distributed: {
     subscribe: (event: string | null, callback: CenterCallback) =>
@@ -298,10 +318,10 @@ const centers = {
  * `null`. Each observer holds its own subscription.
  */
 export const notifications = (
-  center: SystemPreferences.NotificationCenter,
+  center: SystemPreferencesNotificationCenter,
   event: string | null,
-): Stream.Stream<SystemPreferences.CenterNotification, SewedError, MainContext> =>
-  Observation.listen<SystemPreferences.CenterNotification>("Notification center", (offer) =>
+): Stream.Stream<SystemPreferencesCenterNotification, SewedError, MainContext> =>
+  listen<SystemPreferencesCenterNotification>("Notification center", (offer) =>
     Effect.andThen(
       decoded("Invalid notification subscription", () => ({
         center: decodeCenter(center),
@@ -325,7 +345,7 @@ export const notifications = (
  * center, which otherwise waits for the receiving application to be active.
  */
 export const postNotification = (
-  center: SystemPreferences.NotificationCenter,
+  center: SystemPreferencesNotificationCenter,
   event: string,
   userInfo: Record<string, Schema.Json> = {},
   deliverImmediately = false,

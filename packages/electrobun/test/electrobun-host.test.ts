@@ -16,6 +16,50 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
+
+const isUint8Array = (value: unknown): value is Uint8Array =>
+  Object.prototype.toString.call(value) === "[object Uint8Array]";
+
+const unexpectedPreloadClose = () => assert.fail("Unexpected preload disconnect");
+
+const AotCheckStdout = Schema.Struct({
+  argv: Schema.Array(Schema.String),
+  tsconfig: Schema.Struct({
+    compilerOptions: Schema.Struct({
+      allowImportingTsExtensions: Schema.optionalKey(Schema.Boolean),
+      moduleResolution: Schema.optionalKey(Schema.String),
+      skipLibCheck: Schema.optionalKey(Schema.Boolean),
+    }),
+  }),
+});
+const decodeAotCheckStdout = Schema.decodeUnknownSync(Schema.fromJsonString(AotCheckStdout));
+const BundledHostStdout = Schema.Struct({
+  mul: Schema.Number,
+  tid: Schema.Number,
+  add: Schema.Number,
+  pid: Schema.Number,
+  mainPid: Schema.Number,
+});
+const decodeBundledHostStdout = Schema.decodeUnknownSync(Schema.fromJsonString(BundledHostStdout));
+const ControlFrame = Schema.Struct({ id: Schema.Number, t: Schema.String });
+const decodeControlFrame = Schema.decodeUnknownSync(Schema.fromJsonString(ControlFrame));
+
+interface EsbuildSyncModule {
+  readonly buildSync: (options: {
+    readonly entryPoints: ReadonlyArray<string>;
+    readonly bundle: boolean;
+    readonly format: "esm";
+    readonly platform: "node";
+    readonly outfile: string;
+    readonly nodePaths: ReadonlyArray<string>;
+  }) => void;
+}
+const isEsbuildSyncModule = (value: unknown): value is EsbuildSyncModule =>
+  typeof value === "object" &&
+  value !== null &&
+  "buildSync" in value &&
+  typeof value.buildSync === "function";
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -32,7 +76,6 @@ import {
   BrowserWindow,
   Clipboard,
   Cookies,
-  type ConnectionBridge,
   DesktopBridge,
   DesktopHost,
   Dialog,
@@ -47,7 +90,16 @@ import {
   Worker,
   host,
 } from "@sewed/core/desktop";
-import * as Electrobun from "../src/index.ts";
+import type { ConnectionBridge } from "@sewed/core/desktop";
+import {
+  makeDriver,
+  createWebSocketBridge as electrobunCreateWebSocketBridge,
+  bundleAssetUrl,
+  run as electrobunRun,
+  GpuWindow as ElectrobunGpuWindow,
+  WGPUView as ElectrobunWGPUView,
+  BrowserView as ElectrobunBrowserView2,
+} from "../src/index.ts";
 import {
   buildAot,
   buildStandaloneCompileArgs,
@@ -89,24 +141,27 @@ const createFakeElectrobun = () => {
   let dockVisible = true;
   let dockBadge = "";
   let dockProgress: number | null = null;
-  let quitCalls: number[] = [];
+  const quitCalls: Array<number> = [];
   const shortcuts = new Map<string, () => void>();
-  const openedExternal: string[] = [];
-  const openedPaths: string[] = [];
-  const revealedPaths: string[] = [];
-  const trashedPaths: string[] = [];
+  const openedExternal: Array<string> = [];
+  const openedPaths: Array<string> = [];
+  const revealedPaths: Array<string> = [];
+  const trashedPaths: Array<string> = [];
   const shownNotifications: Array<{ readonly id: string; readonly title: string }> = [];
   const notificationClickHandlers = new Set<(info: { readonly id?: string }) => void>();
-  let lastAppMenu: ElectrobunMenuItemConfig[] = [];
-  let lastContextMenu: ElectrobunMenuItemConfig[] = [];
+  let lastAppMenu: Array<ElectrobunMenuItemConfig> = [];
+  let lastContextMenu: Array<ElectrobunMenuItemConfig> = [];
   const windows: Array<{
     readonly win: ElectrobunBrowserWindow;
     readonly view: ElectrobunBrowserView;
     readonly options: ElectrobunWindowOptions | undefined;
-    readonly emitWindow: (name: string, event: Record<string, unknown>) => void;
+    readonly emitWindow: (
+      name: string,
+      event: { readonly name?: string; response?: { allow: boolean } },
+    ) => void;
     readonly emitView: (name: string, detail: string) => void;
   }> = [];
-  const cookieStores = new Map<string, ElectrobunCookie[]>();
+  const cookieStores = new Map<string, Array<ElectrobunCookie>>();
 
   class FakeBrowserWindow implements ElectrobunBrowserWindow {
     readonly id = nextWinId++;
@@ -119,7 +174,7 @@ const createFakeElectrobun = () => {
     private alwaysOnTop = false;
     private frame: { x: number; y: number; width: number; height: number };
     private zoom = 1;
-    private rules: string[] = [];
+    private rules: Array<string> = [];
     closed = false;
 
     constructor(options?: ElectrobunWindowOptions) {
@@ -183,7 +238,9 @@ const createFakeElectrobun = () => {
       this.title = title;
     }
     close() {
-      if (this.closed) return;
+      if (this.closed) {
+        return;
+      }
       this.closed = true;
       emitter.emit(`close-${this.id}`, { name: "close", data: { id: this.id } });
     }
@@ -193,7 +250,9 @@ const createFakeElectrobun = () => {
         data: { id: this.id },
       };
       emitter.emit(`will-close-${this.id}`, event);
-      if (event.response?.allow === false) return;
+      if (event.response?.allow === false) {
+        return;
+      }
       this.close();
     }
     activate() {
@@ -268,13 +327,13 @@ const createFakeElectrobun = () => {
     }
   }
 
-  const trays: FakeTray[] = [];
+  const trays: Array<FakeTray> = [];
   class FakeTray implements ElectrobunTray {
     readonly id = nextTrayId++;
     visible = true;
     title = "";
     image = "";
-    menu: ElectrobunMenuItemConfig[] = [];
+    menu: Array<ElectrobunMenuItemConfig> = [];
     constructor(opts?: { readonly title?: string; readonly image?: string }) {
       this.title = opts?.title ?? "";
       this.image = opts?.image ?? "";
@@ -286,7 +345,7 @@ const createFakeElectrobun = () => {
     setImage(img: string) {
       this.image = img;
     }
-    setMenu(menu: ElectrobunMenuItemConfig[]) {
+    setMenu(menu: Array<ElectrobunMenuItemConfig>) {
       this.menu = menu;
     }
     setVisible(visible: boolean) {
@@ -315,8 +374,12 @@ const createFakeElectrobun = () => {
       cookies: {
         get(filter?: { readonly name?: string; readonly domain?: string }) {
           return store.filter((cookie) => {
-            if (filter?.name !== undefined && cookie.name !== filter.name) return false;
-            if (filter?.domain !== undefined && cookie.domain !== filter.domain) return false;
+            if (filter?.name !== undefined && cookie.name !== filter.name) {
+              return false;
+            }
+            if (filter?.domain !== undefined && cookie.domain !== filter.domain) {
+              return false;
+            }
             return true;
           });
         },
@@ -324,8 +387,11 @@ const createFakeElectrobun = () => {
           const idx = store.findIndex(
             (entry) => entry.name === cookie.name && entry.domain === cookie.domain,
           );
-          if (idx >= 0) store[idx] = cookie;
-          else store.push(cookie);
+          if (idx >= 0) {
+            store[idx] = cookie;
+          } else {
+            store.push(cookie);
+          }
           return true;
         },
         remove(_url: string, name: string) {
@@ -340,8 +406,10 @@ const createFakeElectrobun = () => {
           store.length = 0;
         },
       },
-      clearStorageData(types?: readonly string[] | "all") {
-        if (types === "all" || types === undefined || types.includes("cookies")) store.length = 0;
+      clearStorageData(types?: ReadonlyArray<string> | "all") {
+        if (types === "all" || types === undefined || types.includes("cookies")) {
+          store.length = 0;
+        }
       },
     };
   };
@@ -410,7 +478,9 @@ const createFakeElectrobun = () => {
     },
     GlobalShortcut: {
       register(accelerator, cb) {
-        if (shortcuts.has(accelerator)) return false;
+        if (shortcuts.has(accelerator)) {
+          return false;
+        }
         shortcuts.set(accelerator, cb);
         return true;
       },
@@ -513,9 +583,13 @@ const createFakeElectrobun = () => {
         clipboardImage = null;
       },
       clipboardAvailableFormats: () => {
-        const list: string[] = [];
-        if (clipboardText !== null) list.push("text");
-        if (clipboardImage !== null) list.push("image");
+        const list: Array<string> = [];
+        if (clipboardText !== null) {
+          list.push("text");
+        }
+        if (clipboardImage !== null) {
+          list.push("image");
+        }
         return list;
       },
     },
@@ -532,7 +606,9 @@ const createFakeElectrobun = () => {
     trashedPaths,
     shownNotifications,
     triggerNotificationClick: (id: string) => {
-      for (const cb of notificationClickHandlers) cb({ id });
+      for (const cb of notificationClickHandlers) {
+        cb({ id });
+      }
     },
     trays,
     getLastAppMenu: () => lastAppMenu,
@@ -547,7 +623,7 @@ const trayPng = Buffer.from(
   "base64",
 );
 
-test("Windows tray ICO points at each original PNG frame, including 256px entries", () => {
+void test("Windows tray ICO points at each original PNG frame, including 256px entries", () => {
   const large = Buffer.from(trayPng);
   large.writeUInt32BE(256, 16);
   large.writeUInt32BE(256, 20);
@@ -563,7 +639,7 @@ test("Windows tray ICO points at each original PNG frame, including 256px entrie
   assert.throws(() => windowsTrayIcon([new Uint8Array()]), SewedError);
 });
 
-test("A rejected tray image is removed without invalidating the installed one", () => {
+void test("A rejected tray image is removed without invalidating the installed one", () => {
   const image = makeTrayImage();
   try {
     const original = image.install(trayPng, (path) => path);
@@ -588,11 +664,11 @@ test("A rejected tray image is removed without invalidating the installed one", 
   }
 });
 
-test("concurrent loopback requests share one server and scope closure is terminal", async () => {
+void test("concurrent loopback requests share one server and scope closure is terminal", async () => {
   const getPort = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const { serverPort } = yield* Electrobun.makeDriver(createFakeElectrobun().runtime);
+        const { serverPort } = yield* makeDriver(createFakeElectrobun().runtime);
         const [first, second] = yield* Effect.promise(() =>
           Promise.all([serverPort(), serverPort()]),
         );
@@ -604,11 +680,11 @@ test("concurrent loopback requests share one server and scope closure is termina
   await assert.rejects(getPort(), { code: "Closed" });
 });
 
-test("scope closure during loopback startup cannot return a stale port", async () => {
+void test("scope closure during loopback startup cannot return a stale port", async () => {
   const { result } = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const { serverPort } = yield* Electrobun.makeDriver(createFakeElectrobun().runtime);
+        const { serverPort } = yield* makeDriver(createFakeElectrobun().runtime);
         // Bun binds synchronously. Node first finishes binding after this scope closes.
         const port = serverPort();
         return {
@@ -622,12 +698,12 @@ test("scope closure during loopback startup cannot return a stale port", async (
   await result;
 });
 
-test("Portable tray owns byte and scaled images and dispatches menu commands", async () => {
+void test("Portable tray owns byte and scaled images and dispatches menu commands", async () => {
   const fake = createFakeElectrobun();
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const created = yield* Electrobun.makeDriver(fake.runtime);
+        const created = yield* makeDriver(fake.runtime);
         yield* Effect.gen(function* () {
           const tray = yield* Tray.make({
             icon: new Uint8Array(trayPng),
@@ -680,10 +756,10 @@ test("Portable tray owns byte and scaled images and dispatches menu commands", a
     ),
   );
   assert.equal(fake.trays[0]?.visible, false);
-  assert.equal(existsSync(fake.trays[0]!.image), false);
+  assert.equal(existsSync(fake.trays[0].image), false);
 });
 
-test("Windows tray menu translation tracks check gutters, checkboxes, radio groups, and UTF-16 labels", () => {
+void test("Windows tray menu translation tracks check gutters, checkboxes, radio groups, and UTF-16 labels", () => {
   const plain = toWindowsMenuItems([
     { kind: "command", id: "open", label: "Open lbot" },
     { kind: "separator" },
@@ -710,12 +786,12 @@ test("Windows tray menu translation tracks check gutters, checkboxes, radio grou
   assert.deepEqual(toggled?.selection, { kind: "checkbox", id: "mute", checked: true });
   assert.equal(toggled?.items[0]?.kind === "checkbox" && toggled.items[0].checked, true);
 
-  const switched = updateWindowsMenuSelection(toggled!.items, "dark");
+  const switched = updateWindowsMenuSelection(toggled.items, "dark");
   assert.deepEqual(switched?.selection, { kind: "radio", id: "dark" });
   assert.equal(switched?.items[2]?.kind === "radio" && switched.items[2].checked, false);
   assert.equal(switched?.items[3]?.kind === "radio" && switched.items[3].checked, true);
 
-  const nested = updateWindowsMenuSelection(switched!.items, "beta");
+  const nested = updateWindowsMenuSelection(switched.items, "beta");
   assert.deepEqual(nested?.selection, { kind: "checkbox", id: "beta", checked: false });
   assert.equal(
     nested?.items[4]?.kind === "submenu" &&
@@ -725,7 +801,7 @@ test("Windows tray menu translation tracks check gutters, checkboxes, radio grou
   );
 
   const encoded = encodeUtf16Z("Updates…", 8);
-  assert.equal(encoded[7], 0x2026);
+  assert.equal(encoded[7], 0x20_26);
   assert.equal(encoded[8], 0);
   const clamped = encodeUtf16Z("abcdef", 3);
   assert.deepEqual([...clamped], [97, 98, 99, 0]);
@@ -743,13 +819,13 @@ test("Windows tray menu translation tracks check gutters, checkboxes, radio grou
   assert.equal(isRealElectrobunTray(createFakeElectrobun().runtime.Tray), false);
 });
 
-test("Electrobun host passes full desktop conformance (windows, close veto, menus, dialogs, clipboard, shell, session, tray, shortcuts)", async () => {
+void test("Electrobun host passes full desktop conformance (windows, close veto, menus, dialogs, clipboard, shell, session, tray, shortcuts)", async () => {
   const fake = createFakeElectrobun();
 
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const created = yield* Electrobun.makeDriver(fake.runtime, {
+        const created = yield* makeDriver(fake.runtime, {
           appInfo: { name: "Linework", version: "1.2.3" },
           dialogs: {
             save: async () => ({ kind: "selected", path: "/tmp/saved.linework" }),
@@ -834,7 +910,9 @@ test("Electrobun host passes full desktop conformance (windows, close veto, menu
           yield* Clipboard.write({ kind: "image", png: samplePng });
           const img = yield* Clipboard.read("image");
           assert.equal(img?.kind, "image");
-          if (img?.kind === "image") assert.deepEqual([...img.png], [...samplePng]);
+          if (img?.kind === "image") {
+            assert.deepEqual([...img.png], [...samplePng]);
+          }
 
           // Shell policy enforcement.
           yield* Effect.gen(function* () {
@@ -931,7 +1009,7 @@ test("Electrobun host passes full desktop conformance (windows, close veto, menu
   );
 });
 
-test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePack, streaming RPC, security checks, and navigation teardown", async () => {
+void test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePack, streaming RPC, security checks, and navigation teardown", async () => {
   const fake = createFakeElectrobun();
 
   const JsonProtocol = RpcGroup.make(
@@ -964,7 +1042,7 @@ test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePac
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const created = yield* Electrobun.makeDriver(fake.runtime);
+        const created = yield* makeDriver(fake.runtime);
         const hostLayer = Layer.mergeAll(
           Layer.succeed(DesktopHost, created.driver),
           DesktopBridge.mainLayer,
@@ -1004,7 +1082,7 @@ test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePac
           assert.ok(token !== undefined && token.length === 64);
 
           // Verify wrong token is rejected with non-open failure.
-          const badBridge = Electrobun.createWebSocketBridge({
+          const badBridge = electrobunCreateWebSocketBridge({
             port,
             token: "0".repeat(64),
             pageUrl: () => viewEntry.url.href,
@@ -1013,7 +1091,7 @@ test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePac
           badBridge.closeSocket();
 
           // Verify wrong bound URL fails Protocol handshake.
-          const wrongUrlBridge = Electrobun.createWebSocketBridge({
+          const wrongUrlBridge = electrobunCreateWebSocketBridge({
             port,
             token,
             pageUrl: () => "https://attacker.invalid/index.html",
@@ -1024,7 +1102,7 @@ test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePac
           wrongUrlBridge.closeSocket();
 
           // Verify real Renderer.run over the authenticated binary+text loopback WebSocket!
-          const wsBridge = Electrobun.createWebSocketBridge({
+          const wsBridge = electrobunCreateWebSocketBridge({
             port,
             token,
             pageUrl: () => viewEntry.url.href,
@@ -1042,7 +1120,9 @@ test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePac
                 listeners.set(name, set);
               }
               set.add(fn);
-              if (name === "pagehide") Deferred.doneUnsafe(pagehideRegistered, Effect.void);
+              if (name === "pagehide") {
+                Deferred.doneUnsafe(pagehideRegistered, Effect.void);
+              }
             },
             removeEventListener(name: string, fn: () => void) {
               listeners.get(name)?.delete(fn);
@@ -1052,8 +1132,8 @@ test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePac
           try {
             const done = yield* Deferred.make<{
               readonly echoed: string;
-              readonly streamed: readonly number[];
-              readonly reversed: readonly number[];
+              readonly streamed: ReadonlyArray<number>;
+              readonly reversed: ReadonlyArray<number>;
               readonly rejectedCode: string;
             }>();
 
@@ -1096,12 +1176,17 @@ test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePac
 
             // Wait for Renderer.run to install its pagehide listener, then simulate navigation teardown.
             yield* Deferred.await(pagehideRegistered);
-            for (const fn of listeners.get("pagehide") ?? []) fn();
+            for (const fn of listeners.get("pagehide") ?? []) {
+              fn();
+            }
             yield* Fiber.await(fiber);
           } finally {
             wsBridge.closeSocket();
-            if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
-            else (globalThis as { window?: unknown }).window = previousWindow;
+            if (previousWindow === undefined) {
+              delete (globalThis as { window?: unknown }).window;
+            } else {
+              (globalThis as { window?: unknown }).window = previousWindow;
+            }
           }
         }).pipe(Effect.provide(hostLayer));
       }),
@@ -1109,7 +1194,7 @@ test("Electrobun loopback WebSocket bridge executes real JSON, binary MessagePac
   );
 });
 
-test("Electrobun subprocess Utility.spawn runs real out-of-process RPC and cleans up on scope close", async () => {
+void test("Electrobun subprocess Utility.spawn runs real out-of-process RPC and cleans up on scope close", async () => {
   const MathProtocol = RpcGroup.make(
     Rpc.make("pid", { success: Schema.Int, error: SewedError }),
     Rpc.make("add", {
@@ -1125,7 +1210,7 @@ test("Electrobun subprocess Utility.spawn runs real out-of-process RPC and clean
   const exitCode = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const created = yield* Electrobun.makeDriver(fake.runtime);
+        const created = yield* makeDriver(fake.runtime);
         const hostLayer = Layer.mergeAll(
           Layer.succeed(DesktopHost, created.driver),
           DesktopBridge.mainLayer,
@@ -1150,7 +1235,7 @@ test("Electrobun subprocess Utility.spawn runs real out-of-process RPC and clean
   assert.equal(exitCode, 0);
 });
 
-test("Electrobun subprocess utilities round-trip binary slices in both serialization modes", async () => {
+void test("Electrobun subprocess utilities round-trip binary slices in both serialization modes", async () => {
   const protocol = Binary.protocol(
     RpcGroup.make(
       Rpc.make("pid", { success: Schema.Int }),
@@ -1164,7 +1249,7 @@ test("Electrobun subprocess utilities round-trip binary slices in both serializa
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const created = yield* Electrobun.makeDriver(createFakeElectrobun().runtime, {
+          const created = yield* makeDriver(createFakeElectrobun().runtime, {
             utilitySerialization,
           });
           yield* Effect.gen(function* () {
@@ -1189,7 +1274,7 @@ test("Electrobun subprocess utilities round-trip binary slices in both serializa
   }
 });
 
-test("Electrobun portable Worker.spawn runs real worker-thread RPC on Node and Bun", async () => {
+void test("Electrobun portable Worker.spawn runs real worker-thread RPC on Node and Bun", async () => {
   const WorkerMathProtocol = RpcGroup.make(
     Rpc.make("thread", { success: Schema.Int, error: SewedError }),
     Rpc.make("mul", {
@@ -1215,7 +1300,7 @@ test("Electrobun portable Worker.spawn runs real worker-thread RPC on Node and B
   );
 });
 
-test("electrobunAliases maps .hutch/devkit exports and rejects path traversal", () => {
+void test("electrobunAliases maps .hutch/devkit exports and rejects path traversal", () => {
   const dir = mkdtempSync(join(tmpdir(), "sewed-eb-devkit-"));
   try {
     mkdirSync(join(dir, "api/sdks/main"), { recursive: true });
@@ -1245,19 +1330,16 @@ test("electrobunAliases maps .hutch/devkit exports and rejects path traversal", 
   }
 });
 
-test("Electrobun.bundleAssetUrl resolves bundle paths and rejects escapes", () => {
-  const url = Electrobun.bundleAssetUrl("worker.cjs");
+void test("Electrobun.bundleAssetUrl resolves bundle paths and rejects escapes", () => {
+  const url = bundleAssetUrl("worker.cjs");
   assert.equal(url.protocol, "file:");
   assert.ok(url.pathname.endsWith("/worker.cjs"));
-  assert.throws(() => Electrobun.bundleAssetUrl(""), /Invalid Electrobun bundle asset path/);
-  assert.throws(
-    () => Electrobun.bundleAssetUrl("/etc/passwd"),
-    /Invalid Electrobun bundle asset path/,
-  );
-  assert.throws(() => Electrobun.bundleAssetUrl("../secret.js"), /escapes Resources\/app\/bun/);
+  assert.throws(() => bundleAssetUrl(""), /Invalid Electrobun bundle asset path/);
+  assert.throws(() => bundleAssetUrl("/etc/passwd"), /Invalid Electrobun bundle asset path/);
+  assert.throws(() => bundleAssetUrl("../secret.js"), /escapes Resources\/app\/bun/);
 });
 
-test("AOT helpers resolve Linux/macOS bundle layouts, generate FFI launcher, and validate options", () => {
+void test("AOT helpers resolve Linux/macOS bundle layouts, generate FFI launcher, and validate options", () => {
   const dir = mkdtempSync(join(tmpdir(), "sewed-eb-aot-layout-"));
   try {
     const linuxDir = join(dir, "linux-app");
@@ -1430,7 +1512,7 @@ const fixtureNode = () =>
     ? execFileSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).trim()
     : process.execPath;
 
-test("AOT checks and builds use the bundle's compiler and starter entrypoint", () => {
+void test("AOT checks and builds use the bundle's compiler and starter entrypoint", () => {
   const cwd = mkdtempSync(join(tmpdir(), "sewed-eb-aot-"));
   try {
     const layout = resolveBundleLayout(join(cwd, "My App"));
@@ -1443,8 +1525,11 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     assert.throws(() => checkAot("My App", { cwd }), /Bun binary not found/);
 
     const node = fixtureNode();
-    if (process.platform === "win32") copyFileSync(node, layout.bundledBun);
-    else symlinkSync(node, layout.bundledBun);
+    if (process.platform === "win32") {
+      copyFileSync(node, layout.bundledBun);
+    } else {
+      symlinkSync(node, layout.bundledBun);
+    }
     writeFileSync(
       join(cwd, "check"),
       `const fs = require("node:fs");
@@ -1461,16 +1546,7 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     const check = checkAot("My App", { cwd, explain: "guards" });
     assert.equal(check.ok, true, check.stderr);
     assert.equal(check.supported, true);
-    const parsedCheck = JSON.parse(check.stdout) as {
-      readonly argv: string[];
-      readonly tsconfig: {
-        readonly compilerOptions: {
-          readonly allowImportingTsExtensions?: boolean;
-          readonly moduleResolution?: string;
-          readonly skipLibCheck?: boolean;
-        };
-      };
-    };
+    const parsedCheck = decodeAotCheckStdout(check.stdout);
     assert.equal(parsedCheck.argv[0], "--aot");
     assert.match(parsedCheck.argv[1] ?? "", /^--tsconfig-override=.*tsconfig\.aot\.json$/);
     assert.deepEqual(parsedCheck.argv.slice(2), ["--explain=guards", entrypoint]);
@@ -1504,7 +1580,7 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
     rmSync(layout.bundledBun);
     assert.throws(() => buildAot("My App", { ...native, bunPath: node }), /bundled Bun/);
     assert.equal(
-      JSON.parse(checkAot({ ...custom, appDir: "My App" }).stdout).argv.at(-1),
+      decodeAotCheckStdout(checkAot({ ...custom, appDir: "My App" }).stdout).argv.at(-1),
       join(cwd, "other.ts"),
     );
     const original = buildAot({ ...custom, appDir: "My App", mode: "bytecode" });
@@ -1514,7 +1590,7 @@ test("AOT checks and builds use the bundle's compiler and starter entrypoint", (
   }
 });
 
-test("AOT checks distinguish an unsupported compiler from a failed native check", () => {
+void test("AOT checks distinguish an unsupported compiler from a failed native check", () => {
   const cwd = mkdtempSync(join(tmpdir(), "sewed-eb-aot-check-"));
   try {
     const options = { cwd, bunPath: fixtureNode(), entrypoint: "main.ts" };
@@ -1538,18 +1614,11 @@ test("AOT checks distinguish an unsupported compiler from a failed native check"
   }
 });
 
-test("bundled host, worker, and utility run with zero node_modules via inline bootstrap", () => {
-  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
-  const esbuild = createRequire(join(repoRoot, "package.json"))("esbuild") as {
-    readonly buildSync: (options: {
-      readonly entryPoints: readonly string[];
-      readonly bundle: boolean;
-      readonly format: "esm";
-      readonly platform: "node";
-      readonly outfile: string;
-      readonly nodePaths: readonly string[];
-    }) => void;
-  };
+void test("bundled host, worker, and utility run with zero node_modules via inline bootstrap", () => {
+  const repoRoot = join(import.meta.dirname, "../../..");
+  const loadedEsbuild: unknown = createRequire(join(repoRoot, "package.json"))("esbuild");
+  assert.ok(isEsbuildSyncModule(loadedEsbuild), "esbuild must expose buildSync");
+  const esbuild = loadedEsbuild;
   const dir = mkdtempSync(join(tmpdir(), "sewed-bundled-boot-"));
   try {
     const fixtureWorker = fileURLToPath(new URL("./fixtures/math-worker.mjs", import.meta.url));
@@ -1625,13 +1694,7 @@ console.log(JSON.stringify(result));
       encoding: "utf8",
     });
     assert.equal(run.status, 0, run.stderr);
-    const parsed = JSON.parse(run.stdout.trim()) as {
-      readonly mul: number;
-      readonly tid: number;
-      readonly add: number;
-      readonly pid: number;
-      readonly mainPid: number;
-    };
+    const parsed = decodeBundledHostStdout(run.stdout.trim());
     assert.equal(parsed.mul, 42);
     assert.ok(parsed.tid > 0);
     assert.equal(parsed.add, 42);
@@ -1641,7 +1704,7 @@ console.log(JSON.stringify(result));
   }
 });
 
-test("Electrobun webContents supports capture, downloads, and findNext alongside GpuWindow, WGPUView, and BrowserView", async () => {
+void test("Electrobun webContents supports capture, downloads, and findNext alongside GpuWindow, WGPUView, and BrowserView", async () => {
   const pngBytes = Uint8Array.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x01, 0x40, 0x00, 0x00, 0x00, 0xf0,
@@ -1665,7 +1728,7 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
     GpuWindow: class {
       readonly id = 77;
       readonly wgpuViewId = 88;
-      readonly ptr = 0x1234;
+      readonly ptr = 0x12_34;
       title = "GPU";
       setTitle(t: string) {
         this.title = t;
@@ -1709,7 +1772,7 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
     WGPUView: class {
       readonly id = 89;
       readonly windowId = 77;
-      readonly ptr = 0x5678;
+      readonly ptr = 0x56_78;
       isRemoved = false;
       setFrame() {}
       setTransparent() {}
@@ -1717,7 +1780,7 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
       setPassthrough() {}
       setHidden() {}
       getNativeHandle() {
-        return 0x9999;
+        return 0x99_99;
       }
       remove() {
         this.isRemoved = true;
@@ -1755,7 +1818,7 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const { driver } = yield* Electrobun.makeDriver(extendedRuntime);
+        const { driver } = yield* makeDriver(extendedRuntime);
         const layer = Layer.mergeAll(Layer.succeed(DesktopHost, driver), DesktopBridge.mainLayer);
         yield* Effect.gen(function* () {
           const win = yield* BrowserWindow.make({ title: "CaptureTest", width: 320, height: 240 });
@@ -1801,18 +1864,18 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
 
   // Verify GpuWindow, WGPUView, and BrowserView via Electrobun.run with ElectrobunContext.
   const gpuDone = Deferred.makeUnsafe<void>();
-  Electrobun.run(
+  electrobunRun(
     Effect.gen(function* () {
-      const gpu = yield* Electrobun.GpuWindow.make({
+      const gpu = yield* ElectrobunGpuWindow.make({
         title: "WGPU",
         frame: { width: 640, height: 480 },
       });
       assert.equal(gpu.id, 77);
-      assert.equal(yield* gpu.ptr, 0x1234);
-      const wgpu = yield* Electrobun.WGPUView.make({ windowId: gpu.id });
+      assert.equal(yield* gpu.ptr, 0x12_34);
+      const wgpu = yield* ElectrobunWGPUView.make({ windowId: gpu.id });
       assert.equal(wgpu.id, 89);
-      assert.equal(yield* wgpu.nativeHandle, 0x9999);
-      const childView = yield* Electrobun.BrowserView.make({ windowId: 1 });
+      assert.equal(yield* wgpu.nativeHandle, 0x99_99);
+      const childView = yield* ElectrobunBrowserView2.make({ windowId: 1 });
       yield* childView.setPageZoom(1.5);
       assert.equal(yield* childView.pageZoom, 1.5);
       yield* childView.remove;
@@ -1824,31 +1887,34 @@ test("Electrobun webContents supports capture, downloads, and findNext alongside
     { runtime: extendedRuntime },
   );
   await Effect.runPromise(Deferred.await(gpuDone).pipe(Effect.timeout("5 seconds")));
-  await new Promise((r) => setTimeout(r, 30));
+  await new Promise((r) => {
+    setTimeout(r, 30);
+  });
   assert.equal(gpuClosed, true);
   assert.equal(wgpuRemoved, true);
   assert.equal(childRemovals, 1);
 });
 
-test("Electrobun.run resets Bun JIT policy after startup by default and honors opt-out", async () => {
-  const globalTarget = globalThis as {
-    Bun?: { readonly unsafe?: { readonly setJITPolicy?: (n: number) => void } };
-  };
-  const hasRealBun = globalTarget.Bun !== undefined;
-  const calls: number[] = [];
+void test("Electrobun.run resets Bun JIT policy after startup by default and honors opt-out", async () => {
+  const hasRealBun = Object.getOwnPropertyDescriptor(globalThis, "Bun")?.value !== undefined;
+  const calls: Array<number> = [];
   if (!hasRealBun) {
-    globalTarget.Bun = {
-      unsafe: {
-        setJITPolicy: (multiplier) => {
-          calls.push(multiplier);
+    Object.defineProperty(globalThis, "Bun", {
+      value: {
+        unsafe: {
+          setJITPolicy: (multiplier: number) => {
+            calls.push(multiplier);
+          },
         },
       },
-    };
+      configurable: true,
+      writable: true,
+    });
   }
   try {
     const fake1 = createFakeElectrobun();
     const done1 = Deferred.makeUnsafe<void>();
-    Electrobun.run(
+    electrobunRun(
       Effect.gen(function* () {
         Deferred.doneUnsafe(done1, Effect.void);
         yield* App.quit;
@@ -1859,7 +1925,7 @@ test("Electrobun.run resets Bun JIT policy after startup by default and honors o
 
     const fake2 = createFakeElectrobun();
     const done2 = Deferred.makeUnsafe<void>();
-    Electrobun.run(
+    electrobunRun(
       Effect.gen(function* () {
         Deferred.doneUnsafe(done2, Effect.void);
         yield* App.quit;
@@ -1872,12 +1938,14 @@ test("Electrobun.run resets Bun JIT policy after startup by default and honors o
       assert.deepEqual(calls, [1]);
     }
   } finally {
-    if (!hasRealBun) Reflect.deleteProperty(globalTarget, "Bun");
+    if (!hasRealBun) {
+      Reflect.deleteProperty(globalThis, "Bun");
+    }
   }
 });
 
-test("Electrobun loopback zero-copy headroom, sync server startup, and eager preload hello", async () => {
-  const isBun = typeof (globalThis as { readonly Bun?: unknown }).Bun === "object";
+void test("Electrobun loopback zero-copy headroom, sync server startup, and eager preload hello", async () => {
+  const isBun = typeof Object.getOwnPropertyDescriptor(globalThis, "Bun")?.value === "object";
   const syncServer = startLoopbackServerSync();
   if (isBun) {
     assert.ok(syncServer !== undefined);
@@ -1889,14 +1957,16 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
   // Verify zero-copy 3-byte headroom path AND safety against non-headroom byteOffset===3 views.
   const server = await startLoopbackServer();
   try {
-    const received: Uint8Array[] = [];
+    const received: Array<Uint8Array> = [];
     const registered = server.register({
       hello: () => ({ session: "s1", runtimeId: "r1", tracing: false, bindings: [] }),
       open: async (_session, _slot, connId, conn) => {
         assert.equal(conn.binaryHeadroom, 3);
         conn.subscribe(
           (msg) => {
-            if (msg instanceof Uint8Array) received.push(new Uint8Array(msg));
+            if (isUint8Array(msg)) {
+              received.push(new Uint8Array(msg));
+            }
           },
           () => {},
         );
@@ -1934,7 +2004,9 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
       assert.deepEqual([...foreignBacking.subarray(0, 3)], [9, 8, 7]);
 
       for (let i = 0; i < 40 && received.length < 2; i++) {
-        await new Promise((r) => setTimeout(r, 10));
+        await new Promise((r) => {
+          setTimeout(r, 10);
+        });
       }
       assert.equal(received.length, 2);
       assert.equal(received[0]?.byteLength, 8192);
@@ -1951,20 +2023,22 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
   }
 
   // Verify generated preload script pipelines eager hello on WebSocket open and consumes it once.
-  const script = generatePreloadScript(12345, "a".repeat(64));
-  const sentFrames: string[] = [];
-  const ids = [1, 2, 65537];
+  const script = generatePreloadScript(12_345, "a".repeat(64));
+  const sentFrames: Array<string> = [];
+  const ids = [1, 2, 65_537];
   const framer = makeFramer();
   type Listener = (ev?: { readonly data?: unknown }) => void;
   class FakeWebSocket {
     static OPEN = 1;
     readyState = 0;
     binaryType = "";
-    private readonly listeners = new Map<string, Listener[]>();
+    private readonly listeners = new Map<string, Array<Listener>>();
     constructor(_url: string, _protocol: string) {
       queueMicrotask(() => {
         this.readyState = 1;
-        for (const fn of this.listeners.get("open") ?? []) fn();
+        for (const fn of this.listeners.get("open") ?? []) {
+          fn();
+        }
       });
     }
     addEventListener(type: string, fn: Listener) {
@@ -1975,7 +2049,7 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
     send(data: string | Uint8Array) {
       if (typeof data !== "string") {
         const chan = readChannel(data);
-        assert.equal(chan, 65537);
+        assert.equal(chan, 65_537);
         for (const fn of this.listeners.get("message") ?? []) {
           fn({ data: framer(1, Uint8Array.of(0xff)).buffer });
           fn({ data: framer(2, Uint8Array.of(0x22)).buffer });
@@ -1984,10 +2058,12 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
         return;
       }
       sentFrames.push(data);
-      const parsed = JSON.parse(data.slice(2)) as { readonly id: number; readonly t: string };
+      const parsed = decodeControlFrame(data.slice(2));
       if (parsed.t === "open") {
         const reply = `C:${JSON.stringify({ t: "ok", id: parsed.id, chan: ids.shift() })}`;
-        for (const fn of this.listeners.get("message") ?? []) fn({ data: reply });
+        for (const fn of this.listeners.get("message") ?? []) {
+          fn({ data: reply });
+        }
       }
       if (parsed.t === "hello") {
         queueMicrotask(() => {
@@ -1996,7 +2072,9 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
             id: parsed.id,
             result: { session: "eager-session", runtimeId: "r1", tracing: false, bindings: [] },
           })}`;
-          for (const fn of this.listeners.get("message") ?? []) fn({ data: reply });
+          for (const fn of this.listeners.get("message") ?? []) {
+            fn({ data: reply });
+          }
         });
       }
     }
@@ -2009,30 +2087,37 @@ test("Electrobun loopback zero-copy headroom, sync server startup, and eager pre
     sewed?: Pick<ConnectionBridge, "open"> & { hello: () => Promise<{ readonly session: string }> };
   } = {};
   fakeWindow.top = fakeWindow;
-  const runPreload = new Function("window", "location", "WebSocket", script) as (
-    w: unknown,
-    loc: unknown,
-    ws: unknown,
-  ) => void;
-  runPreload(fakeWindow, { href: "views://mainview/index.html" }, FakeWebSocket);
+  // The browser and its WebSocket share binary constructors. Use the same
+  // realm as the fake socket for both inbound frames and the reply views.
+  runInNewContext(script, {
+    ArrayBuffer,
+    DataView,
+    Uint8Array,
+    window: fakeWindow,
+    location: { href: "views://mainview/index.html" },
+    WebSocket: FakeWebSocket,
+  });
   // Allow open + eager hello microtasks to run before Renderer.run calls window.sewed.hello().
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => {
+    setTimeout(r, 10);
+  });
   assert.equal(sentFrames.length, 1);
   assert.ok(sentFrames[0]?.includes('"t":"hello"'));
-  const result = await fakeWindow.sewed!.hello();
+  const bridge = fakeWindow.sewed;
+  assert.ok(bridge);
+  const result = await bridge.hello();
   assert.equal(result.session, "eager-session");
   // Consumed the prefetched hello without sending a duplicate request.
   assert.equal(sentFrames.length, 1);
 
-  const open = (id: string) => fakeWindow.sewed!.open(result.session, "slot", id);
+  const open = (id: string) => bridge.open(result.session, "slot", id);
   (await open("retired")).close();
   const persistent = await open("persistent");
   const wide = await open("wide");
   assert.equal(wide.binaryHeadroom, 9);
-  const received: unknown[] = [];
-  const unexpectedClose = () => assert.fail("Unexpected preload disconnect");
-  persistent.subscribe((value) => received.push(["persistent", value]), unexpectedClose);
-  wide.subscribe((value) => received.push(["wide", value]), unexpectedClose);
+  const received: Array<unknown> = [];
+  persistent.subscribe((value) => received.push(["persistent", value]), unexpectedPreloadClose);
+  wide.subscribe((value) => received.push(["wide", value]), unexpectedPreloadClose);
   wide.send(Uint8Array.of(0x33));
   assert.deepEqual(received, [
     ["persistent", Uint8Array.of(0x22)],

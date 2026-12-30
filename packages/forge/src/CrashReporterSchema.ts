@@ -12,9 +12,12 @@ const within = (text: string, limit: number) => utf8.encode(text).byteLength <= 
 export const Parameters = Schema.Record(Schema.String, Schema.String).check(
   Schema.makeFilter((record) => {
     for (const [key, value] of Object.entries(record)) {
-      if (key.length === 0 || !within(key, 39))
+      if (key.length === 0 || !within(key, 39)) {
         return `Crash parameter key "${key}" exceeds 39 bytes`;
-      if (!within(value, 127)) return `Crash parameter "${key}" exceeds 127 bytes`;
+      }
+      if (!within(value, 127)) {
+        return `Crash parameter "${key}" exceeds 127 bytes`;
+      }
     }
     return true;
   }),

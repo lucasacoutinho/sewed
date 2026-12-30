@@ -23,7 +23,7 @@ const release = fileURLToPath(new URL("../release.mjs", import.meta.url));
 /** @param {string} file */
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 
-test("Effect bumps persist every dependency field and the scaffold pin", () => {
+void test("Effect bumps persist every dependency field and the scaffold pin", () => {
   fixture(({ root, run }) => {
     const result = run("effect", "4.0.0-rc.116");
     assert.equal(result.status, 0, result.stderr);
@@ -33,8 +33,9 @@ test("Effect bumps persist every dependency field and the scaffold pin", () => {
       "devDependencies",
       "peerDependencies",
       "optionalDependencies",
-    ])
+    ]) {
       assert.equal(manifest[field].effect, "4.0.0-rc.116");
+    }
     assert.equal(
       json(join(root, "packages/create/template/package.json")).dependencies.effect,
       "4.0.0-rc.116",
@@ -43,7 +44,7 @@ test("Effect bumps persist every dependency field and the scaffold pin", () => {
   });
 });
 
-test("Effect bumps succeed when Git finds no release-candidate mentions", () => {
+void test("Effect bumps succeed when Git finds no release-candidate mentions", () => {
   fixture(({ root, run }) => {
     rmSync(join(root, "node_modules"), { recursive: true });
     writeFileSync(join(root, "README.md"), "No release candidates.\n");
@@ -52,7 +53,7 @@ test("Effect bumps succeed when Git finds no release-candidate mentions", () => 
   });
 });
 
-test("invalid version and Effect arguments leave every manifest unchanged", () => {
+void test("invalid version and Effect arguments leave every manifest unchanged", () => {
   fixture(({ root, run }) => {
     const paths = [
       "packages/alpha/package.json",
@@ -73,7 +74,7 @@ test("invalid version and Effect arguments leave every manifest unchanged", () =
   });
 });
 
-test("release commands reject extra arguments before mutation, building, or packing", () => {
+void test("release commands reject extra arguments before mutation, building, or packing", () => {
   fixture(({ root, run }) => {
     const paths = [
       "packages/alpha/package.json",
@@ -100,7 +101,7 @@ test("release commands reject extra arguments before mutation, building, or pack
   });
 });
 
-test("valid SemVer build metadata updates package versions and sibling pins", () => {
+void test("valid SemVer build metadata updates package versions and sibling pins", () => {
   fixture(({ root, run }) => {
     rmSync(join(root, "node_modules"), { recursive: true });
     const version = "1.2.3-alpha.1+build.001";
@@ -114,7 +115,7 @@ test("valid SemVer build metadata updates package versions and sibling pins", ()
   });
 });
 
-test("release updates validate every manifest before changing files", () => {
+void test("release updates validate every manifest before changing files", () => {
   for (const command of ["version", "effect"]) {
     for (const malformed of [
       { dependencies: { "@sewed/fixture": 7 } },
@@ -159,7 +160,7 @@ test("release updates validate every manifest before changing files", () => {
   }
 });
 
-test("release checks reject missing package versions and non-version Effect pins", () => {
+void test("release checks reject missing package versions and non-version Effect pins", () => {
   fixture(({ root, run }) => {
     for (const path of manifestPaths(root).slice(0, 2)) {
       const pkg = json(path);
@@ -178,8 +179,11 @@ test("release checks reject missing package versions and non-version Effect pins
         "devDependencies",
         "peerDependencies",
         "optionalDependencies",
-      ])
-        if (pkg[field]?.effect !== undefined) pkg[field].effect = "latest";
+      ]) {
+        if (pkg[field]?.effect !== undefined) {
+          pkg[field].effect = "latest";
+        }
+      }
       writeFileSync(path, JSON.stringify(pkg));
     }
     assert.notEqual(run("check").status, 0);
@@ -194,7 +198,7 @@ const manifestPaths = (root) =>
     "packages/create/template/package.json",
   ].map((file) => join(root, file));
 
-test("packing refuses version drift before invoking the build or packer", () => {
+void test("packing refuses version drift before invoking the build or packer", () => {
   fixture(({ root, run }) => {
     const file = join(root, "packages/alpha/package.json");
     const manifest = json(file);
@@ -207,7 +211,7 @@ test("packing refuses version drift before invoking the build or packer", () => 
   });
 });
 
-test("packing rechecks build output and refuses orphaned modules", () => {
+void test("packing rechecks build output and refuses orphaned modules", () => {
   fixture(({ root, run }) => {
     writeFileSync(join(root, "make-orphan"), "");
     const result = run("pack", "artifacts");
@@ -223,7 +227,7 @@ test("packing rechecks build output and refuses orphaned modules", () => {
   });
 });
 
-test("packing builds missing outputs before checking public artifacts", () => {
+void test("packing builds missing outputs before checking public artifacts", () => {
   fixture(({ root, run }) => {
     rmSync(join(root, "packages/alpha/lib"), { recursive: true });
     const destination = "artifacts with (spaces) & ! $;%";
@@ -242,7 +246,7 @@ test("packing builds missing outputs before checking public artifacts", () => {
 });
 
 for (const command of ["build", "pack"]) {
-  test(`packing stops after a failed ${command} command`, () => {
+  void test(`packing stops after a failed ${command} command`, () => {
     fixture(({ root, run }) => {
       writeFileSync(join(root, `fail-${command}`), "");
       const result = run("pack", "artifacts");
@@ -267,7 +271,7 @@ for (const missing of [
   "packages/alpha/lib/index.d.ts",
   "packages/create/bin/create.mjs",
 ]) {
-  test(`release checks refuse missing public artifact ${missing}`, () => {
+  void test(`release checks refuse missing public artifact ${missing}`, () => {
     fixture(({ root, run }) => {
       rmSync(join(root, missing));
       const result = run("check");

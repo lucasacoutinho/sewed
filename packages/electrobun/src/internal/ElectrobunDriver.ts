@@ -21,50 +21,44 @@ import {
   Dialog,
   GlobalShortcut,
   Menu,
-  NativeTheme,
   Notification,
   Renderer,
-  Screen,
   SessionStorage,
   SewedError,
   Tray,
   WindowControls,
   MainContext,
 } from "@sewed/core";
-import type { Launch, WebContents } from "@sewed/core";
-import {
-  DesktopBridge,
-  type DesktopDriver,
-  type DownloadEvent,
-  type MenuHandle,
-  type SessionHandle,
-  type TrayHandle,
-  type WindowHandle,
-  type WindowOptions,
+import type { Launch, WebContents, NativeTheme, Screen } from "@sewed/core";
+import { DesktopBridge } from "@sewed/core/desktop";
+import type {
+  DesktopDriver,
+  DownloadEvent,
+  MenuHandle,
+  SessionHandle,
+  TrayHandle,
+  WindowHandle,
+  WindowOptions,
 } from "@sewed/core/desktop";
 import type {
   ElectrobunBrowserWindow,
   ElectrobunCookie,
   ElectrobunDisplay,
-  ElectrobunEvent,
   ElectrobunEventEmitter,
   ElectrobunModule,
   ElectrobunSessionInstance,
   ElectrobunStorageType,
   ElectrobunTray,
 } from "../RuntimeTypes.ts";
-import {
-  startLoopbackServer,
-  startLoopbackServerSync,
-  type LoopbackServer,
-} from "./LoopbackServer.ts";
+import { startLoopbackServer, startLoopbackServerSync } from "./LoopbackServer.ts";
+import type { LoopbackServer } from "./LoopbackServer.ts";
 import {
   applyItemUpdate,
   readItemState,
   selectionFromAction,
   translateMenu,
-  type TrackedMenuItem,
 } from "./MenuTranslate.ts";
+import type { TrackedMenuItem } from "./MenuTranslate.ts";
 import { makeTrayImage, readPngDimensions } from "./TrayImage.ts";
 import {
   canUseWindowsNativeTray,
@@ -72,8 +66,8 @@ import {
   showWindowsNativeContextMenu,
   toWindowsMenuItems,
   updateWindowsMenuSelection,
-  type WindowsMenuItem,
 } from "./WindowsTray.ts";
+import type { WindowsMenuItem } from "./WindowsTray.ts";
 import { generatePreloadScript } from "./PreloadScript.ts";
 import { makeElectrobunUpdater } from "./ElectrobunUpdater.ts";
 
@@ -82,7 +76,9 @@ const lazyDecode = <S extends Schema.Codec<unknown, unknown>>(
 ): ((input: unknown) => S["Type"]) => {
   let decode: ((input: unknown) => S["Type"]) | undefined;
   return (input) => {
-    if (decode === undefined) decode = Schema.decodeUnknownSync(schema);
+    if (decode === undefined) {
+      decode = Schema.decodeUnknownSync(schema);
+    }
     return decode(input);
   };
 };
@@ -108,15 +104,65 @@ const decodeBoundsUpdate = lazyDecode(WindowControls.BoundsUpdate);
 const decodeNotificationOptions = lazyDecode(Notification.Options);
 
 const protocolError = (message: string, cause?: unknown) =>
-  new SewedError({ code: "Protocol", message, ...(cause === undefined ? {} : { cause }) });
+  new SewedError({ code: "Protocol", message, ...(cause === undefined ? null : { cause }) });
 
 const nativeError = (message: string, cause?: unknown) =>
   cause instanceof SewedError
     ? cause
-    : new SewedError({ code: "Native", message, ...(cause === undefined ? {} : { cause }) });
+    : new SewedError({ code: "Native", message, ...(cause === undefined ? null : { cause }) });
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+type EventJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<EventJsonValue>
+  | EventJsonObject;
+
+interface EventJsonObject {
+  readonly [key: string]: EventJsonValue | undefined;
+}
+
+const isRecord = (value: unknown): value is EventJsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isCancelableEvent = (value: unknown): value is { response?: { allow: boolean } } =>
   typeof value === "object" && value !== null;
+
+const readEventDataString = (raw: unknown, key: string): string | undefined => {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  const data = raw["data"];
+  if (!isRecord(data)) {
+    return undefined;
+  }
+  const value = data[key];
+  return typeof value === "string" ? value : undefined;
+};
+
+const driverClosed = () =>
+  new SewedError({ code: "Closed", message: "Electrobun driver is closed" });
+
+const startupFailure = (cause: unknown) =>
+  cause instanceof SewedError && cause.code === "Closed"
+    ? cause
+    : new SewedError({
+        code: "Startup",
+        message: "Could not start Sewed Electrobun loopback bridge",
+        cause,
+      });
+
+const windowEntryOf = (
+  id: string,
+  entry: { readonly native: ElectrobunBrowserWindow; readonly focused: boolean },
+): Application.WindowEntry => ({
+  id,
+  nativeId: entry.native.id,
+  title: entry.native.title,
+  focused: entry.focused,
+  visible: entry.native.isVisible(),
+});
 
 const emitterOf = (runtime: ElectrobunModule): ElectrobunEventEmitter | undefined =>
   runtime.events ?? runtime.default?.events;
@@ -135,10 +181,10 @@ const toSewedCookie = (cookie: ElectrobunCookie): Cookies.Cookie => ({
   name: cookie.name,
   value: cookie.value,
   sameSite: cookie.sameSite ?? "unspecified",
-  ...(cookie.domain === undefined ? {} : { domain: cookie.domain }),
-  ...(cookie.path === undefined ? {} : { path: cookie.path }),
-  ...(cookie.secure === undefined ? {} : { secure: cookie.secure }),
-  ...(cookie.httpOnly === undefined ? {} : { httpOnly: cookie.httpOnly }),
+  ...(cookie.domain === undefined ? null : { domain: cookie.domain }),
+  ...(cookie.path === undefined ? null : { path: cookie.path }),
+  ...(cookie.secure === undefined ? null : { secure: cookie.secure }),
+  ...(cookie.httpOnly === undefined ? null : { httpOnly: cookie.httpOnly }),
   ...(cookie.expirationDate === undefined
     ? { session: true }
     : { expirationDate: cookie.expirationDate, session: false }),
@@ -160,23 +206,32 @@ const makeBroadcaster = <A>(label: string) => {
       return !closed && queues.size > 0;
     },
     publish(value: A) {
-      if (closed || queues.size === 0) return;
+      if (closed || queues.size === 0) {
+        return;
+      }
       for (const queue of queues) {
-        if (!Queue.offerUnsafe(queue, value))
+        if (!Queue.offerUnsafe(queue, value)) {
           Queue.failCauseUnsafe(queue, Cause.fail(limitError()));
+        }
       }
     },
     finish() {
-      if (closed) return;
+      if (closed) {
+        return;
+      }
       closed = true;
-      for (const queue of queues) Queue.endUnsafe(queue);
+      for (const queue of queues) {
+        Queue.endUnsafe(queue);
+      }
       queues.clear();
     },
     stream: Stream.callback<A, SewedError, MainContext>(
       (queue) =>
         Effect.gen(function* () {
           yield* MainContext;
-          if (closed) return yield* closedError();
+          if (closed) {
+            return yield* closedError();
+          }
           queues.add(queue);
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
@@ -256,8 +311,9 @@ export const makeDriver = (
     >();
     const activeWindowsTrays = new Set<() => void>();
     const cleanupActiveWindowsTrays = () => {
-      for (const cleanup of [...activeWindowsTrays]) {
-        activeWindowsTrays.delete(cleanup);
+      const cleanups = Array.from(activeWindowsTrays);
+      activeWindowsTrays.clear();
+      for (const cleanup of cleanups) {
         try {
           cleanup();
         } catch {
@@ -267,14 +323,15 @@ export const makeDriver = (
     };
     const sessions = new Map<string, SessionHandle>();
 
-    const driverClosed = () =>
-      new SewedError({ code: "Closed", message: "Electrobun driver is closed" });
-
     // Shutdown owns the raw startup promise. A caller must never use the server after that point.
     const awaitServer = async (pending: Promise<LoopbackServer>) => {
       const server = await pending;
-      if (loopback._tag === "Closed") throw driverClosed();
-      if (loopback._tag === "Starting") loopback = { _tag: "Ready", server };
+      if (loopback._tag === "Closed") {
+        throw driverClosed();
+      }
+      if (loopback._tag === "Starting") {
+        loopback = { _tag: "Ready", server };
+      }
       return server;
     };
 
@@ -297,20 +354,15 @@ export const makeDriver = (
       }
     };
 
-    const startupFailure = (cause: unknown) =>
-      cause instanceof SewedError && cause.code === "Closed"
-        ? cause
-        : new SewedError({
-            code: "Startup",
-            message: "Could not start Sewed Electrobun loopback bridge",
-            cause,
-          });
-
     const approveQuit = (code?: number): boolean => {
-      if (shuttingDown) return false;
+      if (shuttingDown) {
+        return false;
+      }
       shuttingDown = true;
       willQuit.publish(undefined);
-      if (options.onShutdownApproved !== undefined) return options.onShutdownApproved(code);
+      if (options.onShutdownApproved !== undefined) {
+        return options.onShutdownApproved(code);
+      }
       runtime.Utils.quit(code ?? 0);
       return true;
     };
@@ -324,20 +376,26 @@ export const makeDriver = (
     );
 
     const onBeforeQuit = (raw: unknown) => {
-      if (shuttingDown) return;
-      const event = raw as ElectrobunEvent<unknown, { allow: boolean }> | undefined;
-      if (event !== undefined) event.response = { allow: false };
+      if (shuttingDown) {
+        return;
+      }
+      if (isCancelableEvent(raw)) {
+        raw.response = { allow: false };
+      }
       appQuitGate.request();
     };
 
     const onOpenUrl = (raw: unknown) => {
-      const event = raw as ElectrobunEvent<{ readonly url?: string }> | undefined;
-      const url = event?.data?.url;
-      if (typeof url === "string" && url.length > 0) launches.publish({ kind: "url", url });
+      const url = readEventDataString(raw, "url");
+      if (url !== undefined && url.length > 0) {
+        launches.publish({ kind: "url", url });
+      }
     };
 
     const onReopen = () => {
-      if (!activations.hasObservers()) return;
+      if (!activations.hasObservers()) {
+        return;
+      }
       activations.publish({
         hasVisibleWindows: [...liveWindows.values()].some(({ native }) => native.isVisible()),
       });
@@ -364,14 +422,18 @@ export const makeDriver = (
           yield* Effect.promise(() => current.server.close());
         } else if (current._tag === "Starting") {
           const started = yield* Effect.promise(() => current.pending.catch(() => undefined));
-          if (started !== undefined) yield* Effect.promise(() => started.close());
+          if (started !== undefined) {
+            yield* Effect.promise(() => started.close());
+          }
         }
       }),
     );
 
     const wrapSession = (native: ElectrobunSessionInstance): SessionHandle => {
       const existing = sessions.get(native.partition);
-      if (existing !== undefined) return existing;
+      if (existing !== undefined) {
+        return existing;
+      }
       const changes = makeBroadcaster<Cookies.Change>("Electrobun cookies");
       const handle: SessionHandle = {
         partition: native.partition,
@@ -384,12 +446,12 @@ export const makeDriver = (
                   const valid = decodeCookieFilter(filter);
                   return native.cookies
                     .get({
-                      ...(valid.url === undefined ? {} : { url: valid.url }),
-                      ...(valid.name === undefined ? {} : { name: valid.name }),
-                      ...(valid.domain === undefined ? {} : { domain: valid.domain }),
-                      ...(valid.path === undefined ? {} : { path: valid.path }),
-                      ...(valid.secure === undefined ? {} : { secure: valid.secure }),
-                      ...(valid.session === undefined ? {} : { session: valid.session }),
+                      ...(valid.url === undefined ? null : { url: valid.url }),
+                      ...(valid.name === undefined ? null : { name: valid.name }),
+                      ...(valid.domain === undefined ? null : { domain: valid.domain }),
+                      ...(valid.path === undefined ? null : { path: valid.path }),
+                      ...(valid.secure === undefined ? null : { secure: valid.secure }),
+                      ...(valid.session === undefined ? null : { session: valid.session }),
                     })
                     .map(toSewedCookie);
                 },
@@ -415,25 +477,27 @@ export const makeDriver = (
                   const ok = native.cookies.set({
                     name: valid.name,
                     value: valid.value ?? "",
-                    ...(parsedDomain === undefined ? {} : { domain: parsedDomain }),
-                    ...(valid.path === undefined ? {} : { path: valid.path }),
-                    ...(valid.secure === undefined ? {} : { secure: valid.secure }),
-                    ...(valid.httpOnly === undefined ? {} : { httpOnly: valid.httpOnly }),
-                    ...(sameSite === undefined ? {} : { sameSite }),
+                    ...(parsedDomain === undefined ? null : { domain: parsedDomain }),
+                    ...(valid.path === undefined ? null : { path: valid.path }),
+                    ...(valid.secure === undefined ? null : { secure: valid.secure }),
+                    ...(valid.httpOnly === undefined ? null : { httpOnly: valid.httpOnly }),
+                    ...(sameSite === undefined ? null : { sameSite }),
                     ...(valid.expirationDate === undefined
-                      ? {}
+                      ? null
                       : { expirationDate: valid.expirationDate }),
                   });
-                  if (!ok) throw nativeError("Could not set session cookie");
+                  if (!ok) {
+                    throw nativeError("Could not set session cookie");
+                  }
                   changes.publish({
                     cookie: {
                       name: valid.name,
                       value: valid.value ?? "",
                       sameSite: valid.sameSite ?? "unspecified",
-                      ...(parsedDomain === undefined ? {} : { domain: parsedDomain }),
-                      ...(valid.path === undefined ? {} : { path: valid.path }),
-                      ...(valid.secure === undefined ? {} : { secure: valid.secure }),
-                      ...(valid.httpOnly === undefined ? {} : { httpOnly: valid.httpOnly }),
+                      ...(parsedDomain === undefined ? null : { domain: parsedDomain }),
+                      ...(valid.path === undefined ? null : { path: valid.path }),
+                      ...(valid.secure === undefined ? null : { secure: valid.secure }),
+                      ...(valid.httpOnly === undefined ? null : { httpOnly: valid.httpOnly }),
                     },
                     cause: "explicit",
                     removed: false,
@@ -464,13 +528,17 @@ export const makeDriver = (
             Effect.try({
               try: () => {
                 const valid = decodeClearOptions(clearOptions);
-                const mapped: ElectrobunStorageType[] = [];
+                const mapped: Array<ElectrobunStorageType> = [];
                 for (const storage of valid.storages) {
-                  if (storage === "cookies") mapped.push("cookies");
-                  else if (storage === "localstorage") mapped.push("localStorage");
-                  else if (storage === "indexdb") mapped.push("indexedDB");
-                  else if (storage === "cachestorage" || storage === "shadercache")
+                  if (storage === "cookies") {
+                    mapped.push("cookies");
+                  } else if (storage === "localstorage") {
+                    mapped.push("localStorage");
+                  } else if (storage === "indexdb") {
+                    mapped.push("indexedDB");
+                  } else if (storage === "cachestorage" || storage === "shadercache") {
                     mapped.push("cache");
+                  }
                 }
                 native.clearStorageData(mapped.length === 0 ? "all" : mapped);
               },
@@ -490,13 +558,19 @@ export const makeDriver = (
                   return;
                 }
                 const valid = decodeClearData(clearOptions);
-                const mapped: ElectrobunStorageType[] = [];
+                const mapped: Array<ElectrobunStorageType> = [];
                 for (const dt of valid.dataTypes ?? []) {
-                  if (dt === "cookies") mapped.push("cookies");
-                  else if (dt === "localStorage") mapped.push("localStorage");
-                  else if (dt === "indexedDB") mapped.push("indexedDB");
-                  else if (dt === "webSQL") mapped.push("webSQL");
-                  else if (dt === "cache") mapped.push("cache");
+                  if (dt === "cookies") {
+                    mapped.push("cookies");
+                  } else if (dt === "localStorage") {
+                    mapped.push("localStorage");
+                  } else if (dt === "indexedDB") {
+                    mapped.push("indexedDB");
+                  } else if (dt === "webSQL") {
+                    mapped.push("webSQL");
+                  } else if (dt === "cache") {
+                    mapped.push("cache");
+                  }
                 }
                 native.clearStorageData(mapped.length === 0 ? "all" : mapped);
               },
@@ -527,7 +601,7 @@ export const makeDriver = (
             try: () =>
               runtime.Utils.openFileDialog({
                 ...(settings.defaultPath === undefined
-                  ? {}
+                  ? null
                   : { startingFolder: settings.defaultPath }),
                 allowedFileTypes: extensions || "*",
                 canChooseFiles: settings.mode === "file",
@@ -536,11 +610,14 @@ export const makeDriver = (
               }),
             catch: (cause) => nativeError("Could not show open file dialog", cause),
           });
-          const nonEmpty = paths.filter((entry) => entry.length > 0);
-          if (nonEmpty.length === 0) return { kind: "canceled" as const };
+          const [firstPath, ...restPaths] = paths.filter((entry) => entry.length > 0);
+          if (firstPath === undefined) {
+            return { kind: "canceled" as const };
+          }
+          const selectedPaths: [string, ...Array<string>] = [firstPath, ...restPaths];
           return {
             kind: "selected" as const,
-            paths: nonEmpty as [string, ...string[]],
+            paths: selectedPaths,
           };
         }),
       save: (saveOptions = {}) =>
@@ -550,22 +627,24 @@ export const makeDriver = (
             try: () => decodeSaveOptions(saveOptions),
             catch: (cause) => protocolError("Invalid save dialog options", cause),
           });
-          if (options.dialogs?.save !== undefined) {
+          const saveDialog = options.dialogs?.save;
+          if (saveDialog !== undefined) {
             return yield* Effect.tryPromise({
-              try: () => options.dialogs!.save!(settings),
+              try: () => saveDialog(settings),
               catch: (cause) => nativeError("Could not show save file dialog", cause),
             });
           }
-          if (typeof runtime.Utils.saveFileDialog === "function") {
+          const saveFileDialog = runtime.Utils.saveFileDialog;
+          if (typeof saveFileDialog === "function") {
             const extensions =
               settings.filters !== undefined
                 ? settings.filters.flatMap((filter) => [...filter.extensions]).join(",")
                 : "*";
             const selected = yield* Effect.tryPromise({
               try: () =>
-                runtime.Utils.saveFileDialog!({
+                saveFileDialog({
                   ...(settings.defaultPath === undefined
-                    ? {}
+                    ? null
                     : { startingFolder: settings.defaultPath }),
                   allowedFileTypes: extensions || "*",
                 }),
@@ -597,12 +676,12 @@ export const makeDriver = (
             try: () =>
               runtime.Utils.showMessageBox({
                 type,
-                ...(settings.title === undefined ? {} : { title: settings.title }),
+                ...(settings.title === undefined ? null : { title: settings.title }),
                 message: settings.message,
-                ...(settings.detail === undefined ? {} : { detail: settings.detail }),
+                ...(settings.detail === undefined ? null : { detail: settings.detail }),
                 buttons: [...settings.buttons],
-                ...(settings.defaultId === undefined ? {} : { defaultId: settings.defaultId }),
-                ...(settings.cancelId === undefined ? {} : { cancelId: settings.cancelId }),
+                ...(settings.defaultId === undefined ? null : { defaultId: settings.defaultId }),
+                ...(settings.cancelId === undefined ? null : { cancelId: settings.cancelId }),
               }),
             catch: (cause) => nativeError("Could not show message dialog", cause),
           });
@@ -646,25 +725,30 @@ export const makeDriver = (
         return yield* Effect.callback<Menu.PopupResult, SewedError>((resume) => {
           let settled = false;
           const finish = (result: Menu.PopupResult) => {
-            if (settled) return;
+            if (settled) {
+              return;
+            }
             settled = true;
             emitter?.off("context-menu-clicked", onClick);
             resume(Effect.succeed(result));
           };
           const onClick = (raw: unknown) => {
-            const event = raw as ElectrobunEvent<{ readonly action?: string }> | undefined;
-            const action = event?.data?.action;
-            if (typeof action !== "string") return;
+            const action = readEventDataString(raw, "action");
+            if (action === undefined) {
+              return;
+            }
             const selection = selectionFromAction(action, prefix, tracked);
-            if (selection !== undefined) finish(selection);
+            if (selection !== undefined) {
+              finish(selection);
+            }
           };
           runtime.ContextMenu.on("context-menu-clicked", onClick);
           try {
             runtime.ContextMenu.showContextMenu(config);
-          } catch (cause) {
+          } catch (error) {
             settled = true;
             emitter?.off("context-menu-clicked", onClick);
-            resume(Effect.fail(nativeError("Could not show context menu", cause)));
+            resume(Effect.fail(nativeError("Could not show context menu", error)));
           }
           return Effect.sync(() => {
             emitter?.off("context-menu-clicked", onClick);
@@ -673,7 +757,7 @@ export const makeDriver = (
       });
 
     const makeManagedMenu = <
-      O extends { readonly items: readonly (Menu.Item | Menu.ApplicationItem)[] },
+      O extends { readonly items: ReadonlyArray<Menu.Item | Menu.ApplicationItem> },
     >(
       label: string,
       decode: (input: unknown) => O,
@@ -686,11 +770,12 @@ export const makeDriver = (
     ): Effect.Effect<MenuHandle<O>, SewedError, MainContext | Scope.Scope> =>
       Effect.gen(function* () {
         yield* MainContext;
-        if (isHeld())
+        if (isHeld()) {
           return yield* new SewedError({
             code: "Limit",
             message: `${label} is already installed`,
           });
+        }
         const decodedInitial = yield* Effect.try({
           try: () => decode(initial),
           catch: (cause) => protocolError(`Invalid ${label.toLowerCase()} options`, cause),
@@ -704,12 +789,17 @@ export const makeDriver = (
         const closedError = () => new SewedError({ code: "Closed", message: `${label} is closed` });
 
         const onClick = (raw: unknown) => {
-          if (closed) return;
-          const event = raw as ElectrobunEvent<{ readonly action?: string }> | undefined;
-          const action = event?.data?.action;
-          if (typeof action !== "string") return;
+          if (closed) {
+            return;
+          }
+          const action = readEventDataString(raw, "action");
+          if (action === undefined) {
+            return;
+          }
           const selection = selectionFromAction(action, prefix, current.tracked);
-          if (selection !== undefined) selections.publish(selection);
+          if (selection !== undefined) {
+            selections.publish(selection);
+          }
         };
 
         const unsubscribe = subscribeClick(onClick);
@@ -718,8 +808,11 @@ export const makeDriver = (
           try: () => applyNative(current.config),
           catch: (cause) => {
             setHeld(false);
-            if (typeof unsubscribe === "function") unsubscribe();
-            else emitter?.off(eventName, onClick);
+            if (typeof unsubscribe === "function") {
+              unsubscribe();
+            } else {
+              emitter?.off(eventName, onClick);
+            }
             return nativeError(`Could not install ${label.toLowerCase()}`, cause);
           },
         });
@@ -728,8 +821,11 @@ export const makeDriver = (
           Effect.sync(() => {
             closed = true;
             setHeld(false);
-            if (typeof unsubscribe === "function") unsubscribe();
-            else emitter?.off(eventName, onClick);
+            if (typeof unsubscribe === "function") {
+              unsubscribe();
+            } else {
+              emitter?.off(eventName, onClick);
+            }
             selections.finish();
             visibility.finish();
           }),
@@ -753,7 +849,9 @@ export const makeDriver = (
         return {
           replace: (next) =>
             Effect.gen(function* () {
-              if (closed) return yield* closedError();
+              if (closed) {
+                return yield* closedError();
+              }
               const valid = yield* Effect.try({
                 try: () => decode(next),
                 catch: (cause) => protocolError(`Invalid ${label.toLowerCase()} options`, cause),
@@ -770,7 +868,9 @@ export const makeDriver = (
           item: (id) => (closed ? Effect.fail(closedError()) : readItemState(current.tracked, id)),
           update: (id, change) =>
             Effect.gen(function* () {
-              if (closed) return yield* closedError();
+              if (closed) {
+                return yield* closedError();
+              }
               yield* applyItemUpdate(current.tracked, id, change);
               yield* Effect.try({
                 try: () => rebuildWithState(current.tracked),
@@ -818,17 +918,6 @@ export const makeDriver = (
           throw nativeError("The recent path is unsupported on Electrobun");
       }
     };
-
-    const windowEntryOf = (
-      id: string,
-      entry: { readonly native: ElectrobunBrowserWindow; readonly focused: boolean },
-    ): Application.WindowEntry => ({
-      id,
-      nativeId: entry.native.id,
-      title: entry.native.title,
-      focused: entry.focused,
-      visible: entry.native.isVisible(),
-    });
 
     const nativeThemeRef = yield* SubscriptionRef.make<NativeTheme.State>({
       source: "system",
@@ -900,8 +989,9 @@ export const makeDriver = (
                 const envUrl = process.env["SEWED_RENDERER_URL"];
                 if (typeof envUrl === "string" && envUrl.length > 0) {
                   const base = new URL(envUrl);
-                  if (name === "main" || name === "mainview" || name === "mainview/index.html")
+                  if (name === "main" || name === "mainview" || name === "mainview/index.html") {
                     return base;
+                  }
                   return new URL(name.endsWith(".html") ? name : `${name}/index.html`, base);
                 }
                 const viewPath =
@@ -983,11 +1073,12 @@ export const makeDriver = (
                 try: () => decodeExitCode(code),
                 catch: (cause) => protocolError("Invalid exit code", cause),
               });
-              if (!approveQuit(valid))
+              if (!approveQuit(valid)) {
                 return yield* new SewedError({
                   code: "Closed",
                   message: "The application is already exiting",
                 });
+              }
               return yield* Effect.never;
             }),
           ),
@@ -1017,8 +1108,9 @@ export const makeDriver = (
               MainContext,
               Effect.try({
                 try: () => {
-                  if (!runtime.Dock.isSupported())
+                  if (!runtime.Dock.isSupported()) {
                     throw nativeError("The dock is unavailable on this platform");
+                  }
                   runtime.Dock.setBadge(text);
                 },
                 catch: (cause) => nativeError("Could not set dock badge", cause),
@@ -1029,8 +1121,9 @@ export const makeDriver = (
               MainContext,
               Effect.try({
                 try: () => {
-                  if (!runtime.Dock.isSupported())
+                  if (!runtime.Dock.isSupported()) {
                     throw nativeError("The dock is unavailable on this platform");
+                  }
                   runtime.Dock.setProgress(progress);
                 },
                 catch: (cause) => nativeError("Could not set dock progress", cause),
@@ -1068,8 +1161,9 @@ export const makeDriver = (
               "dock-menu-clicked",
               (handler) => runtime.Dock.on("dock-menu-clicked", handler),
               (config) => {
-                if (!runtime.Dock.isSupported())
+                if (!runtime.Dock.isSupported()) {
                   throw nativeError("The dock is unavailable on this platform");
+                }
                 runtime.Dock.setMenu(config);
               },
               () => dockMenuHeld,
@@ -1102,7 +1196,9 @@ export const makeDriver = (
         focusedWindow: Effect.andThen(
           MainContext,
           Effect.sync(() => {
-            if (focusedWindowId === undefined) return null;
+            if (focusedWindowId === undefined) {
+              return null;
+            }
             const entry = liveWindows.get(focusedWindowId);
             return entry === undefined ? null : windowEntryOf(focusedWindowId, entry);
           }),
@@ -1126,16 +1222,16 @@ export const makeDriver = (
                   })
                 : start.server;
 
-            let sendPacket: ((connection: string, error: string) => void) | undefined;
+            const packetSink: { send?: (connection: string, error: string) => void } = {};
             const bridge = yield* DesktopBridge.make({
               surfaceId: id,
               onPacket: (packet) => {
-                sendPacket?.(packet.connection, packet.error);
+                packetSink.send?.(packet.connection, packet.error);
               },
             }).pipe(Scope.provide(lifetime));
 
             const registered = server.register(bridge);
-            sendPacket = registered.sendPacket;
+            packetSink.send = registered.sendPacket;
             const preload = generatePreloadScript(server.port, registered.token);
 
             const surrounding = yield* Effect.context<never>();
@@ -1170,8 +1266,8 @@ export const makeDriver = (
                   html: null,
                   preload,
                   frame: {
-                    ...(winOptions.x === undefined ? {} : { x: winOptions.x }),
-                    ...(winOptions.y === undefined ? {} : { y: winOptions.y }),
+                    ...(winOptions.x === undefined ? null : { x: winOptions.x }),
+                    ...(winOptions.y === undefined ? null : { y: winOptions.y }),
                     width: winOptions.width ?? 800,
                     height: winOptions.height ?? 600,
                   },
@@ -1179,13 +1275,17 @@ export const makeDriver = (
                   titleBarStyle,
                   transparent: winOptions.transparent ?? false,
                   sandbox: false,
-                  ...(options.renderer === undefined ? {} : { renderer: options.renderer }),
+                  ...(options.renderer === undefined ? null : { renderer: options.renderer }),
                 }),
               catch: (cause) => nativeError("Could not create Electrobun window", cause),
             });
 
-            if (winOptions.alwaysOnTop === true) native.setAlwaysOnTop(true);
-            if (winOptions.fullScreen === true) native.setFullScreen(true);
+            if (winOptions.alwaysOnTop === true) {
+              native.setAlwaysOnTop(true);
+            }
+            if (winOptions.fullScreen === true) {
+              native.setFullScreen(true);
+            }
 
             const snapshotState = (): WindowControls.State => {
               const frame = native.getFrame();
@@ -1220,23 +1320,28 @@ export const makeDriver = (
             };
 
             const publishState = () => {
-              if (!isClosed() && stateObservers.hasObservers())
+              if (!isClosed() && stateObservers.hasObservers()) {
                 stateObservers.publish(snapshotState());
+              }
             };
 
             const closeNative = () => {
               phase = "Approved";
               try {
                 native.close();
-              } catch (cause) {
-                if (phase === "Approved") phase = "Open";
-                throw cause;
+              } catch (error) {
+                if (phase === "Approved") {
+                  phase = "Open";
+                }
+                throw error;
               }
             };
 
             const windowCloseGate = DesktopBridge.CloseGate.make(
               () => {
-                if (isClosed()) return false;
+                if (isClosed()) {
+                  return false;
+                }
                 if (
                   liveWindows.size === 1 &&
                   liveWindows.has(id) &&
@@ -1255,10 +1360,14 @@ export const makeDriver = (
             );
 
             const finishClose = () => {
-              if (isClosed()) return;
+              if (isClosed()) {
+                return;
+              }
               phase = "Closed";
               liveWindows.delete(id);
-              if (focusedWindowId === id) focusedWindowId = undefined;
+              if (focusedWindowId === id) {
+                focusedWindowId = undefined;
+              }
               registered.unregister();
               Deferred.doneUnsafe(closed, Effect.void);
               stateObservers.finish();
@@ -1279,9 +1388,12 @@ export const makeDriver = (
             };
 
             const onWillClose = (raw: unknown) => {
-              if (phase !== "Open") return;
-              const event = raw as ElectrobunEvent<unknown, { allow: boolean }> | undefined;
-              if (event !== undefined) event.response = { allow: false };
+              if (phase !== "Open") {
+                return;
+              }
+              if (isCancelableEvent(raw)) {
+                raw.response = { allow: false };
+              }
               windowCloseGate.request();
             };
 
@@ -1292,14 +1404,20 @@ export const makeDriver = (
               focused = true;
               focusedWindowId = id;
               const entry = liveWindows.get(id);
-              if (entry !== undefined) entry.focused = true;
+              if (entry !== undefined) {
+                entry.focused = true;
+              }
               publishState();
             };
             const onBlur = () => {
               focused = false;
-              if (focusedWindowId === id) focusedWindowId = undefined;
+              if (focusedWindowId === id) {
+                focusedWindowId = undefined;
+              }
               const entry = liveWindows.get(id);
-              if (entry !== undefined) entry.focused = false;
+              if (entry !== undefined) {
+                entry.focused = false;
+              }
               publishState();
             };
             const onGeometry = () => {
@@ -1318,9 +1436,10 @@ export const makeDriver = (
               bridge.navigated(false);
             });
             webview.on("did-navigate", (raw) => {
-              const detail = (raw as { readonly data?: { readonly detail?: string } })?.data
-                ?.detail;
-              if (typeof detail === "string" && detail.length > 0) currentUrl = detail;
+              const detail = readEventDataString(raw, "detail");
+              if (detail !== undefined && detail.length > 0) {
+                currentUrl = detail;
+              }
               historyObservers.publish({
                 index: 0,
                 entries: [{ url: currentUrl, title }],
@@ -1329,9 +1448,8 @@ export const makeDriver = (
               });
             });
             webview.on("did-navigate-in-page", (raw) => {
-              const detail = (raw as { readonly data?: { readonly detail?: string } })?.data
-                ?.detail;
-              if (typeof detail === "string" && detail.length > 0) {
+              const detail = readEventDataString(raw, "detail");
+              if (detail !== undefined && detail.length > 0) {
                 currentUrl = detail;
                 bridge.navigated(true, detail);
               }
@@ -1351,7 +1469,7 @@ export const makeDriver = (
               downloadObservers.publish({
                 kind: "started",
                 ...info,
-                ...(typeof data.filename === "string" ? { filename: data.filename } : {}),
+                ...(typeof data.filename === "string" ? { filename: data.filename } : null),
               });
             });
             webview.on("download-progress", (raw) => {
@@ -1370,7 +1488,7 @@ export const makeDriver = (
               downloadObservers.publish({
                 kind: "completed",
                 ...info,
-                ...(typeof path === "string" ? { path } : {}),
+                ...(typeof path === "string" ? { path } : null),
               });
             });
             webview.on("download-failed", (raw) => {
@@ -1441,8 +1559,11 @@ export const makeDriver = (
                 publishState();
               }),
               restore: ensureOpen("Could not restore window", () => {
-                if (native.isMinimized()) native.unminimize();
-                else if (native.isMaximized()) native.unmaximize();
+                if (native.isMinimized()) {
+                  native.unminimize();
+                } else if (native.isMaximized()) {
+                  native.unmaximize();
+                }
                 publishState();
               }),
               close: ensureOpen("Could not close window", () => {
@@ -1503,8 +1624,9 @@ export const makeDriver = (
                   MainContext,
                   Effect.try({
                     try: () => {
-                      if (!runtime.Dock.isSupported())
+                      if (!runtime.Dock.isSupported()) {
                         throw nativeError("Progress indicator is unavailable on this platform");
+                      }
                       runtime.Dock.setProgress(progress < 0 ? null : progress);
                     },
                     catch: (cause) => nativeError("Could not set progress", cause),
@@ -1542,8 +1664,9 @@ export const makeDriver = (
                 load: (entry, loadOptions) =>
                   Effect.gen(function* () {
                     yield* MainContext;
-                    if (isClosed())
+                    if (isClosed()) {
                       return yield* new SewedError({ code: "Closed", message: "Window is closed" });
+                    }
                     const bindings = loadOptions?.bindings ?? [];
                     const declared = new Set(entry.bindings.map((item) => item.key));
                     const provided = new Set(bindings.map((item) => item.slot.key));
@@ -1572,7 +1695,9 @@ export const makeDriver = (
                     });
                   }),
                 reload: ensureOpen("Could not reload webview", () => {
-                  if (currentUrl !== "about:blank") webview.loadURL(currentUrl);
+                  if (currentUrl !== "about:blank") {
+                    webview.loadURL(currentUrl);
+                  }
                 }),
                 url: ensureOpen("Could not read webview URL", () => webview.url ?? currentUrl),
                 capture: (captureOptions) =>
@@ -1696,8 +1821,12 @@ export const makeDriver = (
                     });
                     yield* Effect.addFinalizer(() =>
                       Effect.sync(() => {
-                        if (lastFind?.text === text) lastFind = undefined;
-                        if (!isClosed()) webview.stopFindInPage();
+                        if (lastFind?.text === text) {
+                          lastFind = undefined;
+                        }
+                        if (!isClosed()) {
+                          webview.stopFindInPage();
+                        }
                       }),
                     );
                     return {
@@ -1711,15 +1840,18 @@ export const makeDriver = (
                         }),
                       stop: () =>
                         ensureOpen("Could not stop page search", () => {
-                          if (lastFind?.text === text) lastFind = undefined;
+                          if (lastFind?.text === text) {
+                            lastFind = undefined;
+                          }
                           webview.stopFindInPage();
                         }),
                     };
                   }),
                 findNext: (forward = true) =>
                   ensureOpen("Could not step page search", () => {
-                    if (lastFind === undefined)
+                    if (lastFind === undefined) {
                       throw protocolError("No active page search; call find() first");
+                    }
                     webview.findInPage(lastFind.text, {
                       forward,
                       matchCase: lastFind.matchCase,
@@ -1745,8 +1877,12 @@ export const makeDriver = (
 
             const record = { handle, native, token: registered.token, preload, focused };
             liveWindows.set(id, record);
-            if (focused) focusedWindowId = id;
-            if (windowsCreated.hasObservers()) windowsCreated.publish(windowEntryOf(id, record));
+            if (focused) {
+              focusedWindowId = id;
+            }
+            if (windowsCreated.hasObservers()) {
+              windowsCreated.publish(windowEntryOf(id, record));
+            }
             return handle;
           }),
       },
@@ -1767,7 +1903,9 @@ export const makeDriver = (
             >;
             let state: "Creating" | NativeTray | "Closed" = "Creating";
             const dispose = () => {
-              if (typeof state === "string") return;
+              if (typeof state === "string") {
+                return;
+              }
               const tray = state;
               state = "Closed";
               activeWindowsTrays.delete(dispose);
@@ -1816,12 +1954,14 @@ export const makeDriver = (
                 ensure(
                   menu === null ? "Could not clear tray menu" : "Could not set tray menu",
                   () => {
-                    if (menu === null) return applyMenu(null);
+                    if (menu === null) {
+                      return applyMenu(null);
+                    }
                     let decoded: Tray.MenuOptions;
                     try {
                       decoded = decodeTrayMenuOptions(menu);
-                    } catch (cause) {
-                      throw protocolError("Invalid tray menu", cause);
+                    } catch (error) {
+                      throw protocolError("Invalid tray menu", error);
                     }
                     applyMenu(decoded);
                   },
@@ -1833,7 +1973,7 @@ export const makeDriver = (
             });
 
             if (canUseWindowsNativeTray(runtime.Tray)) {
-              let windowsMenu: readonly WindowsMenuItem[] | null =
+              let windowsMenu: ReadonlyArray<WindowsMenuItem> | null =
                 valid.menu === undefined ? null : toWindowsMenuItems(valid.menu.items);
               const tray = yield* acquire((path) =>
                 createWindowsNativeTray({
@@ -1841,12 +1981,19 @@ export const makeDriver = (
                   imagePath: path,
                   menu: windowsMenu,
                   onEvent: (event) => {
-                    if (state === "Closed") return;
-                    if (event.kind !== "menu-selection")
+                    if (state === "Closed") {
+                      return;
+                    }
+                    if (event.kind !== "menu-selection") {
                       return events.publish({ kind: event.kind });
-                    if (windowsMenu === null) return;
+                    }
+                    if (windowsMenu === null) {
+                      return;
+                    }
                     const updated = updateWindowsMenuSelection(windowsMenu, event.id);
-                    if (updated === undefined) return;
+                    if (updated === undefined) {
+                      return;
+                    }
                     if (updated.items !== windowsMenu) {
                       windowsMenu = updated.items;
                       try {
@@ -1875,10 +2022,12 @@ export const makeDriver = (
               const created = new runtime.Tray({
                 title: valid.tooltip ?? "",
                 image: path,
-                ...(valid.template === undefined ? {} : { template: valid.template }),
+                ...(valid.template === undefined ? null : { template: valid.template }),
               });
               // Electrobun signals a native creation failure with id zero.
-              if (!created.id) throw nativeError("Could not create tray");
+              if (!created.id) {
+                throw nativeError("Could not create tray");
+              }
               return created;
             });
             let menuState: { prefix: string; tracked: Map<string, TrackedMenuItem> } | undefined;
@@ -1895,9 +2044,13 @@ export const makeDriver = (
             };
             yield* Effect.try({
               try: () => {
-                if (valid.menu !== undefined) applyMenu(valid.menu);
+                if (valid.menu !== undefined) {
+                  applyMenu(valid.menu);
+                }
                 tray.on("tray-clicked", (raw) => {
-                  if (state === "Closed") return;
+                  if (state === "Closed") {
+                    return;
+                  }
                   const action = isRecord(raw) && isRecord(raw.data) ? raw.data.action : undefined;
                   if (menuState && typeof action === "string" && action.length > 0) {
                     const selection = selectionFromAction(
@@ -1905,8 +2058,9 @@ export const makeDriver = (
                       menuState.prefix,
                       menuState.tracked,
                     );
-                    if (selection !== undefined)
+                    if (selection !== undefined) {
                       return events.publish({ kind: "menu-selection", selection });
+                    }
                   }
                   events.publish({ kind: "click" });
                 });
@@ -1952,10 +2106,12 @@ export const makeDriver = (
             yield* Effect.acquireRelease(
               Effect.try({
                 try: () => {
-                  if (runtime.GlobalShortcut.isRegistered(value))
+                  if (runtime.GlobalShortcut.isRegistered(value)) {
                     throw nativeError("Global shortcut is already registered");
-                  if (!runtime.GlobalShortcut.register(value, () => presses.publish(undefined)))
+                  }
+                  if (!runtime.GlobalShortcut.register(value, () => presses.publish(undefined))) {
                     throw nativeError("Global shortcut is unavailable or invalid");
+                  }
                   return value;
                 },
                 catch: (cause) => nativeError("Could not register global shortcut", cause),
@@ -2026,17 +2182,18 @@ export const makeDriver = (
         formats: Effect.andThen(
           MainContext,
           Effect.try({
-            try: (): readonly Clipboard.Format[] => {
+            try: (): ReadonlyArray<Clipboard.Format> => {
               const raw = runtime.Utils.clipboardAvailableFormats();
-              const found: Clipboard.Format[] = [];
+              const found: Array<Clipboard.Format> = [];
               for (const format of raw) {
                 if (
                   format === "text" ||
                   format === "image" ||
                   format === "html" ||
                   format === "rtf"
-                )
+                ) {
                   found.push(format);
+                }
               }
               return found;
             },
@@ -2059,8 +2216,9 @@ export const makeDriver = (
             MainContext,
             Effect.try({
               try: () => {
-                if (!runtime.Utils.openExternal(href))
+                if (!runtime.Utils.openExternal(href)) {
                   throw nativeError(`Could not open external URL: ${href}`);
+                }
               },
               catch: (cause) => nativeError("Shell openExternal failed", cause),
             }),
@@ -2116,10 +2274,10 @@ export const makeDriver = (
                   try: () =>
                     runtime.Utils.showNotification({
                       title: valid.title,
-                      ...(valid.body === undefined ? {} : { body: valid.body }),
-                      ...(valid.subtitle === undefined ? {} : { subtitle: valid.subtitle }),
-                      ...(valid.silent === undefined ? {} : { silent: valid.silent }),
-                      ...(valid.id === undefined ? {} : { id: valid.id }),
+                      ...(valid.body === undefined ? null : { body: valid.body }),
+                      ...(valid.subtitle === undefined ? null : { subtitle: valid.subtitle }),
+                      ...(valid.silent === undefined ? null : { silent: valid.silent }),
+                      ...(valid.id === undefined ? null : { id: valid.id }),
                     }),
                   catch: (cause) => nativeError("Could not show notification", cause),
                 });

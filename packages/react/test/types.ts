@@ -1,17 +1,9 @@
-import { Cause, Context, Effect, Schema, Stream, Types } from "effect";
-import type { Scope } from "effect";
+import { Effect, Schema, Stream } from "effect";
+import type { Scope, Cause, Context, Types } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
-import {
-  Binding,
-  ClientContext,
-  MainContext,
-  RendererContext,
-  Renderer,
-  SewedError,
-  WorkerContext,
-} from "@sewed/core";
+import type { ClientContext, RendererContext, SewedError } from "@sewed/core";
+import { Binding, MainContext, Renderer, WorkerContext } from "@sewed/core";
 import { App, BrowserWindow, Session } from "@sewed/core/main";
-import * as ReactModule from "../lib/index.js";
 import { store as makeTestingStore } from "../lib/testing.js";
 import {
   connect,
@@ -41,7 +33,10 @@ type DocumentedExports =
   | "useResource"
   | "useRuntimeStatus"
   | "useStream";
-const exportsMatchDocumented: Types.Equals<keyof typeof ReactModule, DocumentedExports> = true;
+const loadReactModule = () => import("../lib/index.js");
+type ReactModule = Awaited<ReturnType<typeof loadReactModule>>;
+const exportsMatchDocumented: Types.Equals<keyof ReactModule, DocumentedExports> = true;
+void loadReactModule;
 void exportsMatchDocumented;
 
 class Failure extends Schema.TaggedError<Failure>()("Failure", { message: Schema.String }) {}
@@ -118,28 +113,32 @@ const WidenedFailures = () => {
 };
 void WidenedFailures;
 
-// @ts-expect-error Main capabilities cannot execute in React actions.
-useAction(() => MainContext);
-// @ts-expect-error Worker capabilities cannot execute in React actions.
-useAction(() => WorkerContext);
-// @ts-expect-error Main-required streams keep their placement requirement.
-useStream(() => Stream.fromEffect(MainContext), []);
-// @ts-expect-error Worker-required streams keep their placement requirement.
-useStream(() => Stream.fromEffect(WorkerContext), []);
-// @ts-expect-error Main capabilities cannot execute in React resources.
-useResource(() => MainContext, []);
-// @ts-expect-error Worker capabilities cannot execute in React resources.
-useResource(() => WorkerContext, []);
-// @ts-expect-error Native session acquisition remains in main.
-useAction(() => Session.defaultSession);
-// @ts-expect-error Native resource construction remains in main.
-useAction(() => BrowserWindow.make());
-// @ts-expect-error Application shutdown remains in main.
-useAction(() => App.quit);
-// @ts-expect-error Application observers remain in main.
-useStream(() => App.activations, []);
+const InvalidHookPlacements = () => {
+  // @ts-expect-error Main capabilities cannot execute in React actions.
+  useAction(() => MainContext);
+  // @ts-expect-error Worker capabilities cannot execute in React actions.
+  useAction(() => WorkerContext);
+  // @ts-expect-error Main-required streams keep their placement requirement.
+  useStream(() => Stream.fromEffect(MainContext), []);
+  // @ts-expect-error Worker-required streams keep their placement requirement.
+  useStream(() => Stream.fromEffect(WorkerContext), []);
+  // @ts-expect-error Main capabilities cannot execute in React resources.
+  useResource(() => MainContext, []);
+  // @ts-expect-error Worker capabilities cannot execute in React resources.
+  useResource(() => WorkerContext, []);
+  // @ts-expect-error Native session acquisition remains in main.
+  useAction(() => Session.defaultSession);
+  // @ts-expect-error Native resource construction remains in main.
+  useAction(() => BrowserWindow.make());
+  // @ts-expect-error Application shutdown remains in main.
+  useAction(() => App.quit);
+  // @ts-expect-error Application observers remain in main.
+  useStream(() => App.activations, []);
+  return null;
+};
+void InvalidHookPlacements;
 // @ts-expect-error Mounting a React root requires a Sewed renderer/client scope.
-Effect.runPromise(mount(document.body, null));
+void Effect.runPromise(mount(document.body, null));
 
 const scopedMount: Effect.Effect<void, SewedError, ClientContext | RendererContext | Scope.Scope> =
   mount("#root", null);
@@ -174,7 +173,9 @@ const store: RuntimeStore = connect(
 const provided = RuntimeProvider({ store, children: null });
 const StatusProbe = () => {
   const status: RuntimeState = useRuntimeStatus();
-  if (status.status === "unavailable") void status.cause;
+  if (status.status === "unavailable") {
+    void status.cause;
+  }
   return null;
 };
 store.close();
@@ -202,7 +203,7 @@ const controller = new AbortController();
 const cancellable: Promise<number> = store.run(Effect.succeed(1), { signal: controller.signal });
 void cancellable;
 // @ts-expect-error `signal` is an AbortSignal, not a string.
-store.run(Effect.succeed(1), { signal: "x" });
+void store.run(Effect.succeed(1), { signal: "x" });
 
 // `store.runtime` succeeds at once when ready, waits while connecting, and fails `Closed`
 // carrying the cause when unavailable: one Effect, not a promise of one, so every hook can

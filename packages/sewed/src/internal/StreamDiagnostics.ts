@@ -47,7 +47,9 @@ export const make = (emit: (event: Event) => void): Tracker => {
 
   const start = (identity: Identity): void => {
     const key = keyOf(identity);
-    if (transfers.has(key)) return;
+    if (transfers.has(key)) {
+      return;
+    }
     transfers.set(key, {
       ...identity,
       frames: 0,
@@ -58,18 +60,23 @@ export const make = (emit: (event: Event) => void): Tracker => {
 
   const frame = (identity: Identity, bytes: number): void => {
     const state = transfers.get(keyOf(identity));
-    if (state === undefined) return;
+    if (state === undefined) {
+      return;
+    }
     state.frames += 1;
     state.wireBytes += bytes;
     const now = Date.now();
-    if (state.lastSampleAt === undefined || now - state.lastSampleAt >= sampleIntervalMs)
+    if (state.lastSampleAt === undefined || now - state.lastSampleAt >= sampleIntervalMs) {
       sample(state, false);
+    }
   };
 
   const finish = (identity: Identity): void => {
     const key = keyOf(identity);
     const state = transfers.get(key);
-    if (state === undefined) return;
+    if (state === undefined) {
+      return;
+    }
     sample(state, true);
     transfers.delete(key);
   };

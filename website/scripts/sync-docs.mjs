@@ -35,38 +35,52 @@ if (missing.length > 0 || stale.length > 0) {
 
 const plainText = (markdown) =>
   markdown
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/[`*_]/g, "")
-    .replace(/\s+/g, " ")
+    .replaceAll(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replaceAll(/[`*_]/g, "")
+    .replaceAll(/\s+/g, " ")
     .trim();
 
 const describe = (lines) => {
   const paragraph = [];
   for (const line of lines) {
     if (paragraph.length === 0) {
-      if (line.trim() === "") continue;
-      if (/^(```|[|>#-]|\d+\. )/.test(line)) return "";
-    } else if (line.trim() === "") break;
+      if (line.trim() === "") {
+        continue;
+      }
+      if (/^(```|[|>#-]|\d+\. )/.test(line)) {
+        return "";
+      }
+    } else if (line.trim() === "") {
+      break;
+    }
     paragraph.push(line);
   }
   const text = plainText(paragraph.join(" "));
-  if (text.length <= 180) return text;
+  if (text.length <= 180) {
+    return text;
+  }
   let summary = "";
   for (const sentence of text.split(/(?<=[.!?])\s+/)) {
     const next = summary === "" ? sentence : `${summary} ${sentence}`;
-    if (next.length > 180) break;
+    if (next.length > 180) {
+      break;
+    }
     summary = next;
   }
   return summary === "" ? `${text.slice(0, text.lastIndexOf(" ", 177))}…` : summary;
 };
 
 const rewriteLink = (url, guideUrl) => {
-  if (/^(?:[a-z]+:|#)/i.test(url)) return url;
+  if (/^(?:[a-z]+:|#)/i.test(url)) {
+    return url;
+  }
   const [file, fragment] = url.split("#", 2);
   const suffix = fragment === undefined ? "" : `#${fragment}`;
   if (file.endsWith(".md")) {
     const slug = path.posix.basename(file, ".md");
-    if (path.posix.dirname(file) === "." && slugs.has(slug)) return `${guideUrl(slug)}${suffix}`;
+    if (path.posix.dirname(file) === "." && slugs.has(slug)) {
+      return `${guideUrl(slug)}${suffix}`;
+    }
   }
   const relative = path.posix.normalize(path.posix.join("docs", file));
   return `${repository}/blob/${ref}/${relative}${suffix}`;
@@ -83,14 +97,16 @@ const rewriteLinks = (body, guideUrl = (slug) => withBase(`/${slug}/`)) => {
       }
       return fenced
         ? line
-        : line.replace(/\]\(([^)\s]+)\)/g, (_, url) => `](${rewriteLink(url, guideUrl)})`);
+        : line.replaceAll(/\]\(([^)\s]+)\)/g, (_, url) => `](${rewriteLink(url, guideUrl)})`);
     })
     .join("\n");
 };
 
 const frontmatter = (slug, title, description) => {
   const lines = [`title: ${JSON.stringify(title)}`];
-  if (description !== "") lines.push(`description: ${JSON.stringify(description)}`);
+  if (description !== "") {
+    lines.push(`description: ${JSON.stringify(description)}`);
+  }
   lines.push(`editUrl: ${JSON.stringify(`${repository}/edit/${ref}/docs/${slug}.md`)}`);
   if (slug === "reference") {
     lines.push("tableOfContents:", "  minHeadingLevel: 2", "  maxHeadingLevel: 3");
@@ -106,18 +122,22 @@ const frontmatter = (slug, title, description) => {
 const splitAbove = 30_000;
 const pageSlug = (name) =>
   name
-    .replace(/`/g, "")
+    .replaceAll("`", "")
     .replace(/^@/, "")
-    .replace(/[^A-Za-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
+    .replaceAll(/[^A-Za-z0-9]+/g, "-")
+    .replaceAll(/^-|-$/g, "")
     .toLowerCase();
 const sections = (lines, marker) => {
   const found = [];
-  let preamble = [];
+  const preamble = [];
   for (const line of lines) {
-    if (line.startsWith(marker)) found.push({ name: line.slice(marker.length).trim(), lines: [] });
-    else if (found.length === 0) preamble.push(line);
-    else found.at(-1).lines.push(line);
+    if (line.startsWith(marker)) {
+      found.push({ name: line.slice(marker.length).trim(), lines: [] });
+    } else if (found.length === 0) {
+      preamble.push(line);
+    } else {
+      found.at(-1).lines.push(line);
+    }
   }
   return { preamble, found };
 };
@@ -140,16 +160,20 @@ const writeReference = async (title, rest) => {
   const taken = new Set();
   const claim = (slug) => {
     let unique = slug;
-    for (let count = 2; taken.has(unique); count++) unique = `${slug}-${count}`;
+    for (let count = 2; taken.has(unique); count++) {
+      unique = `${slug}-${count}`;
+    }
     taken.add(unique);
     return unique;
   };
   let pages = 0;
   for (const entry of entries) {
     const entrySlug = pageSlug(entry.name);
-    const label = entry.name.replace(/`/g, "");
+    const label = entry.name.replaceAll("`", "");
     const [summary, guide] = entryGuides[label] ?? [];
-    if (!summary || !slugs.has(guide)) throw new Error(`Missing documentation for ${label}`);
+    if (!summary || !slugs.has(guide)) {
+      throw new Error(`Missing documentation for ${label}`);
+    }
     index.push(`## ${entry.name}`, "", summary, "");
     modulesIndex.push(`## ${entry.name}`, "", summary, "");
     const writePage = async (slug, title, body) => {
@@ -172,7 +196,11 @@ const writeReference = async (title, rest) => {
     index.push(...lead);
     for (const module of modules) {
       const slug = claim(`${entrySlug}-${pageSlug(module.name)}`);
-      await writePage(slug, `${module.name.replace(/`/g, "")} (${label})`, raise(module.lines, 2));
+      await writePage(
+        slug,
+        `${module.name.replaceAll("`", "")} (${label})`,
+        raise(module.lines, 2),
+      );
       index.push(`- [${module.name}](${withBase(`/reference/${slug}/`)})`);
       pages += 1;
     }
@@ -199,7 +227,9 @@ for (const name of files) {
   await writeFile(path.join(markdown, name), rewriteLinks(text, markdownUrl));
   const lines = text.split("\n");
   const heading = lines.findIndex((line) => line.startsWith("# "));
-  if (heading === -1) throw new Error(`docs/${name} has no level-one heading`);
+  if (heading === -1) {
+    throw new Error(`docs/${name} has no level-one heading`);
+  }
   const title = lines[heading].slice(2).trim();
   const rest = lines.slice(heading + 1);
   if (slug === "reference") {
@@ -223,7 +253,9 @@ const index = [
 ];
 for (const group of docsGroups) {
   index.push("", `## ${group.label}`, "");
-  for (const item of group.items) index.push(`- [${item.label}](${markdownUrl(item.slug)})`);
+  for (const item of group.items) {
+    index.push(`- [${item.label}](${markdownUrl(item.slug)})`);
+  }
 }
 await writeFile(path.join(website, "public/llms.txt"), index.join("\n") + "\n");
 

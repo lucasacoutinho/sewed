@@ -1,14 +1,17 @@
 import { Effect, Layer } from "effect";
 import type { SewedError } from "../SewedError.ts";
-import * as Shell from "../Shell.ts";
-import * as CapabilityMemory from "./CapabilityMemory.ts";
-import * as ShellPolicy from "./ShellPolicy.ts";
+import { capability, Grants as ShellGrants } from "../Shell.ts";
+import type { Options } from "../Shell.ts";
+import { memory as capabilityMemoryMemory } from "./CapabilityMemory.ts";
+import type { Recorder } from "./CapabilityMemory.ts";
+import { operations as shellPolicyOperations, handlers } from "./ShellPolicy.ts";
+import type { Core } from "./ShellPolicy.ts";
 
 export { Grants } from "../Shell.ts";
 
 // A core that stands in for Electron. The policy above it is the very code the native Layer runs,
 // so a test meets the rules a renderer would, on a machine with no desktop to open anything on.
-const core: ShellPolicy.Core<never> = {
+const core: Core<never> = {
   openExternal: () => Effect.void,
   openPath: () => Effect.succeed({ opened: true, message: "" }),
   showItemInFolder: () => Effect.void,
@@ -24,13 +27,13 @@ const core: ShellPolicy.Core<never> = {
  * still fails as the Layer builds.
  */
 export const memory = (
-  options: Shell.Options,
-): Layer.Layer<typeof Shell.capability | Shell.Grants | CapabilityMemory.Recorder, SewedError> =>
+  options: Options,
+): Layer.Layer<typeof capability | ShellGrants | Recorder, SewedError> =>
   Layer.unwrap(
-    Effect.map(ShellPolicy.operations(options, core), ({ operations, allow }) =>
+    Effect.map(shellPolicyOperations(options, core), ({ operations, allow }) =>
       Layer.mergeAll(
-        CapabilityMemory.memory(Shell.capability, ShellPolicy.handlers(operations)),
-        Layer.succeed(Shell.Grants, { allow }),
+        capabilityMemoryMemory(capability, handlers(operations)),
+        Layer.succeed(ShellGrants, { allow }),
       ),
     ),
   );

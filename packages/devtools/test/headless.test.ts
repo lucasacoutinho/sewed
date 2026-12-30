@@ -3,10 +3,10 @@ import { test } from "node:test";
 import { Effect, Layer, Tracer } from "effect";
 import { DevToolsClient } from "effect/devtools";
 import type { DevToolsSchema } from "effect/devtools";
-import * as Testing from "@sewed/core/testing";
-import * as DevTools from "../lib/index.js";
+import { main } from "@sewed/core/testing";
+import { make as devToolsMake, layer as devToolsLayer } from "../lib/index.js";
 
-test("headless diagnostics preserves the existing Effect DevTools tracer in a Node runtime", async () => {
+void test("headless diagnostics preserves the existing Effect DevTools tracer in a Node runtime", async () => {
   const upstream: Array<DevToolsSchema.Span | DevToolsSchema.SpanEvent> = [];
   const upstreamLayer = Layer.effect(
     Tracer.Tracer,
@@ -18,7 +18,7 @@ test("headless diagnostics preserves the existing Effect DevTools tracer in a No
   );
   const tools = await Effect.runPromise(
     Effect.gen(function* () {
-      const tools = yield* DevTools.make({ capacity: 16 });
+      const tools = yield* devToolsMake({ capacity: 16 });
       yield* Effect.gen(function* () {
         const span = yield* Effect.currentSpan;
         span.event("checkpoint", 123n, { private: "event payload" });
@@ -61,20 +61,20 @@ test("headless diagnostics preserves the existing Effect DevTools tracer in a No
       );
       assert.equal(JSON.stringify(snapshot).includes("private"), false);
       return tools;
-    }).pipe(Effect.provide(Layer.provideMerge(upstreamLayer, Testing.main)), Effect.scoped),
+    }).pipe(Effect.provide(Layer.provideMerge(upstreamLayer, main)), Effect.scoped),
   );
   const closed = await Effect.runPromise(tools.snapshot);
   assert.equal(closed.diagnostics.closed, true);
 });
 
-test("headless capacity validation and explicitly disabled instrumentation remain bounded", async () => {
+void test("headless capacity validation and explicitly disabled instrumentation remain bounded", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       for (const capacity of [15, 4097, Number.NaN]) {
-        const error = yield* DevTools.make({ capacity }).pipe(Effect.flip);
+        const error = yield* devToolsMake({ capacity }).pipe(Effect.flip);
         assert.equal(error.code, "Limit");
       }
-      yield* Effect.void.pipe(Effect.provide(DevTools.layer({ enabled: false, capacity: 0 })));
-    }).pipe(Effect.provide(Testing.main), Effect.scoped),
+      yield* Effect.void.pipe(Effect.provide(devToolsLayer({ enabled: false, capacity: 0 })));
+    }).pipe(Effect.provide(main), Effect.scoped),
   );
 });

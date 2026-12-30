@@ -7,7 +7,7 @@ import { Diagnostics } from "@sewed/core";
 import { Sink } from "../lib/internal/Diagnostics.js";
 import { forwardDiagnostics, FromWorker } from "../lib/internal/WorkerBindings.js";
 
-test("history and a stalled subscriber retain the newest records in order", async () => {
+void test("history and a stalled subscriber retain the newest records in order", async () => {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -19,7 +19,9 @@ test("history and a stalled subscriber retain the newest records in order", asyn
         emit();
         yield* Fiber.join(first);
         const before = yield* collector.snapshot;
-        for (let i = 0; i < 7; i++) emit();
+        for (let i = 0; i < 7; i++) {
+          emit();
+        }
         const after = yield* collector.snapshot;
         assert.deepEqual(
           before.events.map((record) => record.sequence),
@@ -35,8 +37,8 @@ test("history and a stalled subscriber retain the newest records in order", asyn
   );
 });
 
-test("a late diagnostics acknowledgement cannot reopen a closed worker queue", () => {
-  const messages: unknown[] = [];
+void test("a late diagnostics acknowledgement cannot reopen a closed worker queue", () => {
+  const messages: Array<unknown> = [];
   const queue = forwardDiagnostics({ postMessage: (message) => messages.push(message) });
   const event = { _tag: "RuntimeClosed", runtimeId: "worker" } as const;
   queue.emit(event);
@@ -48,19 +50,19 @@ test("a late diagnostics acknowledgement cannot reopen a closed worker queue", (
   assert.deepEqual(messages, [{ _tag: "Diagnostics", events: [event], dropped: 0 }]);
 });
 
-test(
+void test(
   "a slow diagnostic receiver has bounded transport buffering and sees an explicit gap",
   { timeout: 5000 },
   async () => {
     const { port1, port2 } = new MessageChannel();
     const forwarding = forwardDiagnostics(port1);
-    const messages: (typeof FromWorker.Type)[] = [];
+    const messages: Array<typeof FromWorker.Type> = [];
     port2.on("message", (message: unknown) =>
       messages.push(Schema.decodeUnknownSync(FromWorker)(message)),
     );
     try {
       const first = once(port2, "message");
-      for (let index = 0; index < 1000; index++)
+      for (let index = 0; index < 1000; index++) {
         forwarding.emit({
           _tag: "RequestStarted",
           ownerId: "worker",
@@ -68,6 +70,7 @@ test(
           requestId: String(index),
           procedure: "work",
         });
+      }
       await first;
       assert.equal(messages.length, 1);
       assert.equal(messages[0]?._tag, "Diagnostics");
@@ -76,7 +79,9 @@ test(
       while (received + dropped < 1000) {
         const message = messages.at(-1);
         assert.equal(message?._tag, "Diagnostics");
-        if (message?._tag !== "Diagnostics") assert.fail("Expected diagnostics");
+        if (message?._tag !== "Diagnostics") {
+          assert.fail("Expected diagnostics");
+        }
         assert.ok(message.events.length <= 64);
         received += message.events.length;
         dropped += message.dropped;

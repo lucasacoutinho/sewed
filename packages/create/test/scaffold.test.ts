@@ -16,17 +16,28 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Schema } from "effect";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const bin = fileURLToPath(new URL("../bin/create-sewed.mjs", import.meta.url));
-const own = JSON.parse(
-  readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"),
-) as { readonly version: string };
+const OwnManifest = Schema.Struct({ version: Schema.String });
+const ScaffoldManifest = Schema.Struct({
+  name: Schema.String,
+  dependencies: Schema.Record(Schema.String, Schema.String),
+  devDependencies: Schema.Record(Schema.String, Schema.String),
+  scripts: Schema.Struct({ start: Schema.String, dev: Schema.String }),
+});
+const decodeOwnManifest = Schema.decodeUnknownSync(Schema.fromJsonString(OwnManifest));
+const decodeScaffoldManifest = Schema.decodeUnknownSync(Schema.fromJsonString(ScaffoldManifest));
 
-const run = (...args: string[]) =>
+const bin = fileURLToPath(new URL("../bin/create-sewed.mjs", import.meta.url));
+const own = decodeOwnManifest(
+  readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"),
+);
+
+const run = (...args: Array<string>) =>
   execFileSync(process.execPath, [bin, ...args], { encoding: "utf8", stdio: "pipe" });
 
-test("create-sewed writes a complete project named after its directory", () => {
+void test("create-sewed writes a complete project named after its directory", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-")));
   try {
     const target = join(root, "clock-app");
@@ -46,14 +57,11 @@ test("create-sewed writes a complete project named after its directory", () => {
       "src/renderer/index.html",
       "src/renderer/main.tsx",
       "src/renderer/App.tsx",
-    ])
+    ]) {
       assert.ok(existsSync(join(target, file)), `missing ${file}`);
+    }
     assert.ok(!existsSync(join(target, "_gitignore")));
-    const manifest = JSON.parse(readFileSync(join(target, "package.json"), "utf8")) as {
-      readonly name: string;
-      readonly dependencies: Record<string, string>;
-      readonly devDependencies: Record<string, string>;
-    };
+    const manifest = decodeScaffoldManifest(readFileSync(join(target, "package.json"), "utf8"));
     assert.equal(manifest.name, "clock-app");
     assert.equal(manifest.dependencies["@sewed/core"], own.version);
     assert.equal(manifest.dependencies["@sewed/react"], own.version);
@@ -66,7 +74,7 @@ test("create-sewed writes a complete project named after its directory", () => {
   }
 });
 
-test("starter instructions and scripts use the invoking package manager", () => {
+void test("starter instructions and scripts use the invoking package manager", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-manager-")));
   try {
     for (const [agent, manager, execute] of [
@@ -87,9 +95,9 @@ test("starter instructions and scripts use the invoking package manager", () => 
           assert.ok(text.includes(`${manager} run dev`));
           assert.doesNotMatch(text, /\{\{/);
         }
-        const { scripts } = JSON.parse(readFileSync(join(target, "package.json"), "utf8")) as {
-          readonly scripts: { readonly start: string; readonly dev: string };
-        };
+        const { scripts } = decodeScaffoldManifest(
+          readFileSync(join(target, "package.json"), "utf8"),
+        );
         if (runtime === "electrobun") {
           assert.equal(scripts.start, scripts.dev);
           assert.ok(readme.includes(`${execute} electrobun build`));
@@ -103,14 +111,12 @@ test("starter instructions and scripts use the invoking package manager", () => 
   }
 });
 
-test("create-sewed accepts an explicit name and refuses a non-empty directory", () => {
+void test("create-sewed accepts an explicit name and refuses a non-empty directory", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-")));
   try {
     const named = join(root, "dir");
     run(named, "--name", "@acme/desktop");
-    const manifest = JSON.parse(readFileSync(join(named, "package.json"), "utf8")) as {
-      readonly name: string;
-    };
+    const manifest = decodeScaffoldManifest(readFileSync(join(named, "package.json"), "utf8"));
     assert.equal(manifest.name, "@acme/desktop");
     const occupied = join(root, "occupied");
     mkdirSync(occupied);
@@ -124,7 +130,7 @@ test("create-sewed accepts an explicit name and refuses a non-empty directory", 
   }
 });
 
-test("create-sewed rejects incomplete option values and unknown options before creating files", () => {
+void test("create-sewed rejects incomplete option values and unknown options before creating files", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-")));
   try {
     for (const args of [
@@ -147,7 +153,7 @@ test("create-sewed rejects incomplete option values and unknown options before c
   }
 });
 
-test("missing local packages fail before creating project parents", () => {
+void test("missing local packages fail before creating project parents", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-local-")));
   try {
     const result = spawnSync(
@@ -162,7 +168,7 @@ test("missing local packages fail before creating project parents", () => {
   }
 });
 
-test("an invalid local archive preserves the existing destination and its mode", () => {
+void test("an invalid local archive preserves the existing destination and its mode", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-local-")));
   try {
     const target = join(root, "app");
@@ -183,26 +189,31 @@ test("an invalid local archive preserves the existing destination and its mode",
   }
 });
 
-test("a failed scaffold leaves an absent or empty destination ready for a retry", () => {
+void test("a failed scaffold leaves an absent or empty destination ready for a retry", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-failure-")));
   try {
     const fixture = join(root, "package");
     mkdirSync(fixture);
-    for (const file of ["bin", "template", "package.json"])
+    for (const file of ["bin", "template", "package.json"]) {
       cpSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), join(fixture, file), {
         recursive: true,
       });
+    }
     const readme = join(fixture, "template/README.md");
     const source = readFileSync(readme);
     rmSync(readme);
     const fixtureBin = join(fixture, "bin/create-sewed.mjs");
     for (const existing of [false, true]) {
       const target = join(root, existing ? "empty-app" : "new-app");
-      if (existing) mkdirSync(target, { mode: 0o750 });
+      if (existing) {
+        mkdirSync(target, { mode: 0o750 });
+      }
       const result = spawnSync(process.execPath, [fixtureBin, target], { encoding: "utf8" });
       assert.equal(result.status, 1, result.stderr);
       assert.equal(existsSync(target), existing);
-      if (existing) assert.deepEqual(readdirSync(target), []);
+      if (existing) {
+        assert.deepEqual(readdirSync(target), []);
+      }
     }
     writeFileSync(readme, source);
     const target = join(root, "empty-app");
@@ -216,7 +227,7 @@ test("a failed scaffold leaves an absent or empty destination ready for a retry"
   }
 });
 
-test("scaffold placement failures preserve an empty directory and newly arrived files", () => {
+void test("scaffold placement failures preserve an empty directory and newly arrived files", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-placement-")));
   try {
     for (const operation of ["renameSync", "rmdirSync"]) {
@@ -248,8 +259,9 @@ test("scaffold placement failures preserve an empty directory and newly arrived 
       assert.equal(result.status, 1);
       assert.ok(existsSync(target));
       assert.deepEqual(readdirSync(target), operation === "rmdirSync" ? ["keep.txt"] : []);
-      if (operation === "rmdirSync")
+      if (operation === "rmdirSync") {
         assert.equal(readFileSync(join(target, "keep.txt"), "utf8"), "keep");
+      }
     }
     assert.ok(readdirSync(root).every((file) => !file.startsWith(".create-sewed-")));
   } finally {
@@ -257,7 +269,7 @@ test("scaffold placement failures preserve an empty directory and newly arrived 
   }
 });
 
-test("create-sewed validates its version before creating the destination", () => {
+void test("create-sewed validates its version before creating the destination", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-manifest-")));
   try {
     mkdirSync(join(root, "package/bin"), { recursive: true });
@@ -289,7 +301,7 @@ test("create-sewed validates its version before creating the destination", () =>
   }
 });
 
-test("create-sewed runs when it is launched through a symlink", () => {
+void test("create-sewed runs when it is launched through a symlink", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-link-")));
   try {
     const link = join(root, "create-sewed");
@@ -303,7 +315,7 @@ test("create-sewed runs when it is launched through a symlink", () => {
   }
 });
 
-test("create-sewed --runtime electrobun scaffolds an Electrobun app and rejects unknown runtimes", () => {
+void test("create-sewed --runtime electrobun scaffolds an Electrobun app and rejects unknown runtimes", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "create-sewed-electrobun-")));
   try {
     const bad = spawnSync(process.execPath, [bin, join(root, "bad-app"), "--runtime", "tauri"], {
@@ -316,10 +328,7 @@ test("create-sewed --runtime electrobun scaffolds an Electrobun app and rejects 
     run(target, "--runtime", "electrobun");
     assert.ok(existsSync(join(target, "electrobun.config.ts")));
     assert.ok(existsSync(join(target, "scripts/bundle-worker.ts")));
-    const manifest = JSON.parse(readFileSync(join(target, "package.json"), "utf8")) as {
-      readonly dependencies: Record<string, string>;
-      readonly devDependencies: Record<string, string>;
-    };
+    const manifest = decodeScaffoldManifest(readFileSync(join(target, "package.json"), "utf8"));
     assert.equal(manifest.dependencies["@sewed/electrobun"], own.version);
     assert.equal(manifest.devDependencies.electron, undefined);
     assert.equal(manifest.devDependencies.esbuild, undefined);

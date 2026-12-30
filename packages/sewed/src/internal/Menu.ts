@@ -1,11 +1,12 @@
 import { Menu as NativeMenu, ShareMenu } from "electron";
 import type { BrowserWindow, MenuItemConstructorOptions } from "electron";
 import { Effect, Match, Schema } from "effect";
-import * as Menu from "../Menu.ts";
+import { PopupOptions, SharingItem } from "../Menu.ts";
+import type { Item, ApplicationItem, Selection, PopupResult } from "../Menu.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 
-const decodeOptions = Schema.decodeUnknownSync(Menu.PopupOptions);
+const decodeOptions = Schema.decodeUnknownSync(PopupOptions);
 const closedError = () => new SewedError({ code: "Closed", message: "Menu parent is closed" });
 const nativeError = (cause: unknown) =>
   new SewedError({ code: "Native", message: "Could not show context menu", cause });
@@ -19,18 +20,18 @@ const described = (item: {
     | { readonly type: "alerts" | "updates" | "new-items"; readonly count: number }
     | { readonly type: "none"; readonly content: string };
 }) => ({
-  ...(item.badge === undefined ? {} : { badge: { ...item.badge } }),
+  ...(item.badge === undefined ? null : { badge: { ...item.badge } }),
   ...(item.registerAccelerator === undefined
-    ? {}
+    ? null
     : { registerAccelerator: item.registerAccelerator }),
-  ...(item.sublabel === undefined ? {} : { sublabel: item.sublabel }),
-  ...(item.toolTip === undefined ? {} : { toolTip: item.toolTip }),
+  ...(item.sublabel === undefined ? null : { sublabel: item.sublabel }),
+  ...(item.toolTip === undefined ? null : { toolTip: item.toolTip }),
 });
 
 export const template = (
-  items: readonly (Menu.Item | Menu.ApplicationItem)[],
-  select: (result: Menu.Selection) => void,
-): MenuItemConstructorOptions[] =>
+  items: ReadonlyArray<Item | ApplicationItem>,
+  select: (result: Selection) => void,
+): Array<MenuItemConstructorOptions> =>
   items.map((item) =>
     Match.value(item).pipe(
       Match.when({ kind: "separator" }, (): MenuItemConstructorOptions => ({ type: "separator" })),
@@ -42,9 +43,9 @@ export const template = (
         // A role-carrying `Menu.ApplicationItem` submenu may have no `label` of its own — Electron
         // supplies one for the role it fills — so it is passed only when present, rather than as
         // an explicit `undefined` that would override Electron's own label with nothing.
-        ...(item.label === undefined ? {} : { label: item.label }),
+        ...(item.label === undefined ? null : { label: item.label }),
         // `Menu.Item`'s own `Submenu` carries no role; only `Menu.ApplicationItem`'s does.
-        ...("role" in item ? { role: item.role } : {}),
+        ...("role" in item ? { role: item.role } : null),
       })),
       Match.when({ kind: "command" }, (item): MenuItemConstructorOptions => ({
         type: "normal",
@@ -52,7 +53,7 @@ export const template = (
         label: item.label,
         enabled: item.enabled ?? true,
         ...described(item),
-        ...("accelerator" in item ? { accelerator: item.accelerator } : {}),
+        ...("accelerator" in item ? { accelerator: item.accelerator } : null),
         click: () => select({ kind: "command", id: item.id }),
       })),
       Match.when({ kind: "checkbox" }, (item): MenuItemConstructorOptions => ({
@@ -62,7 +63,7 @@ export const template = (
         enabled: item.enabled ?? true,
         ...described(item),
         checked: item.checked,
-        ...("accelerator" in item ? { accelerator: item.accelerator } : {}),
+        ...("accelerator" in item ? { accelerator: item.accelerator } : null),
         click: (native) => select({ kind: "checkbox", id: item.id, checked: native.checked }),
       })),
       Match.when({ kind: "radio" }, (item): MenuItemConstructorOptions => ({
@@ -72,14 +73,14 @@ export const template = (
         enabled: item.enabled ?? true,
         ...described(item),
         checked: item.checked,
-        ...("accelerator" in item ? { accelerator: item.accelerator } : {}),
+        ...("accelerator" in item ? { accelerator: item.accelerator } : null),
         click: () => select({ kind: "radio", id: item.id }),
       })),
       Match.exhaustive,
     ),
   );
 
-const decodeSharingItem = Schema.decodeUnknownSync(Menu.SharingItem);
+const decodeSharingItem = Schema.decodeUnknownSync(SharingItem);
 const decodePosition = Schema.decodeUnknownSync(
   Schema.Struct({ x: Schema.Finite, y: Schema.Finite }),
 );
@@ -87,7 +88,7 @@ const decodePosition = Schema.decodeUnknownSync(
 export const menus = (parent: BrowserWindow) => ({
   /** Opens the macOS share sheet for the item; `Native` on other platforms. */
   share: (
-    item: Menu.SharingItem,
+    item: SharingItem,
     position?: { readonly x: number; readonly y: number },
   ): Effect.Effect<void, SewedError, MainContext> =>
     Effect.andThen(
@@ -104,37 +105,40 @@ export const menus = (parent: BrowserWindow) => ({
           MainContext,
           Effect.try({
             try: () => {
-              if (parent.isDestroyed()) throw closedError();
-              if (process.platform !== "darwin")
+              if (parent.isDestroyed()) {
+                throw closedError();
+              }
+              if (process.platform !== "darwin") {
                 throw new SewedError({
                   code: "Native",
                   message: "The share sheet is unavailable on this platform",
                 });
+              }
               const { urls, filePaths, texts } = settings.item;
               new ShareMenu({
-                ...(urls === undefined ? {} : { urls: [...urls] }),
-                ...(filePaths === undefined ? {} : { filePaths: [...filePaths] }),
-                ...(texts === undefined ? {} : { texts: [...texts] }),
+                ...(urls === undefined ? null : { urls: [...urls] }),
+                ...(filePaths === undefined ? null : { filePaths: [...filePaths] }),
+                ...(texts === undefined ? null : { texts: [...texts] }),
               }).popup({
                 window: parent,
-                ...(settings.position === undefined ? {} : { ...settings.position }),
+                ...(settings.position === undefined ? null : { ...settings.position }),
               });
             },
             catch: (cause) => (cause instanceof SewedError ? cause : nativeError(cause)),
           }),
         ),
     ),
-  popup: (options: Menu.PopupOptions): Effect.Effect<Menu.PopupResult, SewedError, MainContext> =>
+  popup: (options: PopupOptions): Effect.Effect<PopupResult, SewedError, MainContext> =>
     Effect.andThen(
       MainContext,
-      Effect.callback<Menu.PopupResult, SewedError>((resume) => {
+      Effect.callback<PopupResult, SewedError>((resume) => {
         if (parent.isDestroyed()) {
           resume(Effect.fail(closedError()));
           return;
         }
-        let result: Menu.PopupResult = { kind: "dismissed" };
+        let result: PopupResult = { kind: "dismissed" };
         let native: NativeMenu;
-        let position: Menu.PopupOptions["position"];
+        let position: PopupOptions["position"];
         try {
           const settings = decodeOptions(options);
           if (active !== undefined) {
@@ -151,8 +155,8 @@ export const menus = (parent: BrowserWindow) => ({
               result = selected;
             }),
           );
-        } catch (cause) {
-          resume(Effect.fail(nativeError(cause)));
+        } catch (error) {
+          resume(Effect.fail(nativeError(error)));
           return;
         }
         if (parent.isDestroyed()) {
@@ -161,7 +165,9 @@ export const menus = (parent: BrowserWindow) => ({
         }
         const release = () => {
           parent.removeListener("closed", onClosed);
-          if (active === native) active = undefined;
+          if (active === native) {
+            active = undefined;
+          }
         };
         const onClosed = () => {
           native.closePopup();
@@ -182,10 +188,10 @@ export const menus = (parent: BrowserWindow) => ({
               );
             },
           });
-        } catch (cause) {
+        } catch (error) {
           native.closePopup();
           release();
-          resume(Effect.fail(nativeError(cause)));
+          resume(Effect.fail(nativeError(error)));
         }
         return Effect.sync(() => native.closePopup());
       }),

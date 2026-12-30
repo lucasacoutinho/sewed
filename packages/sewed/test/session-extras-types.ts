@@ -1,24 +1,28 @@
-import { Context, Effect, Layer, Schema, Scope, Stream } from "effect";
-import {
+import type { Layer, Scope } from "effect";
+import { Context, Effect, Schema, Stream } from "effect";
+import type {
   Device,
-  Binding,
-  Certificate,
-  Cookies as Cookie,
-  Decidables,
-  Decision,
   Extension,
   MainContext,
   Net,
-  Permission,
   Proxy,
-  Renderer,
   ServiceWorker,
   SessionStorage,
   SewedError,
   WebRequest,
 } from "@sewed/core";
+import {
+  Binding,
+  Certificate,
+  Cookies as Cookie,
+  Decidables,
+  Decision,
+  Permission,
+  Renderer,
+} from "@sewed/core";
 import { Capability, Cookies, Session } from "@sewed/core/main";
-import * as Testing from "@sewed/core/testing";
+import { Cookies as TestingCookies } from "@sewed/core/testing";
+import type { Recorder } from "@sewed/core/testing";
 
 class Audit extends Context.Service<Audit, { readonly note: (line: string) => void }>()(
   "session-extras/Audit",
@@ -30,8 +34,8 @@ const entry = Renderer.entry(new URL("file:///renderer.html"), { bindings: [] })
 // Cookies are a handle over the session; hosting them takes an origin policy.
 const cookies: Session.Cookies = session.cookies;
 // @ts-expect-error Session.cookies is gone; cookie access is a property on the handle.
-Session.cookies(session);
-const read: Effect.Effect<readonly Cookie.Cookie[], SewedError, MainContext> = cookies.get({
+void Session.cookies;
+const read: Effect.Effect<ReadonlyArray<Cookie.Cookie>, SewedError, MainContext> = cookies.get({
   url: "https://example.com",
 });
 const write: Effect.Effect<void, SewedError, MainContext> = cookies.set({
@@ -72,14 +76,14 @@ const cookieNativeWithoutMain: Layer.Layer<typeof Cookie.capability, SewedError>
 void cookieNativeWithoutMain;
 
 // The memory Layer provides the same capability plus its recorder, and needs no session at all.
-const cookieMemory: Layer.Layer<typeof Cookie.capability | Testing.Recorder, SewedError> =
-  Testing.Cookies.memory([{ kind: "origin", origin: "https://example.com" }]);
+const cookieMemory: Layer.Layer<typeof Cookie.capability | Recorder, SewedError> =
+  TestingCookies.memory([{ kind: "origin", origin: "https://example.com" }]);
 void cookieMemory;
 
 // An operation carries no runtime requirement: acquiring the capability is what proved it.
 const cookieCall = Effect.gen(function* () {
   const jar = yield* Cookie.capability;
-  const found: Effect.Effect<readonly Cookie.Cookie[], SewedError> = jar.get({
+  const found: Effect.Effect<ReadonlyArray<Cookie.Cookie>, SewedError> = jar.get({
     filter: { url: "https://example.com" },
   });
   yield* jar.set({ details: { url: "https://example.com", name: "token", value: "1" } });
@@ -87,12 +91,15 @@ const cookieCall = Effect.gen(function* () {
   yield* jar.flush();
   return yield* found;
 });
-const cookieProgram: Effect.Effect<readonly Cookie.Cookie[], SewedError, MainContext> =
-  cookieCall.pipe(Effect.provide(cookieNative));
+const cookieProgram: Effect.Effect<
+  ReadonlyArray<Cookie.Cookie>,
+  SewedError,
+  MainContext
+> = cookieCall.pipe(Effect.provide(cookieNative));
 void cookieProgram;
 
 // @ts-expect-error The removed hosted owner is gone; there is no Session.hostCookies.
-Session.hostCookies(session, []);
+void Session.hostCookies;
 
 // Task 7c: interception is three independent decidables installed with a filter through a handle
 // method. Each one compiles in the natural, unannotated spelling — a `Decision.sync`, a
@@ -170,7 +177,9 @@ const resolvedBlobKeepsId: Effect.Effect<void, SewedError, MainContext | Scope.S
       request.readBody({ blobs: "resolve" }).pipe(
         Effect.map((body) => {
           const first = body.parts[0];
-          if (first?.kind !== "blob") return { kind: "allow" as const };
+          if (first?.kind !== "blob") {
+            return { kind: "allow" as const };
+          }
           // Both fields resolve with no cast: `id: string`, `bytes: Uint8Array | undefined`.
           const id: string = first.id;
           const bytes: Uint8Array | undefined = first.bytes;
@@ -191,7 +200,7 @@ session.intercept(
   { urls: ["<all_urls>"] },
   Decision.sync((request) => {
     // @ts-expect-error A header stage's event has no readBody: only the request stage carries one.
-    request.readBody;
+    void request.readBody;
     return Decision.Pass;
   }),
 );
@@ -200,7 +209,7 @@ session.intercept(
   { urls: ["<all_urls>"] },
   Decision.async((response) => {
     // @ts-expect-error ... nor does the response stage's.
-    response.readBody;
+    void response.readBody;
     return Effect.succeed(Decision.Pass);
   }),
 );
@@ -252,7 +261,7 @@ session.intercept(
   Decision.sync(() => "deny"),
 );
 // @ts-expect-error Session.intercept is gone; interception is a method on the handle.
-Session.intercept(session, { filter: { urls: ["<all_urls>"] } });
+void Session.intercept;
 // @ts-expect-error Session.InterceptRules is gone with it: there is no rules bundle left to name.
 export type GoneRules = Session.InterceptRules<never>;
 
@@ -266,7 +275,7 @@ void observed;
 // @ts-expect-error Request observation retains main placement.
 Renderer.run(entry, Stream.runDrain(session.requests({ urls: ["<all_urls>"] })));
 // @ts-expect-error Session.requests is gone; request observation is a method on the handle.
-Session.requests(session, { urls: ["<all_urls>"] });
+void Session.requests;
 
 // Settings are commands and queries on the session handle with main placement.
 const proxy: Effect.Effect<void, SewedError, MainContext> = session.setProxy({
@@ -292,8 +301,11 @@ const downloads: Effect.Effect<void, SewedError, MainContext> =
 const extension: Effect.Effect<Extension.Info, SewedError, MainContext | Scope.Scope> =
   session.loadExtension("/opt/extension", { allowFileAccess: false });
 const workers: Session.ServiceWorkers = session.serviceWorkers;
-const running: Effect.Effect<readonly ServiceWorker.Info[], SewedError, MainContext> =
-  workers.running;
+const running: Effect.Effect<
+  ReadonlyArray<ServiceWorker.Info>,
+  SewedError,
+  MainContext
+> = workers.running;
 const events: Stream.Stream<ServiceWorker.Event, SewedError, MainContext> = workers.events;
 void proxy;
 void proxied;
@@ -359,9 +371,7 @@ session.decide(
   Decision.sync(() => "allow"),
 );
 // @ts-expect-error setPermissions is gone; permission checks are now Decidables.Session.Permission.
-Session.setPermissions(session, [
-  { kind: "origin", origin: "https://example.com", permissions: ["hid", "serial", "usb"] },
-]);
+void Session.setPermissions;
 
 // `document` is `null` for a device check and a string for a document-scoped permission check.
 // `origin` is `null` too, for any opaque-origin document (`file:`, `data:`, or an unregistered
@@ -416,7 +426,7 @@ void permissionPolicyDecision;
 session.decide(
   Decidables.Session.Permission,
   Decision.sync((event) => {
-    const requested: readonly ("audio" | "video")[] = event.mediaTypes;
+    const requested: ReadonlyArray<"audio" | "video"> = event.mediaTypes;
     return event.name === "media" && requested.every((type) => type === "audio")
       ? "allow"
       : Decision.Pass;
@@ -437,10 +447,13 @@ const mediaPolicyDecision: Effect.Effect<void, SewedError, MainContext | Scope.S
 void mediaPolicyDecision;
 session.decide(
   Decidables.Session.Permission,
-  Decision.sync((event) =>
-    // @ts-expect-error mediaTypes is a readonly ("audio" | "video")[], not a mutable string[].
-    event.mediaTypes.push("audio"),
-  ),
+  Decision.sync((event) => {
+    // @ts-expect-error The list of requested media types exposes no push method.
+    void event.mediaTypes.push;
+    // @ts-expect-error Requested media types cannot be overwritten by index.
+    event.mediaTypes[0] = "audio";
+    return Decision.Pass;
+  }),
 );
 Decision.policy(Permission.Policy, [
   {
@@ -481,7 +494,7 @@ session.decide(
   Decision.async(() => Effect.succeed("never")),
 );
 // @ts-expect-error setCertificatePolicy is gone; certificates are now Decidables.Session.Certificate.
-Session.setCertificatePolicy(session, [{ hostname: "a.example", trust: "always" }]);
+void Session.setCertificatePolicy;
 
 // Network controls for managed browsing sessions. Preconnect is a decidable now too, and
 // `closeAllConnections`, `resolveHost`, and `blobData` are methods on the handle.
@@ -491,7 +504,7 @@ const preconnect: Effect.Effect<void, SewedError, MainContext | Scope.Scope> = s
 );
 void preconnect;
 // @ts-expect-error setPreconnect is gone; preconnects are now Decidables.Session.Preconnect.
-Session.setPreconnect(session, false);
+void Session.setPreconnect;
 const closeConnections: Effect.Effect<void, SewedError, MainContext> = session.closeAllConnections;
 const resolvedHost: Effect.Effect<Net.ResolvedHost, SewedError, MainContext> = session.resolveHost(
   "localhost",
@@ -504,11 +517,11 @@ void blob;
 // @ts-expect-error Cache usage is a closed set.
 void session.resolveHost("localhost", { cacheUsage: "never" });
 // @ts-expect-error Session.closeAllConnections is gone; it is a property on the handle.
-Session.closeAllConnections(session);
+void Session.closeAllConnections;
 // @ts-expect-error Session.resolveHost is gone; it is a method on the handle.
-Session.resolveHost(session, "localhost");
+void Session.resolveHost;
 // @ts-expect-error Session.blobData is gone; it is a method on the handle.
-Session.blobData(session, "blob-uuid");
+void Session.blobData;
 
 // Maintenance and network settings: every one is main-only and typed on the handle.
 const authCleared: Effect.Effect<void, SewedError, MainContext> = session.clearAuthCache;
@@ -535,7 +548,7 @@ const emulated: Effect.Effect<void, SewedError, MainContext> = session.setNetwor
 const real: Effect.Effect<void, SewedError, MainContext> = session.clearNetworkEmulation;
 const tls: Effect.Effect<void, SewedError, MainContext> = session.setSSLConfig({
   minVersion: "tls1.2",
-  disabledCipherSuites: [0x0004],
+  disabledCipherSuites: [0x00_04],
 });
 const emulation: Net.Emulation = { downloadThroughput: 1024 };
 // @ts-expect-error TLS versions are a closed set.

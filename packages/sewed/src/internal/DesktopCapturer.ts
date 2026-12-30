@@ -1,17 +1,18 @@
 import { desktopCapturer } from "electron";
 import { Effect, Schema } from "effect";
-import * as DesktopCapturer from "../DesktopCapturer.ts";
+import { Options as DesktopCapturerOptions } from "../DesktopCapturer.ts";
+import type { Source as DesktopCapturerSource } from "../DesktopCapturer.ts";
 import { MainContext } from "../RuntimeContext.ts";
 import { SewedError } from "../SewedError.ts";
 
 export { Decision, Options, Request, Source, SourceType } from "../DesktopCapturer.ts";
 
-const decodeOptions = Schema.decodeUnknownSync(DesktopCapturer.Options);
+const decodeOptions = Schema.decodeUnknownSync(DesktopCapturerOptions);
 
 /** Lists capturable screens and windows with PNG thumbnails; screen capture itself stays a session policy. */
 export const sources = (
-  options: DesktopCapturer.Options,
-): Effect.Effect<readonly DesktopCapturer.Source[], SewedError, MainContext> =>
+  options: DesktopCapturerOptions,
+): Effect.Effect<ReadonlyArray<DesktopCapturerSource>, SewedError, MainContext> =>
   Effect.andThen(
     Effect.try({
       try: () => decodeOptions(options),
@@ -26,10 +27,10 @@ export const sources = (
             const found = await desktopCapturer.getSources({
               types: [...settings.types],
               ...(settings.thumbnailSize === undefined
-                ? {}
+                ? null
                 : { thumbnailSize: { ...settings.thumbnailSize } }),
               ...(settings.fetchWindowIcons === undefined
-                ? {}
+                ? null
                 : { fetchWindowIcons: settings.fetchWindowIcons }),
             });
             return found.map((source) => ({

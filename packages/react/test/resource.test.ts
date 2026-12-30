@@ -3,22 +3,25 @@ import { test } from "node:test";
 import { Cause, Context, Deferred, Effect, Exit, Scope } from "effect";
 import { SewedError } from "@sewed/core";
 import { sourceOf } from "./runtime.ts";
-import * as Connection from "../src/internal/Connection.ts";
-import * as Resource from "../src/internal/Resource.ts";
+import type { RuntimeState } from "../src/internal/Connection.ts";
+import { make as resourceMake } from "../src/internal/Resource.ts";
 
 const waitFor = async (predicate: () => boolean, description: string): Promise<void> => {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + 2000;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
-    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${description}`);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2);
+    });
   }
 };
 
-const emptyOwner = <A, E>() =>
-  Resource.make<A, E, never>(sourceOf(Effect.succeed(Context.empty())));
+const emptyOwner = <A, E>() => resourceMake<A, E, never>(sourceOf(Effect.succeed(Context.empty())));
 
 const lifecycle = () => {
-  let state: Connection.RuntimeState = { status: "ready" };
+  let state: RuntimeState = { status: "ready" };
   const listeners = new Set<() => void>();
   const store = {
     getSnapshot: () => state,
@@ -31,7 +34,9 @@ const lifecycle = () => {
     source: { runtime: Effect.succeed(Context.empty()), ...store },
     disconnect: (cause: Cause.Cause<unknown>) => {
       state = { status: "unavailable", cause };
-      for (const listener of listeners) listener();
+      for (const listener of listeners) {
+        listener();
+      }
     },
   };
 };
@@ -46,7 +51,7 @@ const assertClosed = (cause: Cause.Cause<unknown>, trigger: Error): void => {
   }
 };
 
-test("interruption defects block replacement until explicitly acknowledged", async () => {
+void test("interruption defects block replacement until explicitly acknowledged", async () => {
   const started = Deferred.makeUnsafe<void>();
   const owner = emptyOwner<string, never>();
   const pending = owner.createStore(() =>
@@ -63,8 +68,9 @@ test("interruption defects block replacement until explicitly acknowledged", asy
   stopPending();
   await waitFor(() => replacement.getSnapshot().status === "failure", "interruption failure");
   const failure = replacement.getSnapshot();
-  if (failure.status === "failure")
+  if (failure.status === "failure") {
     assert.match(Cause.pretty(failure.cause), /interruption cleanup failed/);
+  }
   assert.equal(acquisitions, 0);
   replacement.reload();
   await waitFor(() => replacement.getSnapshot().status === "ready", "acknowledged replacement");
@@ -73,7 +79,7 @@ test("interruption defects block replacement until explicitly acknowledged", asy
   await waitFor(() => replacement.getSnapshot().status === "released", "replacement cleanup");
 });
 
-test("manual release and acquisition failure remain latched across resubscription", async () => {
+void test("manual release and acquisition failure remain latched across resubscription", async () => {
   let acquisitions = 0;
   const store = emptyOwner<string, string>().createStore(() => {
     acquisitions += 1;
@@ -83,7 +89,9 @@ test("manual release and acquisition failure remain latched across resubscriptio
   await waitFor(() => store.getSnapshot().status === "failure", "acquisition failure");
   stop();
   stop = store.subscribe(() => undefined);
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.equal(store.getSnapshot().status, "failure");
   assert.equal(acquisitions, 1);
   store.reload();
@@ -92,13 +100,15 @@ test("manual release and acquisition failure remain latched across resubscriptio
   await waitFor(() => store.getSnapshot().status === "released", "manual release");
   stop();
   stop = store.subscribe(() => undefined);
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.equal(store.getSnapshot().status, "released");
   assert.equal(acquisitions, 2);
   stop();
 });
 
-test("acquires a scoped value after subscription and releases it on unsubscribe", async () => {
+void test("acquires a scoped value after subscription and releases it on unsubscribe", async () => {
   let acquired = 0;
   let released = 0;
   const owner = emptyOwner<string, never>();
@@ -126,7 +136,7 @@ test("acquires a scoped value after subscription and releases it on unsubscribe"
   assert.equal(released, 1);
 });
 
-test("cancels pending acquisition and ignores its late completion", async () => {
+void test("cancels pending acquisition and ignores its late completion", async () => {
   const started = Deferred.makeUnsafe<void>();
   const late = Deferred.makeUnsafe<string>();
   let acquired = 0;
@@ -164,7 +174,9 @@ test("cancels pending acquisition and ignores its late completion", async () => 
     "pending acquisition cancellation",
   );
   Deferred.doneUnsafe(late, Effect.succeed("late"));
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
 
   assert.equal(acquired, 0);
   assert.equal(released, 0);
@@ -172,7 +184,7 @@ test("cancels pending acquisition and ignores its late completion", async () => 
   assert.deepEqual(store.getSnapshot(), { status: "released" });
 });
 
-test("waits for an old finalizer before acquiring a replacement", async () => {
+void test("waits for an old finalizer before acquiring a replacement", async () => {
   const releaseGate = Deferred.makeUnsafe<void>();
   let releaseStarted = false;
   const acquired: Array<string> = [];
@@ -201,7 +213,9 @@ test("waits for an old finalizer before acquiring a replacement", async () => {
   const stopReplacement = replacement.subscribe(() => undefined);
   stopFirst();
   await waitFor(() => releaseStarted, "old finalizer to start");
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.deepEqual(acquired, ["first"]);
   assert.deepEqual(released, []);
   assert.equal(replacement.getSnapshot().status, "loading");
@@ -214,7 +228,7 @@ test("waits for an old finalizer before acquiring a replacement", async () => {
   await waitFor(() => replacement.getSnapshot().status === "released", "replacement release");
 });
 
-test("reports cleanup defects while cancelling an acquisition", async () => {
+void test("reports cleanup defects while cancelling an acquisition", async () => {
   const started = Deferred.makeUnsafe<void>();
   const late = Deferred.makeUnsafe<string>();
   const owner = emptyOwner<string, never>();
@@ -239,7 +253,7 @@ test("reports cleanup defects while cancelling an acquisition", async () => {
   Deferred.doneUnsafe(late, Effect.succeed("late"));
 });
 
-test("coalesces repeated dependency replacements while cleanup is pending", async () => {
+void test("coalesces repeated dependency replacements while cleanup is pending", async () => {
   const releaseGate = Deferred.makeUnsafe<void>();
   const events: Array<string> = [];
   const owner = emptyOwner<string, never>();
@@ -272,7 +286,9 @@ test("coalesces repeated dependency replacements while cleanup is pending", asyn
   await waitFor(() => events.includes("release:first"), "first finalizer to start");
   const stopLast = last.subscribe(() => undefined);
   stopSkipped();
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.deepEqual(events, ["acquire:first", "release:first"]);
   assert.equal(skipped.getSnapshot().status, "released");
   assert.equal(last.getSnapshot().status, "loading");
@@ -285,7 +301,7 @@ test("coalesces repeated dependency replacements while cleanup is pending", asyn
   await waitFor(() => last.getSnapshot().status === "released", "last release");
 });
 
-test("exposes failure and retries only after an explicit reload", async () => {
+void test("exposes failure and retries only after an explicit reload", async () => {
   let attempts = 0;
   let released = 0;
   const owner = emptyOwner<string, string>();
@@ -307,8 +323,9 @@ test("exposes failure and retries only after an explicit reload", async () => {
   if (failure.status === "failure") {
     const reason = failure.cause.reasons[0];
     assert.ok(reason !== undefined && Cause.isFailReason(reason));
-    if (reason !== undefined && Cause.isFailReason(reason))
+    if (reason !== undefined && Cause.isFailReason(reason)) {
       assert.equal(reason.error, "first attempt");
+    }
   }
   assert.equal(attempts, 1);
 
@@ -326,7 +343,7 @@ test("exposes failure and retries only after an explicit reload", async () => {
   assert.equal(released, 1);
 });
 
-test("coalesces repeated reloads while the current finalizer is blocked", async () => {
+void test("coalesces repeated reloads while the current finalizer is blocked", async () => {
   const releaseGate = Deferred.makeUnsafe<void>();
   let releaseStarted = false;
   let acquired = 0;
@@ -349,9 +366,13 @@ test("coalesces repeated reloads while the current finalizer is blocked", async 
   const unsubscribe = store.subscribe(() => undefined);
 
   await waitFor(() => store.getSnapshot().status === "ready", "initial value");
-  for (let index = 0; index < 100; index += 1) store.reload();
+  for (let index = 0; index < 100; index += 1) {
+    store.reload();
+  }
   await waitFor(() => releaseStarted, "blocked finalizer");
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.equal(acquired, 1);
   assert.equal(released, 0);
   assert.equal(store.getSnapshot().status, "releasing");
@@ -366,7 +387,7 @@ test("coalesces repeated reloads while the current finalizer is blocked", async 
   assert.equal(released, 2);
 });
 
-test("release closes the value and reload opens it again", async () => {
+void test("release closes the value and reload opens it again", async () => {
   let acquired = 0;
   let released = 0;
   const owner = emptyOwner<string, never>();
@@ -398,7 +419,7 @@ test("release closes the value and reload opens it again", async () => {
   assert.equal(released, 2);
 });
 
-test("strict-mode unsubscribe and resubscribe do not leak the scoped value", async () => {
+void test("strict-mode unsubscribe and resubscribe do not leak the scoped value", async () => {
   let acquired = 0;
   let released = 0;
   const owner = emptyOwner<string, never>();
@@ -424,7 +445,7 @@ test("strict-mode unsubscribe and resubscribe do not leak the scoped value", asy
   assert.equal(released, acquired);
 });
 
-test("late callbacks from a superseded store cannot update the replacement", async () => {
+void test("late callbacks from a superseded store cannot update the replacement", async () => {
   let resume: ((effect: Effect.Effect<string>) => void) | undefined;
   const owner = emptyOwner<string, never>();
   const oldStore = owner.createStore(() =>
@@ -440,13 +461,15 @@ test("late callbacks from a superseded store cannot update the replacement", asy
   await waitFor(() => newStore.getSnapshot().status === "ready", "replacement value");
 
   resume?.(Effect.succeed("late"));
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.deepEqual(newStore.getSnapshot(), { status: "ready", value: "new" });
   stopNew();
   await waitFor(() => newStore.getSnapshot().status === "released", "replacement cleanup");
 });
 
-test("stale store actions cannot release or reload the current replacement", async () => {
+void test("stale store actions cannot release or reload the current replacement", async () => {
   let oldReleased = 0;
   let newAcquired = 0;
   let newReleased = 0;
@@ -482,7 +505,9 @@ test("stale store actions cannot release or reload the current replacement", asy
 
   staleRelease();
   staleReload();
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.deepEqual(newStore.getSnapshot(), { status: "ready", value: "new" });
   assert.equal(newAcquired, 1);
   assert.equal(newReleased, 0);
@@ -493,7 +518,7 @@ test("stale store actions cannot release or reload the current replacement", asy
   assert.equal(newReleased, 1);
 });
 
-test("acknowledges cleanup failure before fresh replacement acquisition", async () => {
+void test("acknowledges cleanup failure before fresh replacement acquisition", async () => {
   let replacementAcquired = 0;
   let oldReleaseAttempts = 0;
   const owner = emptyOwner<string, never>();
@@ -527,7 +552,9 @@ test("acknowledges cleanup failure before fresh replacement acquisition", async 
   if (replacementFailure.status === "failure") {
     assert.match(Cause.pretty(replacementFailure.cause), /cleanup failed/);
   }
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.equal(replacementAcquired, 0);
 
   replacement.reload();
@@ -541,7 +568,7 @@ test("acknowledges cleanup failure before fresh replacement acquisition", async 
   await waitFor(() => replacement.getSnapshot().status === "released", "replacement release");
 });
 
-test("passes an acquisition failure exit to scoped finalizers", async () => {
+void test("passes an acquisition failure exit to scoped finalizers", async () => {
   let finalizerExit: Exit.Exit<unknown, unknown> | undefined;
   const owner = emptyOwner<string, string>();
   const store = owner.createStore(() =>
@@ -565,7 +592,7 @@ test("passes an acquisition failure exit to scoped finalizers", async () => {
   unsubscribe();
 });
 
-test("a failed resource finalizer reports failure instead of remaining in releasing", async () => {
+void test("a failed resource finalizer reports failure instead of remaining in releasing", async () => {
   const owner = emptyOwner<string, never>();
   const store = owner.createStore(() =>
     Effect.acquireRelease(Effect.succeed("value"), () => Effect.die("release failed")),
@@ -577,16 +604,18 @@ test("a failed resource finalizer reports failure instead of remaining in releas
     await waitFor(() => store.getSnapshot().status === "failure", "release failure");
     const state = store.getSnapshot();
     assert.equal(state.status, "failure");
-    if (state.status === "failure") assert.match(Cause.pretty(state.cause), /release failed/);
+    if (state.status === "failure") {
+      assert.match(Cause.pretty(state.cause), /release failed/);
+    }
   } finally {
     unsubscribe();
   }
 });
 
-test("a failing runtime yields failure with the Closed cause, and the factory never runs", async () => {
+void test("a failing runtime yields failure with the Closed cause, and the factory never runs", async () => {
   let ran = 0;
   const closed = new SewedError({ code: "Closed", message: "The Sewed runtime is unavailable" });
-  const owner = Resource.make<string, never, never>(sourceOf(Effect.fail(closed)));
+  const owner = resourceMake<string, never, never>(sourceOf(Effect.fail(closed)));
   const store = owner.createStore(() =>
     Effect.sync(() => {
       ran += 1;
@@ -608,12 +637,12 @@ test("a failing runtime yields failure with the Closed cause, and the factory ne
   unsubscribe();
 });
 
-test("runtime loss releases a ready resource once, then publishes Closed with the connection cause", async () => {
+void test("runtime loss releases a ready resource once, then publishes Closed with the connection cause", async () => {
   const connection = lifecycle();
   const runtimeFailure = new Error("renderer exited");
   let acquired = 0;
   let released = 0;
-  const owner = Resource.make<string, never, never>(connection.source);
+  const owner = resourceMake<string, never, never>(connection.source);
   const store = owner.createStore(() =>
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -636,19 +665,23 @@ test("runtime loss releases a ready resource once, then publishes Closed with th
   assert.equal(released, 1);
   const state = store.getSnapshot();
   assert.equal(state.status, "failure");
-  if (state.status === "failure") assertClosed(state.cause, runtimeFailure);
+  if (state.status === "failure") {
+    assertClosed(state.cause, runtimeFailure);
+  }
   unsubscribe();
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.equal(released, 1);
 });
 
-test("runtime loss interrupts acquisition, closes its scope, then publishes Closed", async () => {
+void test("runtime loss interrupts acquisition, closes its scope, then publishes Closed", async () => {
   const connection = lifecycle();
   const runtimeFailure = new Error("renderer exited during acquire");
   const started = Deferred.makeUnsafe<void>();
   let finalizerExit: Exit.Exit<unknown, unknown> | undefined;
-  let acquired = 0;
-  const owner = Resource.make<string, never, never>(connection.source);
+  const acquired = 0;
+  const owner = resourceMake<string, never, never>(connection.source);
   const store = owner.createStore(() =>
     Effect.gen(function* () {
       const scope = yield* Scope.Scope;
@@ -671,15 +704,17 @@ test("runtime loss interrupts acquisition, closes its scope, then publishes Clos
   assert.ok(finalizerExit !== undefined && Exit.isFailure(finalizerExit));
   const state = store.getSnapshot();
   assert.equal(state.status, "failure");
-  if (state.status === "failure") assertClosed(state.cause, runtimeFailure);
+  if (state.status === "failure") {
+    assertClosed(state.cause, runtimeFailure);
+  }
   unsubscribe();
 });
 
-test("runtime loss preserves a cleanup defect for later subscriptions and reloads", async () => {
+void test("runtime loss preserves a cleanup defect for later subscriptions and reloads", async () => {
   const connection = lifecycle();
   const runtimeFailure = new Error("renderer exited after cleanup failure");
   let replacementAcquired = 0;
-  const owner = Resource.make<string, never, never>(connection.source);
+  const owner = resourceMake<string, never, never>(connection.source);
   const oldStore = owner.createStore(() =>
     Effect.acquireRelease(Effect.succeed("old"), () => Effect.die("resource cleanup defect")),
   );
@@ -700,7 +735,9 @@ test("runtime loss preserves a cleanup defect for later subscriptions and reload
   const assertCombinedFailure = (): void => {
     const state = replacement.getSnapshot();
     assert.equal(state.status, "failure");
-    if (state.status !== "failure") return;
+    if (state.status !== "failure") {
+      return;
+    }
     assert.match(Cause.pretty(state.cause), /resource cleanup defect/);
     const hasClosed = state.cause.reasons.some(
       (reason) =>
@@ -714,7 +751,9 @@ test("runtime loss preserves a cleanup defect for later subscriptions and reload
   assertCombinedFailure();
   replacement.reload();
   assertCombinedFailure();
-  await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 20);
+  });
   assert.equal(replacementAcquired, 0);
   stopReplacement();
   stopOld();

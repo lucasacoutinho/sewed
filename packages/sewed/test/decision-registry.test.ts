@@ -1,20 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Context, Deferred, Effect, Fiber, Logger, Schema } from "effect";
-import * as Decision from "../src/Decision.ts";
+import { decidable, sync, Pass, async as decisionAsync } from "../src/Decision.ts";
+import type { Sync, Async, ChainOutcome } from "../src/Decision.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
-import * as CloseGate from "../src/internal/CloseGate.ts";
-import * as NativeAnswer from "../src/internal/NativeAnswer.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
+import { main } from "../src/Testing.ts";
+import { make as closeGateMake } from "../src/internal/CloseGate.ts";
+import { run as nativeAnswerRun } from "../src/internal/NativeAnswer.ts";
+import {
+  make as registryMake,
+  decide as registryDecide,
+  fallback as registryFallback,
+  hook,
+} from "../src/internal/DecisionRegistry.ts";
 
+const ignore = () => {};
 const Answer = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("deny") }),
   Schema.Struct({ kind: Schema.Literal("prompt") }),
   Schema.Struct({ kind: Schema.Literal("save") }),
 ]);
 
-const Download = Decision.decidable({
+const Download = decidable({
   key: "contents/test-download",
   owner: "contents",
   event: Schema.Struct({ url: Schema.String }),
@@ -25,63 +32,63 @@ const Download = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("restrictive composition keeps the most restrictive answer, not the first", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("restrictive composition keeps the most restrictive answer, not the first", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Download,
-    Decision.sync(() => ({ kind: "save" })),
+    sync(() => ({ kind: "save" })),
   );
   registry.install(
     Download,
-    Decision.sync(() => ({ kind: "deny" })),
+    sync(() => ({ kind: "deny" })),
   );
   registry.install(
     Download,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   assert.deepEqual(registry.resolveSync(Download, { url: "https://a/" }), { kind: "deny" });
 });
 
-test("a decider that passes contributes nothing and the rest still decide", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a decider that passes contributes nothing and the rest still decide", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Download,
-    Decision.sync(() => Decision.Pass),
+    sync(() => Pass),
   );
   registry.install(
     Download,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   assert.deepEqual(registry.resolveSync(Download, { url: "https://a/" }), { kind: "prompt" });
 });
 
-test("with no decider, and with every decider passing, the fallback answers", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("with no decider, and with every decider passing, the fallback answers", () => {
+  const registry = registryMake({ owner: "contents" });
   assert.deepEqual(registry.resolveSync(Download, { url: "https://a/" }), { kind: "save" });
   registry.install(
     Download,
-    Decision.sync(() => Decision.Pass),
+    sync(() => Pass),
   );
   assert.deepEqual(registry.resolveSync(Download, { url: "https://a/" }), { kind: "save" });
 });
 
-test("removing a decider's install stops it deciding", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("removing a decider's install stops it deciding", () => {
+  const registry = registryMake({ owner: "contents" });
   const remove = registry.install(
     Download,
-    Decision.sync(() => ({ kind: "deny" })),
+    sync(() => ({ kind: "deny" })),
   );
   assert.deepEqual(registry.resolveSync(Download, { url: "https://a/" }), { kind: "deny" });
   remove();
   assert.deepEqual(registry.resolveSync(Download, { url: "https://a/" }), { kind: "save" });
 });
 
-test("an answer whose discriminant is not in the order falls back and does not win", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("an answer whose discriminant is not in the order falls back and does not win", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Download,
     // @ts-expect-error This off-schema candidate must exercise the runtime failure path.
-    Decision.sync(() => ({ kind: "elsewhere" })),
+    sync(() => ({ kind: "elsewhere" })),
   );
   assert.deepEqual(registry.resolveSync(Download, { url: "https://a/" }), { kind: "save" });
 });
@@ -90,7 +97,7 @@ test("an answer whose discriminant is not in the order falls back and does not w
 // cannot tell "a throw contributes the fallback" apart from "a throw contributes nothing": either
 // way the other decider's real answer would win. Secure's fallback is the restrictive end instead,
 // so the two behaviors diverge observably.
-const Secure = Decision.decidable({
+const Secure = decidable({
   key: "contents/test-secure",
   owner: "contents",
   event: Schema.Struct({}),
@@ -101,30 +108,30 @@ const Secure = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("under restrictive composition, a throwing decider contributes the fallback, not nothing", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("under restrictive composition, a throwing decider contributes the fallback, not nothing", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Secure,
-    Decision.sync(() => {
+    sync(() => {
       throw new Error("boom");
     }),
   );
   registry.install(
     Secure,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   // If the throw contributed nothing, "prompt" (the only real candidate) would win instead.
   assert.deepEqual(registry.resolveSync(Secure, {}), { kind: "deny" });
 });
 
-test("a lazily-throwing discriminant getter neither aborts a restrictive resolution nor is dropped silently", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a lazily-throwing discriminant getter neither aborts a restrictive resolution nor is dropped silently", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Secure,
     // Reading "kind" runs decider-controlled code. It must not escape resolveSync from inside what
     // is meant to be a native callback, and an answer nobody can read is a broken decider exactly
     // as much as one that throws outright.
-    Decision.sync(() => ({
+    sync(() => ({
       get kind(): "deny" {
         throw new Error("lazy boom");
       },
@@ -132,7 +139,7 @@ test("a lazily-throwing discriminant getter neither aborts a restrictive resolut
   );
   registry.install(
     Secure,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   // Built on Secure rather than Download for the reason above: dropping the unreadable answer
   // would leave "prompt" the only candidate, and it would win.
@@ -190,13 +197,13 @@ const hostileThrowers: ReadonlyArray<readonly [string, () => never]> = [
   ],
 ];
 
-test("a decider that throws a value whose own properties throw is contained, so reporting it cannot abort the resolution", () => {
+void test("a decider that throws a value whose own properties throw is contained, so reporting it cannot abort the resolution", () => {
   for (const [label, thrower] of hostileThrowers) {
-    const registry = Registry.make({ owner: "contents" });
-    registry.install(Secure, Decision.sync(thrower));
+    const registry = registryMake({ owner: "contents" });
+    registry.install(Secure, sync(thrower));
     registry.install(
       Secure,
-      Decision.sync(() => ({ kind: "prompt" })),
+      sync(() => ({ kind: "prompt" })),
     );
     // Contained and still counted: an unreportable failure contributes Secure's rank-0 fallback
     // exactly as an ordinary one does, so containment costs nothing in restrictiveness.
@@ -213,7 +220,7 @@ const AnswerWithPayload = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("save") }),
 ]);
 
-const Payload = Decision.decidable({
+const Payload = decidable({
   key: "contents/test-payload",
   owner: "contents",
   event: Schema.Struct({}),
@@ -224,25 +231,25 @@ const Payload = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("restrictive composition moves on to the next-best-ranked candidate when the winner fails to decode, rather than answering the fallback outright", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("restrictive composition moves on to the next-best-ranked candidate when the winner fails to decode, rather than answering the fallback outright", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Payload,
     // In order (rank 0) by discriminant, but missing the required "reason" field: fails to decode.
     // @ts-expect-error This malformed candidate deliberately omits the required reason field.
-    Decision.sync(() => ({ kind: "deny" })),
+    sync(() => ({ kind: "deny" })),
   );
   registry.install(
     Payload,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   // The fallback ("save") is less restrictive than "prompt" and must not win here: only the
   // malformed "deny" candidate is disqualified, and "prompt" is a valid, more-restrictive answer.
   assert.deepEqual(registry.resolveSync(Payload, {}), { kind: "prompt" });
 });
 
-test("restrictive composition breaks a rank tie by install order, keeping the earliest", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("restrictive composition breaks a rank tie by install order, keeping the earliest", () => {
+  const registry = registryMake({ owner: "contents" });
   // The count is not load-bearing, and an earlier version of this comment claimed otherwise.
   // `Array.prototype.sort` has been required stable since ES2019 (ECMA-262 §23.1.3.30), so a tie
   // keeps install order at any size, and this test kills the same mutations with three installs.
@@ -253,7 +260,7 @@ test("restrictive composition breaks a rank tie by install order, keeping the ea
       Payload,
       // Same discriminant, so all forty rank equally; distinguishable payloads, so which one won is
       // observable. Nothing else in the suite can tell one same-ranked candidate from another.
-      Decision.sync(() => ({ kind: "deny", reason: `decider-${index}` })),
+      sync(() => ({ kind: "deny", reason: `decider-${index}` })),
     );
   }
   assert.deepEqual(registry.resolveSync(Payload, {}), { kind: "deny", reason: "decider-0" });
@@ -262,7 +269,7 @@ test("restrictive composition breaks a rank tie by install order, keeping the ea
 // The pairing no committed test has had: a rank-0 fallback and an answer that fails to decode.
 // Payload above pairs a decode failure with a rank-2 fallback, where contributing the fallback and
 // dropping the answer are indistinguishable, because either way "prompt" wins.
-const SecurePayload = Decision.decidable({
+const SecurePayload = decidable({
   key: "contents/test-secure-payload",
   owner: "contents",
   event: Schema.Struct({}),
@@ -273,18 +280,18 @@ const SecurePayload = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("under restrictive composition, an answer that fails to decode contributes the fallback, the same as a decider that throws", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("under restrictive composition, an answer that fails to decode contributes the fallback, the same as a decider that throws", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     SecurePayload,
     // In order (rank 0) by discriminant, but missing the required "reason": this decider answered
     // nothing its decidable accepts, which is a failure rather than a Pass.
     // @ts-expect-error This malformed candidate deliberately omits the required reason field.
-    Decision.sync(() => ({ kind: "deny" })),
+    sync(() => ({ kind: "deny" })),
   );
   registry.install(
     SecurePayload,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   // Dropping the malformed answer silently would resolve "prompt" — less restrictive than this
   // fail-closed decidable's own declared fallback, on account of a decider that never answered.
@@ -295,7 +302,7 @@ test("under restrictive composition, an answer that fails to decode contributes 
 // answer in this file is a bare literal that decodes to itself — so without this test the async
 // site could stop decoding altogether and the suite would stay green. App.Quit, App.Login and
 // App.CertificateError are all async, which is where an unvalidated answer would reach Electron.
-const SecurePayloadAsync = Decision.decidable({
+const SecurePayloadAsync = decidable({
   key: "contents/test-secure-payload-async",
   owner: "contents",
   event: Schema.Struct({}),
@@ -306,23 +313,23 @@ const SecurePayloadAsync = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("resolveAsync: an async decider's answer is decoded too, so an off-schema one contributes the fallback", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("resolveAsync: an async decider's answer is decoded too, so an off-schema one contributes the fallback", async () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     SecurePayloadAsync,
     // Rank 0 by discriminant, missing the required "reason", and answered through an Effect.
     // @ts-expect-error This malformed candidate deliberately omits the required reason field.
-    Decision.async(() => Effect.succeed({ kind: "deny" })),
+    decisionAsync(() => Effect.succeed({ kind: "deny" })),
   );
   registry.install(
     SecurePayloadAsync,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   const answer = await Effect.runPromise(registry.resolveAsync(SecurePayloadAsync, {}));
   assert.deepEqual(answer, { kind: "deny", reason: "fallback" });
 });
 
-const SharedKeySync = Decision.decidable({
+const SharedKeySync = decidable({
   key: "contents/test-shared-key",
   owner: "contents",
   event: Schema.Struct({}),
@@ -332,7 +339,7 @@ const SharedKeySync = Decision.decidable({
   composition: "first",
 });
 
-const SharedKeyAsync = Decision.decidable({
+const SharedKeyAsync = decidable({
   key: "contents/test-shared-key",
   owner: "contents",
   event: Schema.Struct({}),
@@ -342,15 +349,15 @@ const SharedKeyAsync = Decision.decidable({
   composition: "first",
 });
 
-test("two decidables that share a key string but differ in timing stay independent", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("two decidables that share a key string but differ in timing stay independent", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     SharedKeyAsync,
     // Genuinely suspends (never resolves synchronously): if the registry were keyed by the string
     // "contents/test-shared-key" rather than decidable identity, resolveSync below would meet this entry
     // (installed through a *different* decidable) and Effect.runSync would throw AsyncFiberError
     // inside what is meant to be a synchronous native callback.
-    Decision.async(() =>
+    decisionAsync(() =>
       Effect.callback<"allow" | "block">((resume) => {
         setTimeout(() => resume(Effect.succeed("block")), 0);
       }),
@@ -358,12 +365,12 @@ test("two decidables that share a key string but differ in timing stay independe
   );
   registry.install(
     SharedKeySync,
-    Decision.sync(() => "block"),
+    sync(() => "block"),
   );
   assert.equal(registry.resolveSync(SharedKeySync, {}), "block");
 });
 
-const Close = Decision.decidable({
+const Close = decidable({
   key: "contents/test-close",
   owner: "contents",
   event: Schema.Struct({}),
@@ -376,54 +383,54 @@ const Close = Decision.decidable({
   composition: "first",
 });
 
-test("first composition keeps the first answer that is not Pass, in install order", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("first composition keeps the first answer that is not Pass, in install order", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Close,
-    Decision.sync(() => Decision.Pass),
+    sync(() => Pass),
   );
   registry.install(
     Close,
-    Decision.sync(() => "block"),
+    sync(() => "block"),
   );
   registry.install(
     Close,
-    Decision.sync(() => "allow"),
+    sync(() => "allow"),
   );
   assert.equal(registry.resolveSync(Close, {}), "block");
 });
 
-test("under first composition, a throwing decider contributes nothing and the next decider still decides", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("under first composition, a throwing decider contributes nothing and the next decider still decides", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Close,
-    Decision.sync(() => {
+    sync(() => {
       throw new Error("boom");
     }),
   );
   registry.install(
     Close,
-    Decision.sync(() => "block"),
+    sync(() => "block"),
   );
   assert.equal(registry.resolveSync(Close, {}), "block");
 });
 
-test("under first composition, an answer outside the schema is skipped and the next decider still decides", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("under first composition, an answer outside the schema is skipped and the next decider still decides", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Close,
     // @ts-expect-error This off-schema candidate must exercise the runtime failure path.
-    Decision.sync(() => "nonsense"),
+    sync(() => "nonsense"),
   );
   registry.install(
     Close,
-    Decision.sync(() => "block"),
+    sync(() => "block"),
   );
   assert.equal(registry.resolveSync(Close, {}), "block");
 });
 
-test("a bare-literal answer ranks by its own value, with no kind field", () => {
-  const Restrictive = Decision.decidable({
+void test("a bare-literal answer ranks by its own value, with no kind field", () => {
+  const Restrictive = decidable({
     key: "contents/test-input",
     owner: "contents",
     event: Schema.Struct({}),
@@ -433,14 +440,14 @@ test("a bare-literal answer ranks by its own value, with no kind field", () => {
     composition: "restrictive",
     order: ["block", "allow"],
   });
-  const registry = Registry.make({ owner: "contents" });
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Restrictive,
-    Decision.sync(() => "allow"),
+    sync(() => "allow"),
   );
   registry.install(
     Restrictive,
-    Decision.sync(() => "block"),
+    sync(() => "block"),
   );
   assert.equal(registry.resolveSync(Restrictive, {}), "block");
 });
@@ -448,7 +455,7 @@ test("a bare-literal answer ranks by its own value, with no kind field", () => {
 // resolveAsync: composition, Pass, and the failure paths C1 fixed (a synchronous throw before an
 // async decider even returns its Effect, and a failure inside the returned Effect), on a decidable
 // declared "async" so async deciders may legally install on it.
-const CloseAsync = Decision.decidable({
+const CloseAsync = decidable({
   key: "contents/test-close-async",
   owner: "contents",
   event: Schema.Struct({}),
@@ -458,55 +465,55 @@ const CloseAsync = Decision.decidable({
   composition: "first",
 });
 
-test("resolveAsync runs sync and async deciders in order and keeps the first non-Pass answer", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("resolveAsync runs sync and async deciders in order and keeps the first non-Pass answer", async () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     CloseAsync,
-    Decision.sync(() => Decision.Pass),
+    sync(() => Pass),
   );
   registry.install(
     CloseAsync,
-    Decision.async(() => Effect.succeed("block")),
+    decisionAsync(() => Effect.succeed("block")),
   );
   registry.install(
     CloseAsync,
-    Decision.sync(() => "allow"),
+    sync(() => "allow"),
   );
   const answer = await Effect.runPromise(registry.resolveAsync(CloseAsync, {}));
   assert.equal(answer, "block");
 });
 
-test("resolveAsync: an async decider that throws synchronously, before returning its Effect, contributes nothing under first and does not stop the others", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("resolveAsync: an async decider that throws synchronously, before returning its Effect, contributes nothing under first and does not stop the others", async () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     CloseAsync,
-    Decision.async(() => {
+    decisionAsync(() => {
       throw new Error("sync throw in async decider");
     }),
   );
   registry.install(
     CloseAsync,
-    Decision.sync(() => "block"),
+    sync(() => "block"),
   );
   const answer = await Effect.runPromise(registry.resolveAsync(CloseAsync, {}));
   assert.equal(answer, "block");
 });
 
-test("resolveAsync: an async decider whose Effect fails contributes nothing under first and does not stop the others", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("resolveAsync: an async decider whose Effect fails contributes nothing under first and does not stop the others", async () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     CloseAsync,
-    Decision.async(() => Effect.die(new Error("boom"))),
+    decisionAsync(() => Effect.die(new Error("boom"))),
   );
   registry.install(
     CloseAsync,
-    Decision.sync(() => "block"),
+    sync(() => "block"),
   );
   const answer = await Effect.runPromise(registry.resolveAsync(CloseAsync, {}));
   assert.equal(answer, "block");
 });
 
-const SecureAsync = Decision.decidable({
+const SecureAsync = decidable({
   key: "contents/test-secure-async",
   owner: "contents",
   event: Schema.Struct({}),
@@ -517,22 +524,22 @@ const SecureAsync = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("resolveAsync: under restrictive composition, a failing async decider contributes the fallback, not nothing", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("resolveAsync: under restrictive composition, a failing async decider contributes the fallback, not nothing", async () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     SecureAsync,
-    Decision.async(() => Effect.die(new Error("boom"))),
+    decisionAsync(() => Effect.die(new Error("boom"))),
   );
   registry.install(
     SecureAsync,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   const answer = await Effect.runPromise(registry.resolveAsync(SecureAsync, {}));
   assert.deepEqual(answer, { kind: "deny" });
 });
 
-test("resolveAsync answers the fallback with no decider installed", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("resolveAsync answers the fallback with no decider installed", async () => {
+  const registry = registryMake({ owner: "contents" });
   const answer = await Effect.runPromise(registry.resolveAsync(CloseAsync, {}));
   assert.equal(answer, "allow");
 });
@@ -543,16 +550,16 @@ test("resolveAsync answers the fallback with no decider installed", async () => 
 // resolution until the install itself ended, and nothing in the types said so, since `Scope` is
 // already among `decide`'s own requirements. A fresh scope per decision is what the close and quit
 // guards each ran their resolution under before this registry owned them.
-test("a decider's scoped resource is released when its decision completes, not when its installer's scope closes", async () => {
+void test("a decider's scoped resource is released when its decision completes, not when its installer's scope closes", async () => {
   let acquired = 0;
   let released = 0;
-  const registry = Registry.make({ owner: "contents" });
+  const registry = registryMake({ owner: "contents" });
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Registry.decide(registry, { isClosed: () => false })(
+        yield* registryDecide(registry, { isClosed: () => false })(
           CloseAsync,
-          Decision.async(() =>
+          decisionAsync(() =>
             Effect.as(
               Effect.acquireRelease(
                 Effect.sync(() => {
@@ -567,8 +574,9 @@ test("a decider's scoped resource is released when its decision completes, not w
             ),
           ),
         );
-        for (let request = 0; request < 3; request++)
+        for (let request = 0; request < 3; request++) {
           assert.equal(yield* registry.resolveAsync(CloseAsync, {}), "block");
+        }
         assert.equal(acquired, 3);
         assert.equal(
           released,
@@ -576,7 +584,7 @@ test("a decider's scoped resource is released when its decision completes, not w
           "each decision releases what it acquired, while the install is still live",
         );
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.equal(released, 3, "and closing the installing scope releases nothing further");
 });
@@ -590,10 +598,10 @@ test("a decider's scoped resource is released when its decision completes, not w
 // rather than an imitation of it. A logger reading only `options.message` would not: the cause
 // arrives in `options.cause`, so such a logger emits the same primary line either way.
 const reportOf = async (
-  decider: Decision.Sync<Record<string, never>, never>,
-): Promise<readonly string[]> => {
-  const lines: string[] = [];
-  const registry = Registry.make({ owner: "contents" });
+  decider: Sync<Record<string, never>, never>,
+): Promise<ReadonlyArray<string>> => {
+  const lines: Array<string> = [];
+  const registry = registryMake({ owner: "contents" });
   registry.install(SecureAsync, decider);
   await Effect.runPromise(
     registry.resolveAsync(SecureAsync, {}).pipe(
@@ -609,9 +617,9 @@ const reportOf = async (
   return lines;
 };
 
-test("a decider that fails is reported, naming its decidable and what its failure contributed", async () => {
+void test("a decider that fails is reported, naming its decidable and what its failure contributed", async () => {
   const lines = await reportOf(
-    Decision.sync(() => {
+    sync(() => {
       throw new Error("ordinary boom");
     }),
   );
@@ -623,9 +631,9 @@ test("a decider that fails is reported, naming its decidable and what its failur
   assert.ok(line.includes("ordinary boom"), line);
 });
 
-test("a decider that throws an unreportable value cannot silence its own failure", async () => {
+void test("a decider that throws an unreportable value cannot silence its own failure", async () => {
   const lines = await reportOf(
-    Decision.sync(() => {
+    sync(() => {
       const hostile = new Error("placeholder");
       Object.defineProperty(hostile, "message", {
         get(): string {
@@ -692,7 +700,9 @@ const observe = (
   // Identity is the load-bearing check: a faithful copy — same prototype, same property descriptors
   // — passes every assertion below, and only `===` rejects it. The narrowing is the second line of
   // defense, against the cheaper copies that drop the class along with everything on it.
-  if (!(received instanceof NativeEvent)) return;
+  if (!Schema.is(Schema.instanceOf(NativeEvent))(received)) {
+    return;
+  }
   observed.instance = true;
   observed.method = received.sourceId();
   observed.handleMethod = received.handle.close();
@@ -709,7 +719,7 @@ const assertUntouched = (observed: Observed, url: string): void => {
 
 // The schema describes the field a rule would read. The value Electron hands over carries more, and
 // that surplus is exactly what has to survive the trip to a decider.
-const NativeCarrier = Decision.decidable({
+const NativeCarrier = decidable({
   key: "contents/test-native-event",
   owner: "contents",
   event: Schema.Struct({ url: Schema.String }),
@@ -719,13 +729,13 @@ const NativeCarrier = Decision.decidable({
   composition: "first",
 });
 
-test("a sync decider is handed the event object itself, with its class, methods and hidden fields intact", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a sync decider is handed the event object itself, with its class, methods and hidden fields intact", () => {
+  const registry = registryMake({ owner: "contents" });
   const event = new NativeEvent("https://a/");
   const observed = unobserved();
   registry.install(
     NativeCarrier,
-    Decision.sync((received: { readonly url: string }) => {
+    sync((received: { readonly url: string }) => {
       observe(observed, received, event);
       return "allow";
     }),
@@ -734,7 +744,7 @@ test("a sync decider is handed the event object itself, with its class, methods 
   assertUntouched(observed, "https://a/");
 });
 
-const NativeCarrierAsync = Decision.decidable({
+const NativeCarrierAsync = decidable({
   key: "contents/test-native-event-async",
   owner: "contents",
   event: Schema.Struct({ url: Schema.String }),
@@ -744,13 +754,13 @@ const NativeCarrierAsync = Decision.decidable({
   composition: "first",
 });
 
-test("an async decider is handed the event object itself too, down the other resolution path", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("an async decider is handed the event object itself too, down the other resolution path", async () => {
+  const registry = registryMake({ owner: "contents" });
   const event = new NativeEvent("https://b/");
   const observed = unobserved();
   registry.install(
     NativeCarrierAsync,
-    Decision.async((received: { readonly url: string }) =>
+    decisionAsync((received: { readonly url: string }) =>
       Effect.sync(() => {
         observe(observed, received, event);
         return "allow";
@@ -761,8 +771,8 @@ test("an async decider is handed the event object itself too, down the other res
   assertUntouched(observed, "https://b/");
 });
 
-test("a computed discriminant is snapshotted by decoding, so the answer that ranked is the answer returned", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a computed discriminant is snapshotted by decoding, so the answer that ranked is the answer returned", () => {
+  const registry = registryMake({ owner: "contents" });
   let reads = 0;
   let afterwards = false;
   // The suite's other computed accessor throws. This one does not: it decodes cleanly and only
@@ -775,11 +785,11 @@ test("a computed discriminant is snapshotted by decoding, so the answer that ran
   };
   registry.install(
     Download,
-    Decision.sync(() => answered),
+    sync(() => answered),
   );
   registry.install(
     Download,
-    Decision.sync(() => ({ kind: "save" })),
+    sync(() => ({ kind: "save" })),
   );
   const resolved = registry.resolveSync(Download, { url: "https://a/" });
   // The decider's own object now reports the most restrictive answer in the order. Had the registry
@@ -799,7 +809,7 @@ test("a computed discriminant is snapshotted by decoding, so the answer that ran
 // skip a still-installed entry that was never given the chance to answer. Both probes use a
 // restrictive decidable so a widened answer is directly observable, and both install an async decider
 // that suspends until a Deferred releases it, so a removal can land mid-resolution deterministically.
-const InFlightRemoval = Decision.decidable({
+const InFlightRemoval = decidable({
   key: "contents/test-in-flight-removal",
   owner: "contents",
   event: Schema.Struct({}),
@@ -810,8 +820,8 @@ const InFlightRemoval = Decision.decidable({
   order: ["deny", "allow"],
 });
 
-test("probe A: a decider removed while its own answer is still pending still contributes that answer", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("probe A: a decider removed while its own answer is still pending still contributes that answer", async () => {
+  const registry = registryMake({ owner: "contents" });
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -819,7 +829,7 @@ test("probe A: a decider removed while its own answer is still pending still con
         const release = yield* Deferred.make<"deny" | "allow">();
         const remove = registry.install(
           InFlightRemoval,
-          Decision.async(() =>
+          decisionAsync(() =>
             Effect.gen(function* () {
               yield* Deferred.succeed(started, undefined);
               return yield* Deferred.await(release);
@@ -841,8 +851,8 @@ test("probe A: a decider removed while its own answer is still pending still con
   );
 });
 
-test("probe B: removing one decider mid-resolution must not skip a still-installed decider that has not answered yet", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("probe B: removing one decider mid-resolution must not skip a still-installed decider that has not answered yet", async () => {
+  const registry = registryMake({ owner: "contents" });
   let bCalls = 0;
   await Effect.runPromise(
     Effect.scoped(
@@ -851,7 +861,7 @@ test("probe B: removing one decider mid-resolution must not skip a still-install
         const release = yield* Deferred.make<"deny" | "allow">();
         const removeA = registry.install(
           InFlightRemoval,
-          Decision.async(() =>
+          decisionAsync(() =>
             Effect.gen(function* () {
               yield* Deferred.succeed(started, undefined);
               return yield* Deferred.await(release);
@@ -860,7 +870,7 @@ test("probe B: removing one decider mid-resolution must not skip a still-install
         );
         registry.install(
           InFlightRemoval,
-          Decision.sync(() => {
+          sync(() => {
             bCalls += 1;
             return "deny";
           }),
@@ -891,7 +901,7 @@ test("probe B: removing one decider mid-resolution must not skip a still-install
 // widening probe B pinned, but the same family of defect is reachable two more ways nothing else in
 // this file exercises. A sync-timing decidable, so these run through resolveSync — the door that
 // executes inside an Electron callback with no fiber and no suspension at all.
-const SyncInFlightRemoval = Decision.decidable({
+const SyncInFlightRemoval = decidable({
   key: "contents/test-sync-in-flight-removal",
   owner: "contents",
   event: Schema.Struct({}),
@@ -902,30 +912,30 @@ const SyncInFlightRemoval = Decision.decidable({
   order: ["deny", "allow"],
 });
 
-test("ADV1: a sync decider that removes another mid-walk, through resolveSync, does not skip it", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("ADV1: a sync decider that removes another mid-walk, through resolveSync, does not skip it", () => {
+  const registry = registryMake({ owner: "contents" });
   let bCalls = 0;
   let cCalls = 0;
-  let removeB = () => {};
+  let removeB = ignore;
   registry.install(
     SyncInFlightRemoval,
-    Decision.sync(() => {
+    sync(() => {
       // Removes B synchronously, from inside A's own body — no fiber, no suspension, no timing
       // window at all. The old live walk shifted C into B's vacated index and skipped B entirely.
       removeB();
-      return Decision.Pass;
+      return Pass;
     }),
   );
   removeB = registry.install(
     SyncInFlightRemoval,
-    Decision.sync(() => {
+    sync(() => {
       bCalls += 1;
       return "deny";
     }),
   );
   registry.install(
     SyncInFlightRemoval,
-    Decision.sync(() => {
+    sync(() => {
       cCalls += 1;
       return "deny";
     }),
@@ -936,20 +946,20 @@ test("ADV1: a sync decider that removes another mid-walk, through resolveSync, d
   assert.equal(cCalls, 1, "C must still be consulted too, at its own position");
 });
 
-test("ADV2: a sync decider that removes itself mid-walk does not skip the next decider", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("ADV2: a sync decider that removes itself mid-walk does not skip the next decider", () => {
+  const registry = registryMake({ owner: "contents" });
   let bCalls = 0;
-  let removeA = () => {};
+  let removeA = ignore;
   removeA = registry.install(
     SyncInFlightRemoval,
-    Decision.sync(() => {
+    sync(() => {
       removeA();
-      return Decision.Pass;
+      return Pass;
     }),
   );
   registry.install(
     SyncInFlightRemoval,
-    Decision.sync(() => {
+    sync(() => {
       bCalls += 1;
       return "deny";
     }),
@@ -959,8 +969,8 @@ test("ADV2: a sync decider that removes itself mid-walk does not skip the next d
   assert.equal(bCalls, 1, "B must be consulted even though A removed itself mid-walk");
 });
 
-test("ADV3: a decider installed while an earlier one is still suspended is not consulted by the resolution already in flight, but is consulted by the next one", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("ADV3: a decider installed while an earlier one is still suspended is not consulted by the resolution already in flight, but is consulted by the next one", async () => {
+  const registry = registryMake({ owner: "contents" });
   let cCalls = 0;
   await Effect.runPromise(
     Effect.scoped(
@@ -969,7 +979,7 @@ test("ADV3: a decider installed while an earlier one is still suspended is not c
         const release = yield* Deferred.make<"deny" | "allow">();
         registry.install(
           InFlightRemoval,
-          Decision.async(() =>
+          decisionAsync(() =>
             Effect.gen(function* () {
               yield* Deferred.succeed(started, undefined);
               return yield* Deferred.await(release);
@@ -982,7 +992,7 @@ test("ADV3: a decider installed while an earlier one is still suspended is not c
         // it must not be consulted by this in-flight walk.
         registry.install(
           InFlightRemoval,
-          Decision.sync(() => {
+          sync(() => {
             cCalls += 1;
             return "deny";
           }),
@@ -1015,9 +1025,9 @@ test("ADV3: a decider installed while an earlier one is still suspended is not c
 // disconnected empty literal at call time, and a decider installed afterward landed in a *different*
 // array that the lazy snapshot never saw. Fixed by passing listFor(decidable) at both call sites, so
 // an entry list always exists and every read of it — eager or lazy — is the same object.
-test("ADV5: a decider installed after resolveAsync is called, but before its resolution runs, is still consulted on a decidable that has never had one before", async () => {
-  const registry = Registry.make({ owner: "contents" });
-  const NeverInstalled = Decision.decidable({
+void test("ADV5: a decider installed after resolveAsync is called, but before its resolution runs, is still consulted on a decidable that has never had one before", async () => {
+  const registry = registryMake({ owner: "contents" });
+  const NeverInstalled = decidable({
     key: "contents/test-never-installed-before",
     owner: "contents",
     event: Schema.Struct({}),
@@ -1033,7 +1043,7 @@ test("ADV5: a decider installed after resolveAsync is called, but before its res
   let lateCalls = 0;
   registry.install(
     NeverInstalled,
-    Decision.sync(() => {
+    sync(() => {
       lateCalls += 1;
       return "deny";
     }),
@@ -1055,8 +1065,8 @@ test("ADV5: a decider installed after resolveAsync is called, but before its res
 // own no-candidate-survives default, and `resolveCore`'s "a failing decider contributes the fallback
 // under restrictive composition" branch.
 
-test("ADV9: the no-decider fallback is decoded afresh, so mutating a returned answer does not corrupt the next resolution", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("ADV9: the no-decider fallback is decoded afresh, so mutating a returned answer does not corrupt the next resolution", () => {
+  const registry = registryMake({ owner: "contents" });
   const first = registry.resolveSync(Download, { url: "https://example.test" });
   assert.deepEqual(first, { kind: "save" });
   // Readonly types do not freeze a decoded object at runtime. A JavaScript caller can mutate it.
@@ -1069,14 +1079,14 @@ test("ADV9: the no-decider fallback is decoded afresh, so mutating a returned an
   );
 });
 
-test("ADV10: the fallback a failing decider contributes under restrictive composition is also decoded afresh", () => {
+void test("ADV10: the fallback a failing decider contributes under restrictive composition is also decoded afresh", () => {
   // Secure, not Download: with only one, always-throwing decider installed, the sole candidate is the
   // fallback resolveCore contributes on failure (the line 160 call site) — a different path from
   // ADV9's no-candidate-at-all default (line 72, now inside pickAnswer).
-  const registry = Registry.make({ owner: "contents" });
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Secure,
-    Decision.sync(() => {
+    sync(() => {
       throw new Error("a broken decider");
     }),
   );
@@ -1101,8 +1111,8 @@ test("ADV10: the fallback a failing decider contributes under restrictive compos
 // only the schema; this fixture's `order` is a strict subset of its `answer`'s discriminants, so a
 // value the schema accepts but `order` does not is constructible, unlike every real decidable in
 // `Decidables.ts`, which all declare total orders.
-test("a fallback override outside the decidable's declared order fails Protocol at construction, not resolution", () => {
-  const PartialOrder = Decision.decidable({
+void test("a fallback override outside the decidable's declared order fails Protocol at construction, not resolution", () => {
+  const PartialOrder = decidable({
     key: "contents/test-partial-order",
     owner: "contents",
     event: Schema.Struct({}),
@@ -1113,14 +1123,13 @@ test("a fallback override outside the decidable's declared order fails Protocol 
     order: ["deny", "allow"],
   });
   assert.throws(
-    () =>
-      Registry.make({ owner: "contents", fallbacks: [Registry.fallback(PartialOrder, "weird")] }),
+    () => registryMake({ owner: "contents", fallbacks: [registryFallback(PartialOrder, "weird")] }),
     /Fallback override for decidable "contents\/test-partial-order" is not in its declared order/,
   );
   // A schema-valid, in-order override still installs and governs normally.
-  const registry = Registry.make({
+  const registry = registryMake({
     owner: "contents",
-    fallbacks: [Registry.fallback(PartialOrder, "deny")],
+    fallbacks: [registryFallback(PartialOrder, "deny")],
   });
   assert.equal(registry.resolveSync(PartialOrder, {}), "deny");
 });
@@ -1128,7 +1137,7 @@ test("a fallback override outside the decidable's declared order fails Protocol 
 // `failure`: what a *broken* decider contributes, declared apart from `fallback`, which is what
 // *nobody answering* resolves to. Guarded's two differ and both rank, so which one a failing decider
 // contributed is directly observable; every fixture above conflates them by having only a fallback.
-const Guarded = Decision.decidable({
+const Guarded = decidable({
   key: "contents/test-guarded",
   owner: "contents",
   event: Schema.Struct({}),
@@ -1140,17 +1149,17 @@ const Guarded = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("a failing decider contributes its declared failure, not the fallback", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a failing decider contributes its declared failure, not the fallback", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Guarded,
-    Decision.sync(() => {
+    sync(() => {
       throw new Error("boom");
     }),
   );
   registry.install(
     Guarded,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   // Contributing the fallback ("save", rank 2) instead would leave "prompt" the winner — which is
   // exactly what a crashing unsaved-changes guard used to do to Window.Close.
@@ -1160,7 +1169,7 @@ test("a failing decider contributes its declared failure, not the fallback", () 
 // The default: no `failure` declared means a failing decider contributes the *effective* fallback,
 // this registry's own override included. That is what lets `failure` land without disturbing any
 // owner's posture — Unguarded is Guarded with the `failure` removed.
-const Unguarded = Decision.decidable({
+const Unguarded = decidable({
   key: "contents/test-unguarded",
   owner: "contents",
   event: Schema.Struct({}),
@@ -1171,31 +1180,31 @@ const Unguarded = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("an undeclared failure still contributes the owner's fallback override", () => {
-  const registry = Registry.make({
+void test("an undeclared failure still contributes the owner's fallback override", () => {
+  const registry = registryMake({
     owner: "contents",
-    fallbacks: [Registry.fallback(Unguarded, { kind: "deny" })],
+    fallbacks: [registryFallback(Unguarded, { kind: "deny" })],
   });
   registry.install(
     Unguarded,
-    Decision.sync(() => {
+    sync(() => {
       throw new Error("boom");
     }),
   );
   registry.install(
     Unguarded,
-    Decision.sync(() => ({ kind: "prompt" })),
+    sync(() => ({ kind: "prompt" })),
   );
   // The override ("deny"), not the decidable's own fallback ("save"): reading `decidable.fallback`
   // directly for the undeclared case would resolve "prompt" here.
   assert.deepEqual(registry.resolveSync(Unguarded, {}), { kind: "deny" });
 });
 
-test("a declared failure is decoded afresh on every contribution", () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a declared failure is decoded afresh on every contribution", () => {
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Guarded,
-    Decision.sync(() => {
+    sync(() => {
       throw new Error("a broken decider");
     }),
   );
@@ -1212,7 +1221,7 @@ test("a declared failure is decoded afresh on every contribution", () => {
   );
 });
 
-const GuardedAsync = Decision.decidable({
+const GuardedAsync = decidable({
   key: "contents/test-guarded-async",
   owner: "contents",
   event: Schema.Struct({}),
@@ -1224,12 +1233,12 @@ const GuardedAsync = Decision.decidable({
   order: ["deny", "prompt", "save"],
 });
 
-test("the failure log names the declared failure it contributed", async () => {
-  const lines: string[] = [];
-  const registry = Registry.make({ owner: "contents" });
+void test("the failure log names the declared failure it contributed", async () => {
+  const lines: Array<string> = [];
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     GuardedAsync,
-    Decision.sync(() => {
+    sync(() => {
       throw new Error("ordinary boom");
     }),
   );
@@ -1265,7 +1274,7 @@ const HeaderAnswer = Schema.Union([
   }),
 ]);
 
-const Headers = Decision.decidable({
+const Headers = decidable({
   key: "contents/test-headers",
   owner: "contents",
   event: Schema.Struct({
@@ -1288,19 +1297,19 @@ type HeaderEvent = Schema.Schema.Type<typeof Headers.event>;
 type HeaderDecision = Schema.Schema.Type<typeof HeaderAnswer>;
 
 const header = (name: string, value: string) =>
-  Decision.async<HeaderEvent, HeaderDecision, never>((event) =>
+  decisionAsync<HeaderEvent, HeaderDecision, never>((event) =>
     Effect.succeed({ kind: "headers", headers: { ...event.headers, [name]: value } }),
   );
 
 const start = () => ({ url: "https://a/", headers: { "x-start": "1" } });
 
-test("a chain hands each decider what the previous one produced", async () => {
-  const registry = Registry.make({ owner: "contents" });
-  const seen: Record<string, string>[] = [];
+void test("a chain hands each decider what the previous one produced", async () => {
+  const registry = registryMake({ owner: "contents" });
+  const seen: Array<Record<string, string>> = [];
   registry.install(Headers, header("x-first", "1"));
   registry.install(
     Headers,
-    Decision.async((event) =>
+    decisionAsync((event) =>
       Effect.sync(() => {
         seen.push(event.headers);
         return { kind: "headers", headers: { ...event.headers, "x-second": "2" } };
@@ -1309,7 +1318,9 @@ test("a chain hands each decider what the previous one produced", async () => {
   );
   const outcome = await Effect.runPromise(registry.resolveChain(Headers, start()));
   assert.equal(outcome.kind, "completed");
-  if (outcome.kind !== "completed") return;
+  if (outcome.kind !== "completed") {
+    return;
+  }
   // Under a ranking, two "headers" answers tie and one feature's headers vanish — Electron's own
   // single-listener clobbering, one level up. Under a fold, both survive.
   assert.deepEqual(outcome.event.headers, {
@@ -1320,17 +1331,17 @@ test("a chain hands each decider what the previous one produced", async () => {
   assert.deepEqual(seen, [{ "x-start": "1", "x-first": "1" }]);
 });
 
-test("a stop answer ends the chain and later deciders are not consulted", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a stop answer ends the chain and later deciders are not consulted", async () => {
+  const registry = registryMake({ owner: "contents" });
   let laterCalls = 0;
   registry.install(Headers, header("x-first", "1"));
   registry.install(
     Headers,
-    Decision.async(() => Effect.succeed({ kind: "block" })),
+    decisionAsync(() => Effect.succeed({ kind: "block" })),
   );
   registry.install(
     Headers,
-    Decision.async(() =>
+    decisionAsync(() =>
       Effect.sync(() => {
         laterCalls += 1;
         return { kind: "headers", headers: { "x-later": "1" } };
@@ -1342,14 +1353,14 @@ test("a stop answer ends the chain and later deciders are not consulted", async 
   assert.equal(laterCalls, 0, "a decider after the stop must not be consulted");
 });
 
-test("a stop answer wins regardless of install order", async () => {
-  const blocking: Decision.Async<unknown, HeaderDecision, never> = Decision.async(() =>
+void test("a stop answer wins regardless of install order", async () => {
+  const blocking: Async<unknown, HeaderDecision, never> = decisionAsync(() =>
     Effect.succeed({ kind: "block" }),
   );
-  const first = Registry.make({ owner: "contents" });
+  const first = registryMake({ owner: "contents" });
   first.install(Headers, blocking);
   first.install(Headers, header("x-first", "1"));
-  const last = Registry.make({ owner: "contents" });
+  const last = registryMake({ owner: "contents" });
   last.install(Headers, header("x-first", "1"));
   last.install(Headers, blocking);
   for (const registry of [first, last]) {
@@ -1358,41 +1369,47 @@ test("a stop answer wins regardless of install order", async () => {
   }
 });
 
-test("a passing decider leaves the chained event untouched", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a passing decider leaves the chained event untouched", async () => {
+  const registry = registryMake({ owner: "contents" });
   const event = start();
   registry.install(
     Headers,
-    Decision.async(() => Effect.succeed(Decision.Pass)),
+    decisionAsync(() => Effect.succeed(Pass)),
   );
   const passedOnly = await Effect.runPromise(registry.resolveChain(Headers, event));
   assert.equal(passedOnly.kind, "completed");
-  if (passedOnly.kind !== "completed") return;
+  if (passedOnly.kind !== "completed") {
+    return;
+  }
   assert.equal(passedOnly.event, event, "a chain of passes hands back the exact event object");
   registry.install(Headers, header("x-first", "1"));
   registry.install(
     Headers,
-    Decision.async(() => Effect.succeed(Decision.Pass)),
+    decisionAsync(() => Effect.succeed(Pass)),
   );
   const folded = await Effect.runPromise(registry.resolveChain(Headers, event));
   assert.equal(folded.kind, "completed");
-  if (folded.kind !== "completed") return;
+  if (folded.kind !== "completed") {
+    return;
+  }
   assert.deepEqual(folded.event.headers, { "x-start": "1", "x-first": "1" });
 });
 
-test("an empty chain completes with the exact event object", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("an empty chain completes with the exact event object", async () => {
+  const registry = registryMake({ owner: "contents" });
   const event = start();
   const outcome = await Effect.runPromise(registry.resolveChain(Headers, event));
   assert.equal(outcome.kind, "completed");
-  if (outcome.kind !== "completed") return;
+  if (outcome.kind !== "completed") {
+    return;
+  }
   assert.equal(outcome.event, event, "with no decider the event is handed back untouched");
 });
 
-test("a failing decider in a chain contributes its failure", async () => {
+void test("a failing decider in a chain contributes its failure", async () => {
   // Tagged's failure is not a stop answer, so the contribution is folded in like any other: what it
   // proves is that a broken decider contributes `failure` at all, separately from what stops a chain.
-  const Tagged = Decision.decidable({
+  const Tagged = decidable({
     key: "contents/test-tagged",
     owner: "contents",
     event: Schema.Struct({
@@ -1410,28 +1427,30 @@ test("a failing decider in a chain contributes its failure", async () => {
         answer.kind === "headers" ? { ...event, headers: answer.headers } : event,
     },
   });
-  const registry = Registry.make({ owner: "contents" });
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Tagged,
-    Decision.async(() => Effect.die(new Error("boom"))),
+    decisionAsync(() => Effect.die(new Error("boom"))),
   );
   const outcome = await Effect.runPromise(registry.resolveChain(Tagged, start()));
   assert.equal(outcome.kind, "completed");
-  if (outcome.kind !== "completed") return;
+  if (outcome.kind !== "completed") {
+    return;
+  }
   // The fallback ({ kind: "allow" }) would have left the headers alone.
   assert.deepEqual(outcome.event.headers, { "x-failed": "1" });
 });
 
-test("a failing decider whose failure is a stop answer stops the chain", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a failing decider whose failure is a stop answer stops the chain", async () => {
+  const registry = registryMake({ owner: "contents" });
   let laterCalls = 0;
   registry.install(
     Headers,
-    Decision.async(() => Effect.die(new Error("boom"))),
+    decisionAsync(() => Effect.die(new Error("boom"))),
   );
   registry.install(
     Headers,
-    Decision.async(() =>
+    decisionAsync(() =>
       Effect.sync(() => {
         laterCalls += 1;
         return { kind: "headers", headers: { "x-later": "1" } };
@@ -1443,8 +1462,8 @@ test("a failing decider whose failure is a stop answer stops the chain", async (
   assert.equal(laterCalls, 0, "the failure is treated like any other stop answer");
 });
 
-test("a chain advance that throws is logged and its decider treated as failed", async () => {
-  const Broken = Decision.decidable({
+void test("a chain advance that throws is logged and its decider treated as failed", async () => {
+  const Broken = decidable({
     key: "contents/test-broken-advance",
     owner: "contents",
     event: Schema.Struct({
@@ -1463,13 +1482,13 @@ test("a chain advance that throws is logged and its decider treated as failed", 
       },
     },
   });
-  const lines: string[] = [];
-  const registry = Registry.make({ owner: "contents" });
+  const lines: Array<string> = [];
+  const registry = registryMake({ owner: "contents" });
   let laterCalls = 0;
   registry.install(Broken, header("x-first", "1"));
   registry.install(
     Broken,
-    Decision.async(() =>
+    decisionAsync(() =>
       Effect.sync(() => {
         laterCalls += 1;
         return { kind: "headers", headers: { "x-later": "1" } };
@@ -1502,12 +1521,12 @@ test("a chain advance that throws is logged and its decider treated as failed", 
   );
 });
 
-test("a throwing advance with a non-stop failure leaves the event unchanged and says so", async () => {
+void test("a throwing advance with a non-stop failure leaves the event unchanged and says so", async () => {
   // The other half of the throwing-`advance` path, and the half the log used to describe wrongly: a
   // failure that is not a stop answer has nothing to be folded in by — the `advance` that would have
   // folded it is the one that just threw — so the chain contributes nothing at all and walks on with
   // the event exactly as it was. The log has to say that, not promise a contribution nobody made.
-  const Lenient = Decision.decidable({
+  const Lenient = decidable({
     key: "contents/test-lenient-advance",
     owner: "contents",
     event: Schema.Struct({
@@ -1526,17 +1545,17 @@ test("a throwing advance with a non-stop failure leaves the event unchanged and 
       },
     },
   });
-  const lines: string[] = [];
-  const registry = Registry.make({ owner: "contents" });
+  const lines: Array<string> = [];
+  const registry = registryMake({ owner: "contents" });
   let laterCalls = 0;
   const event = start();
   registry.install(Lenient, header("x-first", "1"));
   registry.install(
     Lenient,
-    Decision.async(() =>
+    decisionAsync(() =>
       Effect.sync(() => {
         laterCalls += 1;
-        return Decision.Pass;
+        return Pass;
       }),
     ),
   );
@@ -1552,7 +1571,9 @@ test("a throwing advance with a non-stop failure leaves the event unchanged and 
     ),
   );
   assert.equal(outcome.kind, "completed");
-  if (outcome.kind !== "completed") return;
+  if (outcome.kind !== "completed") {
+    return;
+  }
   assert.equal(outcome.event, event, "a non-stop failure leaves the event exactly as it was");
   assert.equal(laterCalls, 1, "the chain walks on rather than ending");
   assert.ok(
@@ -1567,21 +1588,21 @@ test("a throwing advance with a non-stop failure leaves the event unchanged and 
   assert.ok(!lines.some((line) => line.includes("contributing")), lines.join("\n"));
 });
 
-test("an off-schema answer in a chain contributes its failure", async () => {
+void test("an off-schema answer in a chain contributes its failure", async () => {
   // A decider that answers something `answer` rejects is a broken decider exactly as much as one
   // that throws or dies, and `Headers` declares a stop answer as its failure — so if an off-schema
   // answer contributed nothing instead, the second decider's headers would fold in and the chain
   // would complete rather than stop.
-  const registry = Registry.make({ owner: "contents" });
+  const registry = registryMake({ owner: "contents" });
   let laterCalls = 0;
   registry.install(
     Headers,
     // @ts-expect-error This off-schema candidate must exercise the runtime failure path.
-    Decision.async(() => Effect.succeed({ kind: "nonsense" })),
+    decisionAsync(() => Effect.succeed({ kind: "nonsense" })),
   );
   registry.install(
     Headers,
-    Decision.async(() =>
+    decisionAsync(() =>
       Effect.sync(() => {
         laterCalls += 1;
         return { kind: "headers", headers: { "x-later": "1" } };
@@ -1593,13 +1614,13 @@ test("an off-schema answer in a chain contributes its failure", async () => {
   assert.equal(laterCalls, 0);
 });
 
-test("a synchronous decider takes part in a chain", async () => {
+void test("a synchronous decider takes part in a chain", async () => {
   // A chain decidable is `"async"` by declaration, which admits both timings of decider — a fold is
   // not a reason for a decider that needs no suspension to be excluded from one.
-  const registry = Registry.make({ owner: "contents" });
+  const registry = registryMake({ owner: "contents" });
   registry.install(
     Headers,
-    Decision.sync((event) => ({
+    sync((event) => ({
       kind: "headers",
       headers: { ...event.headers, "x-sync": "1" },
     })),
@@ -1607,7 +1628,9 @@ test("a synchronous decider takes part in a chain", async () => {
   registry.install(Headers, header("x-async", "1"));
   const outcome = await Effect.runPromise(registry.resolveChain(Headers, start()));
   assert.equal(outcome.kind, "completed");
-  if (outcome.kind !== "completed") return;
+  if (outcome.kind !== "completed") {
+    return;
+  }
   assert.deepEqual(outcome.event.headers, {
     "x-start": "1",
     "x-sync": "1",
@@ -1615,13 +1638,13 @@ test("a synchronous decider takes part in a chain", async () => {
   });
 });
 
-test("a chain tests stop against the decoded answer", async () => {
+void test("a chain tests stop against the decoded answer", async () => {
   // Every answer is decoded before the chain does anything with it, so both the `stop` test and
   // `advance` see a plain decoded copy rather than the decider's own object. An answer whose `kind`
   // is an accessor is what tells the two apart: it decodes to a data property, so a descriptor read
   // inside `advance` names which of the two arrived.
-  const descriptors: (PropertyDescriptor | undefined)[] = [];
-  const Accessor = Decision.decidable({
+  const descriptors: Array<PropertyDescriptor | undefined> = [];
+  const Accessor = decidable({
     key: "contents/test-chain-accessor",
     owner: "contents",
     event: Schema.Struct({
@@ -1640,7 +1663,7 @@ test("a chain tests stop against the decoded answer", async () => {
       },
     },
   });
-  const registry = Registry.make({ owner: "contents" });
+  const registry = registryMake({ owner: "contents" });
   const folding = {
     get kind(): "headers" {
       return "headers";
@@ -1654,15 +1677,17 @@ test("a chain tests stop against the decoded answer", async () => {
   };
   registry.install(
     Accessor,
-    Decision.async(() => Effect.succeed(folding)),
+    decisionAsync(() => Effect.succeed(folding)),
   );
   registry.install(
     Accessor,
-    Decision.async(() => Effect.succeed(stopping)),
+    decisionAsync(() => Effect.succeed(stopping)),
   );
   const outcome = await Effect.runPromise(registry.resolveChain(Accessor, start()));
   assert.equal(outcome.kind, "stopped");
-  if (outcome.kind !== "stopped") return;
+  if (outcome.kind !== "stopped") {
+    return;
+  }
   assert.deepEqual(outcome.answer, { kind: "block" });
   assert.notEqual(
     outcome.answer,
@@ -1675,8 +1700,8 @@ test("a chain tests stop against the decoded answer", async () => {
   assert.equal(descriptor?.value, "headers");
 });
 
-test("a chain walks the snapshot taken when it began", async () => {
-  const registry = Registry.make({ owner: "contents" });
+void test("a chain walks the snapshot taken when it began", async () => {
+  const registry = registryMake({ owner: "contents" });
   let laterCalls = 0;
   await Effect.runPromise(
     Effect.scoped(
@@ -1685,7 +1710,7 @@ test("a chain walks the snapshot taken when it began", async () => {
         const release = yield* Deferred.make<void>();
         const removeFirst = registry.install(
           Headers,
-          Decision.async((event) =>
+          decisionAsync((event) =>
             Effect.gen(function* () {
               yield* Deferred.succeed(started, undefined);
               yield* Deferred.await(release);
@@ -1695,7 +1720,7 @@ test("a chain walks the snapshot taken when it began", async () => {
         );
         registry.install(
           Headers,
-          Decision.async((event) =>
+          decisionAsync((event) =>
             Effect.sync(() => {
               laterCalls += 1;
               return { kind: "headers", headers: { ...event.headers, "x-later": "1" } };
@@ -1711,14 +1736,16 @@ test("a chain walks the snapshot taken when it began", async () => {
         removeFirst();
         registry.install(
           Headers,
-          Decision.async((event) =>
+          decisionAsync((event) =>
             Effect.succeed({ kind: "headers", headers: { ...event.headers, "x-late": "1" } }),
           ),
         );
         yield* Deferred.succeed(release, undefined);
         const outcome = yield* Fiber.join(fiber);
         assert.equal(outcome.kind, "completed");
-        if (outcome.kind !== "completed") return;
+        if (outcome.kind !== "completed") {
+          return;
+        }
         assert.deepEqual(outcome.event.headers, {
           "x-start": "1",
           "x-first": "1",
@@ -1730,9 +1757,9 @@ test("a chain walks the snapshot taken when it began", async () => {
   );
 });
 
-test("a decider installed before a chain resolution runs is consulted, on a decidable that never had one", async () => {
-  const registry = Registry.make({ owner: "contents" });
-  const Fresh = Decision.decidable({
+void test("a decider installed before a chain resolution runs is consulted, on a decidable that never had one", async () => {
+  const registry = registryMake({ owner: "contents" });
+  const Fresh = decidable({
     key: "contents/test-chain-never-installed",
     owner: "contents",
     event: Schema.Struct({
@@ -1755,7 +1782,9 @@ test("a decider installed before a chain resolution runs is consulted, on a deci
   registry.install(Fresh, header("x-late", "1"));
   const outcome = await Effect.runPromise(resolution);
   assert.equal(outcome.kind, "completed");
-  if (outcome.kind !== "completed") return;
+  if (outcome.kind !== "completed") {
+    return;
+  }
   assert.deepEqual(outcome.event.headers, { "x-start": "1", "x-late": "1" });
 });
 
@@ -1763,7 +1792,7 @@ test("a decider installed before a chain resolution runs is consulted, on a deci
 // display-media handler) installed only while a decidable actually has a decider — the entry-count
 // edges below, not every install or removal, are exactly what a native `attach`/`detach` pair needs
 // to track.
-const NativeGate = Decision.decidable({
+const NativeGate = decidable({
   key: "contents/test-native-gate",
   owner: "contents",
   event: Schema.Struct({}),
@@ -1774,12 +1803,12 @@ const NativeGate = Decision.decidable({
   order: ["deny", "allow"],
 });
 
-test("a hook attaches on the first install and detaches on the last removal, through both install and installOne", () => {
-  const calls: string[] = [];
-  const registry = Registry.make({
+void test("a hook attaches on the first install and detaches on the last removal, through both install and installOne", () => {
+  const calls: Array<string> = [];
+  const registry = registryMake({
     owner: "contents",
     hooks: [
-      Registry.hook(NativeGate, {
+      hook(NativeGate, {
         attach: () => calls.push("attach"),
         detach: () => calls.push("detach"),
       }),
@@ -1787,12 +1816,12 @@ test("a hook attaches on the first install and detaches on the last removal, thr
   });
   const removeA = registry.install(
     NativeGate,
-    Decision.sync(() => "allow"),
+    sync(() => "allow"),
   );
   assert.deepEqual(calls, ["attach"], "the first install attaches");
   const removeB = registry.installOne(
     NativeGate,
-    Decision.sync(() => "allow"),
+    sync(() => "allow"),
     Context.empty(),
   );
   assert.deepEqual(
@@ -1812,12 +1841,12 @@ test("a hook attaches on the first install and detaches on the last removal, thr
   );
 });
 
-test("attach runs before the entry it gates is added, so a resolution run between install and its return sees nothing", () => {
-  const seenDuringAttach: unknown[] = [];
-  const registry = Registry.make({
+void test("attach runs before the entry it gates is added, so a resolution run between install and its return sees nothing", () => {
+  const seenDuringAttach: Array<unknown> = [];
+  const registry = registryMake({
     owner: "contents",
     hooks: [
-      Registry.hook(NativeGate, {
+      hook(NativeGate, {
         attach: () => seenDuringAttach.push(registry.resolveSync(NativeGate, {})),
         detach: () => {},
       }),
@@ -1825,18 +1854,18 @@ test("attach runs before the entry it gates is added, so a resolution run betwee
   });
   registry.install(
     NativeGate,
-    Decision.sync(() => "allow"),
+    sync(() => "allow"),
   );
   // If the entry were added before attach ran, resolving from inside attach would see the decider
   // being installed and answer "allow"; it does not exist yet, so the fallback answers instead.
   assert.deepEqual(seenDuringAttach, ["deny"]);
 });
 
-test("a throwing attach leaves nothing registered, and the resolution still answers the fallback", () => {
-  const registry = Registry.make({
+void test("a throwing attach leaves nothing registered, and the resolution still answers the fallback", () => {
+  const registry = registryMake({
     owner: "contents",
     hooks: [
-      Registry.hook(NativeGate, {
+      hook(NativeGate, {
         attach: () => {
           throw new Error("native install failed");
         },
@@ -1848,7 +1877,7 @@ test("a throwing attach leaves nothing registered, and the resolution still answ
     () =>
       registry.install(
         NativeGate,
-        Decision.sync(() => "allow"),
+        sync(() => "allow"),
       ),
     /native install failed/,
   );
@@ -1859,11 +1888,11 @@ test("a throwing attach leaves nothing registered, and the resolution still answ
   );
 });
 
-test("a throwing attach surfaces through decide as SewedError code Native, not a defect", async () => {
-  const registry = Registry.make({
+void test("a throwing attach surfaces through decide as SewedError code Native, not a defect", async () => {
+  const registry = registryMake({
     owner: "contents",
     hooks: [
-      Registry.hook(NativeGate, {
+      hook(NativeGate, {
         attach: () => {
           throw new Error("native install failed");
         },
@@ -1871,34 +1900,38 @@ test("a throwing attach surfaces through decide as SewedError code Native, not a
       }),
     ],
   });
-  const decide = Registry.decide(registry, { isClosed: () => false });
+  const decide = registryDecide(registry, { isClosed: () => false });
   const exit = await Effect.runPromise(
     Effect.provide(
       Effect.exit(
         Effect.scoped(
           decide(
             NativeGate,
-            Decision.sync(() => "allow"),
+            sync(() => "allow"),
           ),
         ),
       ),
-      Testing.main,
+      main,
     ),
   );
   assert.equal(exit._tag, "Failure");
-  if (exit._tag !== "Failure") return;
+  if (exit._tag !== "Failure") {
+    return;
+  }
   assert.equal(Cause.hasDies(exit.cause), false, "a typed failure, not a defect");
   const error = Cause.squash(exit.cause);
   assert.ok(error instanceof SewedError, String(error));
-  if (!(error instanceof SewedError)) return;
+  if (!(error instanceof SewedError)) {
+    return;
+  }
   assert.equal(error.code, "Native");
 });
 
-test("a throwing detach is logged and swallowed, and the entry is removed regardless", () => {
-  const registry = Registry.make({
+void test("a throwing detach is logged and swallowed, and the entry is removed regardless", () => {
+  const registry = registryMake({
     owner: "contents",
     hooks: [
-      Registry.hook(NativeGate, {
+      hook(NativeGate, {
         attach: () => {},
         detach: () => {
           throw new Error("native removal failed");
@@ -1908,11 +1941,11 @@ test("a throwing detach is logged and swallowed, and the entry is removed regard
   });
   const remove = registry.install(
     NativeGate,
-    Decision.sync(() => "allow"),
+    sync(() => "allow"),
   );
   const originalLog = console.log;
-  const lines: string[] = [];
-  console.log = (...args: unknown[]) => {
+  const lines: Array<string> = [];
+  console.log = (...args: Array<unknown>) => {
     lines.push(args.map(String).join(" "));
   };
   try {
@@ -1931,12 +1964,12 @@ test("a throwing detach is logged and swallowed, and the entry is removed regard
   assert.equal(registry.resolveSync(NativeGate, {}), "deny");
 });
 
-test("a chain decidable's installs drive its hook through the same door", () => {
-  const calls: string[] = [];
-  const registry = Registry.make({
+void test("a chain decidable's installs drive its hook through the same door", () => {
+  const calls: Array<string> = [];
+  const registry = registryMake({
     owner: "contents",
     hooks: [
-      Registry.hook(Headers, {
+      hook(Headers, {
         attach: () => calls.push("attach"),
         detach: () => calls.push("detach"),
       }),
@@ -1952,14 +1985,14 @@ test("a chain decidable's installs drive its hook through the same door", () => 
   assert.deepEqual(calls, ["attach", "detach"]);
 });
 
-test("two hooks for one decidable fail at construction", () => {
+void test("two hooks for one decidable fail at construction", () => {
   assert.throws(
     () =>
-      Registry.make({
+      registryMake({
         owner: "contents",
         hooks: [
-          Registry.hook(NativeGate, { attach: () => {}, detach: () => {} }),
-          Registry.hook(NativeGate, { attach: () => {}, detach: () => {} }),
+          hook(NativeGate, { attach: () => {}, detach: () => {} }),
+          hook(NativeGate, { attach: () => {}, detach: () => {} }),
         ],
       }),
     /Decidable "contents\/test-native-gate" already has a native hook/,
@@ -1972,7 +2005,7 @@ test("two hooks for one decidable fail at construction", () => {
 // internal that means "any decidable" carries no owner in its type either. What a wrong-owner
 // install used to do is the reason it is refused at all: it registered, was never consulted, and
 // left its decidable answering the fallback forever — a close guard that silently does not guard.
-const WindowGuard = Decision.decidable({
+const WindowGuard = decidable({
   key: "window/test-close",
   owner: "window",
   event: Schema.Struct({ windowId: Schema.String }),
@@ -1985,7 +2018,7 @@ const WindowGuard = Decision.decidable({
 
 // Declares a `failure`, unlike `WindowGuard`, so the two tell apart which of the two answers a
 // foreign `resolveSync` reaches for.
-const WindowFailing = Decision.decidable({
+const WindowFailing = decidable({
   key: "window/test-close-failing",
   owner: "window",
   event: Schema.Struct({ windowId: Schema.String }),
@@ -1997,7 +2030,7 @@ const WindowFailing = Decision.decidable({
   order: ["deny", "allow"],
 });
 
-const WindowChain = Decision.decidable({
+const WindowChain = decidable({
   key: "window/test-close-chain",
   owner: "window",
   event: Schema.Struct({
@@ -2017,15 +2050,15 @@ const WindowChain = Decision.decidable({
 
 const isProtocol = (error: unknown) => error instanceof SewedError && error.code === "Protocol";
 
-test("an owner refuses another owner's decidable", async (t) => {
-  const contents = Registry.make({ owner: "contents" });
-  const deny = Decision.sync(() => "deny");
+void test("an owner refuses another owner's decidable", async (t) => {
+  const contents = registryMake({ owner: "contents" });
+  const deny = sync(() => "deny");
   // The doors a *consumer* reaches: both installs, and the two declarations a registry applies when
   // it is built. All four throw, because nothing has been registered and nothing native has run by
   // the time they fire, so the loudest failure is the right one. The three resolutions are not here
   // — every one of their call sites is inside a native Electron callback, so they refuse in the
   // shapes those callbacks can survive; see the four tests below.
-  const doors: readonly { readonly name: string; readonly run: () => unknown }[] = [
+  const doors: ReadonlyArray<{ readonly name: string; readonly run: () => void }> = [
     {
       name: "install",
       run: () => {
@@ -2043,14 +2076,14 @@ test("an owner refuses another owner's decidable", async (t) => {
     {
       name: "a foreign fallback override at make",
       run: () =>
-        Registry.make({ owner: "contents", fallbacks: [Registry.fallback(WindowGuard, "deny")] }),
+        registryMake({ owner: "contents", fallbacks: [registryFallback(WindowGuard, "deny")] }),
     },
     {
       name: "a foreign native hook at make",
       run: () =>
-        Registry.make({
+        registryMake({
           owner: "contents",
-          hooks: [Registry.hook(WindowGuard, { attach: () => {}, detach: () => {} })],
+          hooks: [hook(WindowGuard, { attach: () => {}, detach: () => {} })],
         }),
     },
   ];
@@ -2069,8 +2102,8 @@ test("an owner refuses another owner's decidable", async (t) => {
 // happens before `run` is entered and the `failed()` reply that answers the native callback never
 // runs at all — after `event.preventDefault()` has already been called on it.
 
-test("a foreign resolveAsync refuses inside the Effect, not at the call site", async () => {
-  const contents = Registry.make({ owner: "contents" });
+void test("a foreign resolveAsync refuses inside the Effect, not at the call site", async () => {
+  const contents = registryMake({ owner: "contents" });
   let resolution: Effect.Effect<"deny" | "allow"> | undefined;
   assert.doesNotThrow(() => {
     // @ts-expect-error This foreign decidable must be refused at runtime as well as by its owner type.
@@ -2079,7 +2112,9 @@ test("a foreign resolveAsync refuses inside the Effect, not at the call site", a
   assert.ok(resolution !== undefined);
   const exit = await Effect.runPromiseExit(resolution);
   assert.equal(exit._tag, "Failure");
-  if (exit._tag !== "Failure") return;
+  if (exit._tag !== "Failure") {
+    return;
+  }
   // A defect of an Effect the call sites already contain, not an exception they never see.
   assert.equal(Cause.hasDies(exit.cause), true);
   const error = Cause.squash(exit.cause);
@@ -2090,12 +2125,10 @@ test("a foreign resolveAsync refuses inside the Effect, not at the call site", a
   );
 });
 
-test("a foreign resolveChain refuses inside the Effect, not at the call site", async () => {
-  const contents = Registry.make({ owner: "contents" });
+void test("a foreign resolveChain refuses inside the Effect, not at the call site", async () => {
+  const contents = registryMake({ owner: "contents" });
   let resolution:
-    | Effect.Effect<
-        Decision.ChainOutcome<{ url: string; headers: Record<string, string> }, unknown>
-      >
+    | Effect.Effect<ChainOutcome<{ url: string; headers: Record<string, string> }, unknown>>
     | undefined;
   assert.doesNotThrow(() => {
     // @ts-expect-error This foreign decidable must be refused at runtime as well as by its owner type.
@@ -2104,7 +2137,9 @@ test("a foreign resolveChain refuses inside the Effect, not at the call site", a
   assert.ok(resolution !== undefined);
   const exit = await Effect.runPromiseExit(resolution);
   assert.equal(exit._tag, "Failure");
-  if (exit._tag !== "Failure") return;
+  if (exit._tag !== "Failure") {
+    return;
+  }
   assert.equal(Cause.hasDies(exit.cause), true);
   const error = Cause.squash(exit.cause);
   assert.ok(isProtocol(error), String(error));
@@ -2115,10 +2150,10 @@ test("a foreign resolveChain refuses inside the Effect, not at the call site", a
 });
 
 /** Captures what `Effect.runFork`'s default logger writes, the way the detach-log test does. */
-const captureLog = (run: () => void): string[] => {
-  const lines: string[] = [];
+const captureLog = (run: () => void): Array<string> => {
+  const lines: Array<string> = [];
   const originalLog = console.log;
-  console.log = (...args: unknown[]) => {
+  console.log = (...args: Array<unknown>) => {
     lines.push(args.map(String).join(" "));
   };
   try {
@@ -2135,28 +2170,33 @@ const captureLog = (run: () => void): string[] => {
  * until the line appears rather than sleeping for a guessed interval, and gives up after a bound so
  * a missing line fails the assertion instead of hanging the suite.
  */
-const captureLogUntil = async (text: string, run: () => void): Promise<string[]> => {
-  const lines: string[] = [];
+const captureLogUntil = async (text: string, run: () => void): Promise<Array<string>> => {
+  const lines: Array<string> = [];
   const originalLog = console.log;
-  console.log = (...args: unknown[]) => {
+  console.log = (...args: Array<unknown>) => {
     lines.push(args.map(String).join(" "));
   };
   try {
     run();
-    for (let attempt = 0; attempt < 100 && !lines.some((line) => line.includes(text)); attempt += 1)
+    for (
+      let attempt = 0;
+      attempt < 100 && !lines.some((line) => line.includes(text));
+      attempt += 1
+    ) {
       await Effect.runPromise(Effect.yieldNow);
+    }
   } finally {
     console.log = originalLog;
   }
   return lines;
 };
 
-test("a foreign resolveSync answers the decidable's failure and says so", () => {
+void test("a foreign resolveSync answers the decidable's failure and says so", () => {
   // `resolveSync` answers inside the callback, so it can neither throw nor fail an Effect. It
   // answers what the decidable itself declares a broken decider contributes — `deny` here, which is
   // fail-closed for every guard in the catalog — and says so on every single resolution, because
   // the failure this task exists to end is the one that leaves no trace.
-  const contents = Registry.make({ owner: "contents" });
+  const contents = registryMake({ owner: "contents" });
   let answer: "deny" | "allow" | undefined;
   const lines = captureLog(() => {
     // @ts-expect-error This foreign decidable must be refused at runtime as well as by its owner type.
@@ -2176,8 +2216,8 @@ test("a foreign resolveSync answers the decidable's failure and says so", () => 
   );
 });
 
-test("a foreign resolveSync answers its fallback when it declares no failure", () => {
-  const contents = Registry.make({ owner: "contents" });
+void test("a foreign resolveSync answers its fallback when it declares no failure", () => {
+  const contents = registryMake({ owner: "contents" });
   let answer: "deny" | "allow" | undefined;
   const lines = captureLog(() => {
     // @ts-expect-error This foreign decidable must be refused at runtime as well as by its owner type.
@@ -2190,14 +2230,14 @@ test("a foreign resolveSync answers its fallback when it declares no failure", (
   );
 });
 
-test("a close gate handed a foreign decidable denies instead of throwing", async () => {
+void test("a close gate handed a foreign decidable denies instead of throwing", async () => {
   // The type refuses this pairing now (`decision-types.ts`), which is what makes it unreachable.
   // This is the other half: if it is reached anyway — from JavaScript, or through a future edit —
   // the gate must behave like a gate whose decision failed, not crash Electron's own listener.
-  const contents = Registry.make({ owner: "contents" });
+  const contents = registryMake({ owner: "contents" });
   let approved = 0;
   const lines = await captureLogUntil("Close gate failed; request denied", () => {
-    const gate = CloseGate.make(
+    const gate = closeGateMake(
       () => {
         approved += 1;
       },
@@ -2216,12 +2256,12 @@ test("a close gate handed a foreign decidable denies instead of throwing", async
   );
 });
 
-test("a native answer handed a foreign resolution still replies with its closed form", async () => {
-  const contents = Registry.make({ owner: "contents" });
+void test("a native answer handed a foreign resolution still replies with its closed form", async () => {
+  const contents = registryMake({ owner: "contents" });
   let replied: string | undefined;
   let failedCalls = 0;
   const lines = await captureLogUntil("was not answered; falling back", () => {
-    NativeAnswer.run({
+    nativeAnswerRun({
       label: WindowGuard.key,
       // @ts-expect-error This foreign decidable must be refused at runtime as well as by its owner type.
       resolution: contents.resolveAsync(WindowGuard, { windowId: "w1" }),
@@ -2243,14 +2283,14 @@ test("a native answer handed a foreign resolution still replies with its closed 
   );
 });
 
-test("the refusal names both owners", () => {
-  const contents = Registry.make({ owner: "contents" });
+void test("the refusal names both owners", () => {
+  const contents = registryMake({ owner: "contents" });
   assert.throws(
     () =>
       contents.install(
         // @ts-expect-error This foreign decidable must be refused at runtime as well as by its owner type.
         WindowGuard,
-        Decision.sync(() => "deny"),
+        sync(() => "deny"),
       ),
     (error: unknown) =>
       error instanceof SewedError &&
@@ -2263,9 +2303,9 @@ test("the refusal names both owners", () => {
   );
 });
 
-test("a foreign decidable refused through decide is a Protocol failure, not a defect", async () => {
-  const registry = Registry.make({ owner: "contents" });
-  const decide = Registry.decide(registry, { isClosed: () => false });
+void test("a foreign decidable refused through decide is a Protocol failure, not a defect", async () => {
+  const registry = registryMake({ owner: "contents" });
+  const decide = registryDecide(registry, { isClosed: () => false });
   const exit = await Effect.runPromise(
     Effect.provide(
       Effect.exit(
@@ -2273,35 +2313,39 @@ test("a foreign decidable refused through decide is a Protocol failure, not a de
           decide(
             // @ts-expect-error This foreign decidable must be refused at runtime as well as by its owner type.
             WindowGuard,
-            Decision.sync(() => "deny"),
+            sync(() => "deny"),
           ),
         ),
       ),
-      Testing.main,
+      main,
     ),
   );
   assert.equal(exit._tag, "Failure");
-  if (exit._tag !== "Failure") return;
+  if (exit._tag !== "Failure") {
+    return;
+  }
   assert.equal(Cause.hasDies(exit.cause), false, "a typed failure, not a defect");
   const error = Cause.squash(exit.cause);
   assert.ok(error instanceof SewedError, String(error));
-  if (!(error instanceof SewedError)) return;
+  if (!(error instanceof SewedError)) {
+    return;
+  }
   assert.equal(error.code, "Protocol");
   assert.ok(error.message.includes("window/test-close"), error.message);
 });
 
-test("a refused install attaches no hook and leaves the decidable's own registry untouched", () => {
-  const windows = Registry.make({ owner: "window" });
-  const attaches: string[] = [];
+void test("a refused install attaches no hook and leaves the decidable's own registry untouched", () => {
+  const windows = registryMake({ owner: "window" });
+  const attaches: Array<string> = [];
   // A hook on the *refusing* registry, for a decidable it does own. `installOne` checks the owner
   // before it reads an entry list and before it can run any `attach`, which is what this half
   // watches: the refused install must leave this registry with nothing attached and nothing
   // registered. (The foreign decidable cannot itself carry a hook here — `Registry.hook` is refused
   // at `make` for another owner's decidable — so this is as close as the shape allows.)
-  const contents = Registry.make({
+  const contents = registryMake({
     owner: "contents",
     hooks: [
-      Registry.hook(NativeGate, {
+      hook(NativeGate, {
         attach: () => attaches.push("attach"),
         detach: () => attaches.push("detach"),
       }),
@@ -2312,7 +2356,7 @@ test("a refused install attaches no hook and leaves the decidable's own registry
       contents.install(
         // @ts-expect-error This foreign decidable must be refused at runtime as well as by its owner type.
         WindowGuard,
-        Decision.sync(() => "deny"),
+        sync(() => "deny"),
       ),
     isProtocol,
   );
@@ -2320,7 +2364,7 @@ test("a refused install attaches no hook and leaves the decidable's own registry
   // Its own owner's decidable still works afterwards, from zero: the refusal touched no state.
   const remove = contents.install(
     NativeGate,
-    Decision.sync(() => "allow"),
+    sync(() => "allow"),
   );
   assert.deepEqual(attaches, ["attach"]);
   remove();
@@ -2330,16 +2374,16 @@ test("a refused install attaches no hook and leaves the decidable's own registry
   assert.equal(windows.resolveSync(WindowGuard, { windowId: "w1" }), "allow");
   windows.install(
     WindowGuard,
-    Decision.sync(() => "deny"),
+    sync(() => "deny"),
   );
   assert.equal(windows.resolveSync(WindowGuard, { windowId: "w1" }), "deny");
 });
 
-test("a registry's owner must be an owner kind", async (t) => {
+void test("a registry's owner must be an owner kind", async (t) => {
   // From JavaScript the type says nothing. A registry built with an owner no decidable can name
   // would refuse everything it was ever handed, for the lifetime of the owner that built it, and
   // say so naming `"undefined"` — so it is refused where it is built instead.
-  const cases: readonly { readonly owner: unknown; readonly why: string }[] = [
+  const cases: ReadonlyArray<{ readonly owner: unknown; readonly why: string }> = [
     { owner: "windo", why: "a misspelled kind" },
     { owner: undefined, why: "no owner at all" },
     { owner: "toString", why: "a property of Object.prototype is not a kind" },
@@ -2348,7 +2392,7 @@ test("a registry's owner must be an owner kind", async (t) => {
     await t.test(why, () => {
       assert.throws(
         // @ts-expect-error JavaScript callers can supply an owner outside the declared owner kinds.
-        () => Registry.make({ owner }),
+        () => registryMake({ owner }),
         (error: unknown) =>
           isProtocol(error) &&
           error instanceof SewedError &&

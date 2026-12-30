@@ -41,6 +41,8 @@ export const State = Schema.Union([
 ]);
 export type State = typeof State.Type;
 
+const segment = (value: string) => encodeURIComponent(value);
+
 /**
  * The update.electronjs.org feed for a repository, platform, architecture, and version. The
  * repository is validated and every path segment is encoded, so no input can escape its segment.
@@ -52,6 +54,5 @@ export const feedUrl = (
   version: string,
 ): string => {
   const { owner, repo, host } = decodeRepository(repository);
-  const segment = (value: string) => encodeURIComponent(value);
   return `https://${host ?? "update.electronjs.org"}/${segment(owner)}/${segment(repo)}/${segment(`${platform}-${arch}`)}/${segment(version)}`;
 };

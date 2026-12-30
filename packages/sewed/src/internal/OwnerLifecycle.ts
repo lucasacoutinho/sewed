@@ -28,8 +28,12 @@ export const ownerLifecycle = <K extends "Worker" | "Utility">(kind: K, scope: S
     const closeScope = () => Effect.runForkWith(context)(Scope.close(scope, Exit.void));
     /** Rejects a pending startup. After readiness only the first crash category is kept. */
     const fail = (error: SewedError, category?: OwnerCrash) => {
-      if (phase._tag === "Running" || phase._tag === "Stopping") crash ??= category;
-      if (phase._tag !== "Starting") return;
+      if (phase._tag === "Running" || phase._tag === "Stopping") {
+        crash ??= category;
+      }
+      if (phase._tag !== "Starting") {
+        return;
+      }
       const { ready } = phase;
       phase = { _tag: "Failed" };
       Deferred.doneUnsafe(ready, Effect.fail(error));
@@ -60,21 +64,27 @@ export const ownerLifecycle = <K extends "Worker" | "Utility">(kind: K, scope: S
         return phase._tag === "Running";
       },
       started(value: Ready) {
-        if (phase._tag !== "Starting") return;
+        if (phase._tag !== "Starting") {
+          return;
+        }
         const { ready } = phase;
         phase = { _tag: "Running" };
         Deferred.doneUnsafe(ready, Effect.succeed(value));
       },
       stop(reason: StopReason) {
-        if (phase._tag === "Starting")
+        if (phase._tag === "Starting") {
           return fail(new SewedError({ code: "Closed", message: `${kind} closed during startup` }));
-        if (phase._tag === "Running" || (phase._tag === "Stopping" && reason !== "scope-closed"))
+        }
+        if (phase._tag === "Running" || (phase._tag === "Stopping" && reason !== "scope-closed")) {
           phase = { _tag: "Stopping", reason };
+        }
       },
       /** A null code means a signal ended the process, or that it never started. */
       onExit(code: number | null, disconnect?: (reason: string) => void) {
         const previous = phase;
-        if (previous._tag === "Exited") return;
+        if (previous._tag === "Exited") {
+          return;
+        }
         phase = { _tag: "Exited" };
         const reason =
           previous._tag === "Stopping"
@@ -82,24 +92,26 @@ export const ownerLifecycle = <K extends "Worker" | "Utility">(kind: K, scope: S
             : previous._tag === "Running"
               ? "exited"
               : "startup-failed";
-        if (previous._tag === "Running" && code !== 0)
+        if (previous._tag === "Running" && code !== 0) {
           crash ??= code === null ? "signal" : "nonzero-exit";
+        }
         diagnostics?.emit({
           _tag: "OwnerClosed",
           ownerId: id,
           reason,
-          ...(code === null ? {} : { exitCode: code }),
-          ...(crash === undefined ? {} : { crash }),
+          ...(code === null ? null : { exitCode: code }),
+          ...(crash === undefined ? null : { crash }),
         });
         const exitCode = code ?? 1;
         const message = `${kind} exited with code ${exitCode}`;
         disconnect?.(message);
         Deferred.doneUnsafe(exited, Effect.succeed(exitCode));
-        if (previous._tag === "Starting")
+        if (previous._tag === "Starting") {
           Deferred.doneUnsafe(
             previous.ready,
             Effect.fail(new SewedError({ code: "Closed", message })),
           );
+        }
         closeScope();
       },
     };

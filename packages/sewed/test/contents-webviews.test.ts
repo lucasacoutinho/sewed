@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { WebContents } from "electron";
 import { Cause, Effect, Exit, Fiber, Stream } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
+import { WebContents as DecidablesWebContents } from "../src/Decidables.ts";
+import { sync } from "../src/Decision.ts";
 import type { MainContext } from "../src/RuntimeContext.ts";
 import { SewedError } from "../src/SewedError.ts";
-import * as Testing from "../src/Testing.ts";
-import * as ContentsRegistry from "../src/internal/ContentsRegistry.ts";
-import * as ContentsWebviews from "../src/internal/ContentsWebviews.ts";
+import { main } from "../src/Testing.ts";
+import {
+  register as contentsRegistryRegister,
+  handleIdOf,
+} from "../src/internal/ContentsRegistry.ts";
+import { install } from "../src/internal/ContentsWebviews.ts";
+import type { Handle } from "../src/internal/ContentsWebviews.ts";
+import { contentsDouble } from "./electron-doubles.ts";
 
 let nextId = 9000;
 /** The webviews whose popup owner is installed and not yet released. */
@@ -23,10 +27,8 @@ type RequestListener = (
 class FakeSession extends EventEmitter {
   beforeRequest: RequestListener | undefined = undefined;
   webRequest = {
-    onBeforeRequest: (...given: readonly unknown[]) => {
-      const listener = given.at(-1);
-      this.beforeRequest =
-        typeof listener === "function" ? (listener as RequestListener) : undefined;
+    onBeforeRequest: (...args: [RequestListener | null] | [object, RequestListener | null]) => {
+      this.beforeRequest = (args.length === 1 ? args[0] : args[1]) ?? undefined;
     },
     onBeforeSendHeaders: () => {},
     onHeadersReceived: () => {},
@@ -73,12 +75,11 @@ class FakeContents extends EventEmitter {
   }
 }
 
-// Test-only bridge: the owner and the core read these members structurally.
-const native = (contents: FakeContents) => contents as unknown as WebContents;
-
 const settled = (done: () => boolean) =>
   Effect.gen(function* () {
-    for (let attempt = 0; attempt < 200 && !done(); attempt++) yield* Effect.sleep(5);
+    for (let attempt = 0; attempt < 200 && !done(); attempt++) {
+      yield* Effect.sleep(5);
+    }
     assert.ok(done(), "the observer did not settle in time");
   });
 
@@ -112,54 +113,49 @@ const navigation = (url: string) => {
 };
 
 const withHost = <A, E>(
-  use: (
-    host: FakeContents,
-    owned: () => readonly ContentsWebviews.Handle[],
-  ) => Effect.Effect<A, E, MainContext>,
+  use: (host: FakeContents, owned: () => ReadonlyArray<Handle>) => Effect.Effect<A, E, MainContext>,
 ) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const host = new FakeContents();
-      const unregister = ContentsRegistry.register(host.id, "host-handle");
-      const installed = ContentsWebviews.install(
-        native(host),
-        yield* Effect.context<MainContext>(),
-        {
-          displayScaleFactor: () => 1,
-          popupsOf: (guest) => {
-            popupOwners.add(guest);
-            return {
-              create: () => {
-                throw new Error("no window module in this test");
-              },
-              popups: Stream.empty,
-              release: () => {
-                popupOwners.delete(guest);
-              },
-            };
-          },
-          imageOf: () => {
-            throw new Error("no image module in this test");
-          },
+      const unregister = contentsRegistryRegister(host.id, "host-handle");
+      const installed = install(contentsDouble(host), yield* Effect.context<MainContext>(), {
+        displayScaleFactor: () => 1,
+        popupsOf: (guest) => {
+          popupOwners.add(guest);
+          return {
+            create: () => {
+              throw new Error("no window module in this test");
+            },
+            popups: Stream.empty,
+            release: () => {
+              popupOwners.delete(guest);
+            },
+          };
         },
-      );
-      const owned: ContentsWebviews.Handle[] = [];
+        imageOf: () => {
+          throw new Error("no image module in this test");
+        },
+      });
+      const owned: Array<Handle> = [];
       const watching = yield* installed.webviews.pipe(
         Stream.runForEach((handle) => Effect.sync(() => owned.push(handle))),
         Effect.forkChild,
       );
       // Attachments nobody keeps, until the subscription above is seen to be live.
-      const warmups: FakeContents[] = [];
+      const warmups: Array<FakeContents> = [];
       yield* until(
         () => owned.length > 0,
         () => {
           const warmup = new FakeContents();
           warmups.push(warmup);
-          host.emit("did-attach-webview", {}, native(warmup));
+          host.emit("did-attach-webview", {}, contentsDouble(warmup));
         },
       );
       yield* Effect.sleep(20);
-      for (const warmup of warmups) warmup.destroy();
+      for (const warmup of warmups) {
+        warmup.destroy();
+      }
       owned.length = 0;
       const result = yield* use(host, () => owned);
       installed.release();
@@ -167,34 +163,34 @@ const withHost = <A, E>(
       unregister();
       assert.equal(host.listenerCount("did-attach-webview"), 0);
       return result;
-    }).pipe(Effect.provide(Testing.main)),
+    }).pipe(Effect.provide(main)),
   );
 
-test("an attached webview is published as a handle registered under its own id", async () => {
+void test("an attached webview is published as a handle registered under its own id", async () => {
   await withHost((host, owned) =>
     Effect.gen(function* () {
       const guest = new FakeContents();
-      host.emit("did-attach-webview", {}, native(guest));
+      host.emit("did-attach-webview", {}, contentsDouble(guest));
       yield* settled(() => owned().length === 1);
       const [webview] = owned();
       assert.ok(webview !== undefined);
       assert.equal(webview.hostId, "host-handle");
-      assert.equal(ContentsRegistry.handleIdOf(guest.id), webview.id);
+      assert.equal(handleIdOf(guest.id), webview.id);
       assert.equal(popupOwners.has(guest), true, "a webview's popups have an owner");
       assert.equal(yield* webview.webContents.userAgent, "agent");
     }),
   );
 });
 
-test("a webview's navigation is denied and reported until a decider on it allows it", async () => {
+void test("a webview's navigation is denied and reported until a decider on it allows it", async () => {
   await withHost((host, owned) =>
     Effect.gen(function* () {
       const guest = new FakeContents();
-      host.emit("did-attach-webview", {}, native(guest));
+      host.emit("did-attach-webview", {}, contentsDouble(guest));
       yield* settled(() => owned().length === 1);
       const [webview] = owned();
       assert.ok(webview !== undefined);
-      const blocked: unknown[] = [];
+      const blocked: Array<unknown> = [];
       const watching = yield* webview.blocked.pipe(
         Stream.runForEach((entry) => Effect.sync(() => blocked.push(entry))),
         Effect.forkChild,
@@ -209,8 +205,8 @@ test("a webview's navigation is denied and reported until a decider on it allows
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* webview.webContents.decide(
-            Decidables.WebContents.Navigation,
-            Decision.sync(() => "allow" as const),
+            DecidablesWebContents.Navigation,
+            sync(() => "allow" as const),
           );
           const allowed = navigation("http://elsewhere/");
           guest.emit("will-navigate", allowed);
@@ -236,16 +232,16 @@ const hostLoad = (guest: FakeContents, url: string, extra: object = {}) =>
     ...extra,
   });
 
-test("a load the host page points a webview at is stopped until its decider allows it", async () => {
+void test("a load the host page points a webview at is stopped until its decider allows it", async () => {
   await withHost((host, owned) =>
     Effect.gen(function* () {
       const guest = new FakeContents();
       guest.url = "";
-      host.emit("did-attach-webview", {}, native(guest));
+      host.emit("did-attach-webview", {}, contentsDouble(guest));
       yield* settled(() => owned().length === 1);
       const [webview] = owned();
       assert.ok(webview !== undefined);
-      const blocked: unknown[] = [];
+      const blocked: Array<unknown> = [];
       const watching = yield* webview.blocked.pipe(
         Stream.runForEach((entry) => Effect.sync(() => blocked.push(entry))),
         Effect.forkChild,
@@ -276,8 +272,8 @@ test("a load the host page points a webview at is stopped until its decider allo
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* webview.webContents.decide(
-            Decidables.WebContents.Navigation,
-            Decision.sync(() => "allow" as const),
+            DecidablesWebContents.Navigation,
+            sync(() => "allow" as const),
           );
           hostLoad(guest, "http://elsewhere/");
           yield* Effect.sleep(20);
@@ -293,18 +289,18 @@ test("a load the host page points a webview at is stopped until its decider allo
   );
 });
 
-test("a destroyed webview closes its handle and releases what it held", async () => {
+void test("a destroyed webview closes its handle and releases what it held", async () => {
   await withHost((host, owned) =>
     Effect.gen(function* () {
       const guest = new FakeContents();
-      host.emit("did-attach-webview", {}, native(guest));
+      host.emit("did-attach-webview", {}, contentsDouble(guest));
       yield* settled(() => owned().length === 1);
       const [webview] = owned();
       assert.ok(webview !== undefined);
       guest.destroy();
       yield* webview.awaitClosed;
       assert.equal(errorOf(yield* Effect.exit(webview.webContents.userAgent)).code, "Closed");
-      yield* settled(() => ContentsRegistry.handleIdOf(guest.id) === undefined);
+      yield* settled(() => handleIdOf(guest.id) === undefined);
       assert.equal(guest.listenerCount("before-input-event"), 0);
       assert.equal(guest.listenerCount("will-navigate"), 0);
       assert.equal(guest.session.listenerCount("will-download"), 0);
@@ -313,12 +309,12 @@ test("a destroyed webview closes its handle and releases what it held", async ()
   );
 });
 
-test("a webview already destroyed when its attachment is reported is not owned", async () => {
+void test("a webview already destroyed when its attachment is reported is not owned", async () => {
   await withHost((host, owned) =>
     Effect.gen(function* () {
       const guest = new FakeContents();
       guest.destroyedNow = true;
-      host.emit("did-attach-webview", {}, native(guest));
+      host.emit("did-attach-webview", {}, contentsDouble(guest));
       yield* Effect.sleep(30);
       assert.equal(owned().length, 0);
     }),

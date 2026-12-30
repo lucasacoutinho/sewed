@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import { Effect } from "effect";
-import * as Decidables from "../src/Decidables.ts";
-import * as Decision from "../src/Decision.ts";
-import * as Testing from "../src/Testing.ts";
-import * as ContentsInput from "../src/internal/ContentsInput.ts";
-import * as ContentsPosture from "../src/internal/ContentsPosture.ts";
-import * as Registry from "../src/internal/DecisionRegistry.ts";
+import { WebContents } from "../src/Decidables.ts";
+import { sync, Pass } from "../src/Decision.ts";
+import { main } from "../src/Testing.ts";
+import { hook, install } from "../src/internal/ContentsInput.ts";
+import type { Contents } from "../src/internal/ContentsInput.ts";
+import { guestFallbacks, rendererFallbacks } from "../src/internal/ContentsPosture.ts";
+import { make as registryMake, decide } from "../src/internal/DecisionRegistry.ts";
+import type { Registry } from "../src/internal/DecisionRegistry.ts";
 
 const event = () => {
   const state = { prevented: false };
@@ -16,7 +18,7 @@ const event = () => {
 
 /** A guest's own registry, built the way `internal/GuestView.ts` builds it. */
 const guestRegistry = (input?: "allow" | "block") =>
-  Registry.make({ owner: "contents", fallbacks: ContentsPosture.guestFallbacks(input) });
+  registryMake({ owner: "contents", fallbacks: guestFallbacks(input) });
 
 /**
  * A window's own registry, built the way `internal/WebContents.ts` builds it: the renderer posture
@@ -26,23 +28,23 @@ const guestRegistry = (input?: "allow" | "block") =>
  * `verify:windows` fixture proves live. Which of this module's two entry points each owner calls
  * stays unproven for the same reason `ContentsPosture`'s own doc records.
  */
-const windowRegistry = (contents: ContentsInput.Contents) => {
-  const registry: Registry.Registry<"contents"> = Registry.make({
+const windowRegistry = (contents: Contents) => {
+  const registry: Registry<"contents"> = registryMake({
     owner: "contents",
-    fallbacks: ContentsPosture.rendererFallbacks(),
-    hooks: [ContentsInput.hook(contents, () => registry)],
+    fallbacks: rendererFallbacks(),
+    hooks: [hook(contents, () => registry)],
   });
   return registry;
 };
 
-test("a decider that answers block prevents keyboard and mouse events, until it is removed", () => {
+void test("a decider that answers block prevents keyboard and mouse events, until it is removed", () => {
   const contents = new EventEmitter();
   const registry = guestRegistry();
   const remove = registry.install(
-    Decidables.WebContents.Input,
-    Decision.sync(() => "block"),
+    WebContents.Input,
+    sync(() => "block"),
   );
-  const gate = ContentsInput.install(contents, registry);
+  const gate = install(contents, registry);
   const key = event();
   const mouse = event();
   contents.emit("before-input-event", key.value, { type: "keyDown", key: "a" });
@@ -59,10 +61,10 @@ test("a decider that answers block prevents keyboard and mouse events, until it 
   gate.uninstall();
 });
 
-test("with no decider installed, the decidable's own fallback allows input", () => {
+void test("with no decider installed, the decidable's own fallback allows input", () => {
   const contents = new EventEmitter();
   const registry = guestRegistry();
-  const gate = ContentsInput.install(contents, registry);
+  const gate = install(contents, registry);
   const key = event();
   const mouse = event();
   contents.emit("before-input-event", key.value, { type: "keyDown", key: "a" });
@@ -72,26 +74,26 @@ test("with no decider installed, the decidable's own fallback allows input", () 
   gate.uninstall();
 });
 
-test("a per-owner fallback override blocks input with no decider installed", () => {
+void test("a per-owner fallback override blocks input with no decider installed", () => {
   const contents = new EventEmitter();
   const registry = guestRegistry("block");
-  const gate = ContentsInput.install(contents, registry);
+  const gate = install(contents, registry);
   const key = event();
   contents.emit("before-input-event", key.value, { type: "keyDown", key: "a" });
   assert.equal(key.state.prevented, true);
   gate.uninstall();
 });
 
-test("the gate resolves each native event with its own kind, so a decider can block one and not the other", () => {
+void test("the gate resolves each native event with its own kind, so a decider can block one and not the other", () => {
   const contents = new EventEmitter();
   const registry = guestRegistry();
   registry.install(
-    Decidables.WebContents.Input,
-    Decision.sync((input: { readonly kind: "key" | "mouse" }) =>
+    WebContents.Input,
+    sync((input: { readonly kind: "key" | "mouse" }) =>
       input.kind === "mouse" ? "block" : "allow",
     ),
   );
-  const gate = ContentsInput.install(contents, registry);
+  const gate = install(contents, registry);
   const key = event();
   const mouse = event();
   contents.emit("before-input-event", key.value, { type: "keyDown", key: "a" });
@@ -101,10 +103,10 @@ test("the gate resolves each native event with its own kind, so a decider can bl
   gate.uninstall();
 });
 
-test("a guest keeps both listeners from construction, with no decider ever installed", () => {
+void test("a guest keeps both listeners from construction, with no decider ever installed", () => {
   const contents = new EventEmitter();
   const registry = guestRegistry();
-  const gate = ContentsInput.install(contents, registry);
+  const gate = install(contents, registry);
   // Unconditional for a guest, and it has to be: `input: "block"` is a posture with no decider
   // behind it, so a guest that waited for one would let every keystroke through until one arrived.
   assert.equal(contents.listenerCount("before-input-event"), 1);
@@ -114,7 +116,7 @@ test("a guest keeps both listeners from construction, with no decider ever insta
   assert.equal(contents.listenerCount("before-mouse-event"), 0);
 });
 
-test("a window's contents carries no input listener until a decider is installed, and loses it with the last one", async () => {
+void test("a window's contents carries no input listener until a decider is installed, and loses it with the last one", async () => {
   const contents = new EventEmitter();
   const registry = windowRegistry(contents);
   assert.equal(
@@ -129,9 +131,9 @@ test("a window's contents carries no input listener until a decider is installed
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        yield* Registry.decide(registry, { isClosed: () => false })(
-          Decidables.WebContents.Input,
-          Decision.sync(() => {
+        yield* decide(registry, { isClosed: () => false })(
+          WebContents.Input,
+          sync(() => {
             consulted += 1;
             return "block";
           }),
@@ -144,7 +146,7 @@ test("a window's contents carries no input listener until a decider is installed
         assert.equal(key.state.prevented, true);
         assert.equal(mouse.state.prevented, true);
       }),
-    ).pipe(Effect.provide(Testing.main)),
+    ).pipe(Effect.provide(main)),
   );
   assert.equal(
     contents.listenerCount("before-input-event"),
@@ -158,16 +160,16 @@ test("a window's contents carries no input listener until a decider is installed
   assert.equal(consulted, 2, "a key event after the scope closed consults nothing");
 });
 
-test("a second decider on a window's contents does not attach a second pair of listeners", () => {
+void test("a second decider on a window's contents does not attach a second pair of listeners", () => {
   const contents = new EventEmitter();
   const registry = windowRegistry(contents);
   const removeFirst = registry.install(
-    Decidables.WebContents.Input,
-    Decision.sync(() => Decision.Pass),
+    WebContents.Input,
+    sync(() => Pass),
   );
   const removeSecond = registry.install(
-    Decidables.WebContents.Input,
-    Decision.sync(() => "block"),
+    WebContents.Input,
+    sync(() => "block"),
   );
   assert.equal(contents.listenerCount("before-input-event"), 1);
   assert.equal(contents.listenerCount("before-mouse-event"), 1);
