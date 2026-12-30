@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Effect, Fiber, Stream } from "effect";
+import { Deferred, Effect, Fiber, Stream } from "effect";
 import { Updater as UpdaterContract } from "../src/index.ts";
 import { Capability, NativeTheme, Updater } from "../src/desktop.ts";
 import * as Testing from "../src/Testing.ts";
@@ -186,11 +186,13 @@ test("Portable NativeTheme reads state, updates source, and streams changes on T
         assert.equal(initial.source, "system");
         assert.equal(initial.shouldUseDarkColors, false);
 
+        const subscribed = yield* Deferred.make<void>();
         const collector = yield* Stream.take(NativeTheme.state, 3).pipe(
+          Stream.tap(() => Deferred.succeed(subscribed, undefined)),
           Stream.runCollect,
           Effect.forkScoped,
         );
-        yield* Effect.sleep("10 millis");
+        yield* Deferred.await(subscribed);
         yield* NativeTheme.setSource("dark");
         memory.setNativeTheme({ shouldUseHighContrastColors: true });
 
