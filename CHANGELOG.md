@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-30)
 
 - Worker RPC now preserves client state, constructs wrapped handlers once, and applies the same concurrency limit with diagnostics on or off.
 - Binary RPC checks byte fields across JavaScript realms without allocating a string per field. Split MessagePack streams reuse the encoder buffer. The benchmark reports byte batches and process CPU time separately.
@@ -9,6 +9,8 @@
 - Long-lived Electrobun windows can open more than 65,535 channels. Production starters allow the loopback bridge, and native builds with declared utilities retain Bun.
 - Vite and the desktop builder run project-local CLIs. Electrobun restarts signal the development process tree.
 - The builder packages the declared main, workers and utilities, and writes Electron updater settings before creating installers.
+- The React adapter keeps the last committed store when React abandons a render. The builder and Forge adapters now describe the supported configuration values more precisely.
+- Update all installed `@sewed/*` packages together to `1.3.0` and pin Effect to `4.2.3`. The Electron starter uses Electron `45.8.3`, Vite `8.4.6` and TypeScript `7.1.2`.
 
 ## 1.2.0 (2026-12-13)
 

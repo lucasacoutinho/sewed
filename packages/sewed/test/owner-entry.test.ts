@@ -62,6 +62,8 @@ void test("file launchers boot standalone owners without loading a second runtim
       child.postMessage({ _tag: "Shutdown" });
     } else {
       child.send({ _tag: "Shutdown" });
+      // An acknowledgement can be in the same IPC read as Shutdown.
+      child.send({ _tag: "DiagnosticsAck" });
     }
     assert.equal((await exit)[0], 0);
   }

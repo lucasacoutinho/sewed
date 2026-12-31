@@ -193,7 +193,13 @@ export const bootSubprocessUtility = (preloaded: EntryModule, data: unknown) => 
       ),
       Effect.ensuring(
         Effect.sync(() => {
-          process.disconnect?.();
+          // Node 24 dispatches IPC messages on nextTick. A diagnostics ack can already
+          // be queued behind Shutdown and needs the channel until that queue drains.
+          setImmediate(() => {
+            if (process.connected !== false) {
+              process.disconnect?.();
+            }
+          });
         }),
       ),
     ),

@@ -1,11 +1,18 @@
 packages:
   - packages/*
   - website
+# Exact releases tested for 1.3.0 during pnpm's 24-hour waiting period.
+minimumReleaseAgeExclude:
+  - "@fontsource-variable/inter@6.0.2"
+  - "@fontsource-variable/jetbrains-mono@6.0.2"
+  - "effect@4.2.3"
+  - "electron@45.8.3"
 allowBuilds:
   electron: true
   esbuild: true
 overrides:
-  # SVGO 4 and css-select 6 still request css-what 7.
+  # SVGO 4 requests css-select 6, which pulls in domutils 3. The fixes start in 4.1.
+  "svgo@4.1.0>css-select": 7.0.0
   css-what@^7: 8.1.0
-  postcss-selector-parser@<7.1.6: ^7.1.6
+  postcss-selector-parser@<7.2.1: 7.2.1
   "@napi-rs/wasm-runtime@1.2.4>@emnapi/runtime": "1.11.3"

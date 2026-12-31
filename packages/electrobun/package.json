@@ -1,6 +1,6 @@
 {
   "name": "@sewed/electrobun",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Electrobun 2.x host runtime and native APIs for Sewed",
   "homepage": "https://lucasacoutinho.github.io/sewed/",
   "bugs": {
@@ -44,10 +44,10 @@
   },
   "devDependencies": {
     "@sewed/core": "workspace:*",
-    "effect": "4.2.1"
+    "effect": "4.2.3"
   },
   "peerDependencies": {
-    "@sewed/core": "1.2.0",
-    "effect": "4.2.1"
+    "@sewed/core": "1.3.0",
+    "effect": "4.2.3"
   }
 }

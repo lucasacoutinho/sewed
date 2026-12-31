@@ -21,22 +21,22 @@
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.4.0",
-    "@effect/tsgo": "0.77.1",
+    "@effect/tsgo": "0.81.1",
     "@lucasacoutinho/tiacore": "3.0.1",
-    "@types/node": "^24.19.5",
-    "@types/react": "^19.3.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "electron": "45.7.0",
+    "electron": "45.8.3",
     "esbuild": "^0.28.2",
-    "oxfmt": "^0.82.0",
+    "oxfmt": "^0.85.0",
     "oxlint": "1.100.0",
-    "tinyexec": "1.5.1",
+    "tinyexec": "1.6.0",
     "tsrs": "7.1.0",
-    "tsx": "^4.23.15",
-    "typescript": "7.0.2"
+    "tsx": "^4.23.18",
+    "typescript": "7.1.2"
   },
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@12.29.0"
+  "packageManager": "pnpm@12.31.0"
 }

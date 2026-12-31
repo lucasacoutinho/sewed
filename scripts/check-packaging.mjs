@@ -17,7 +17,7 @@ if (process.argv.length !== 2) {
   process.exit(2);
 }
 
-const forgeVersion = "8.0.1";
+const forgeVersion = "8.1.2";
 const name = "sewed-packaged";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const packagesDirectory = join(root, "packages");

@@ -359,7 +359,7 @@ decidable(Sync);
 // A transforming codec cannot describe an answer: resolution decodes synchronously, inside
 // Electron's own callback, so a codec whose Encoded type differs from its Type has no decoded shape
 // to hand back there. `Schema.Codec` is what makes that a declaration-time error.
-decidable({
+decidable<Record<string, never>, number, "sync", "first", "contents">({
   key: "contents/types-transforming",
   owner: "contents",
   event: Schema.Struct({}),

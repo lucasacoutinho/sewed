@@ -1,6 +1,6 @@
 {
   "name": "@sewed/builder",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Unified desktop builder and update-feed generator for Sewed Electron and Electrobun apps",
   "homepage": "https://lucasacoutinho.github.io/sewed/",
   "bugs": {
@@ -38,12 +38,12 @@
   "devDependencies": {
     "@sewed/core": "workspace:*",
     "@sewed/electrobun": "workspace:*",
-    "effect": "4.2.1"
+    "effect": "4.2.3"
   },
   "peerDependencies": {
-    "@sewed/core": "1.2.0",
-    "@sewed/electrobun": "1.2.0",
-    "effect": "4.2.1"
+    "@sewed/core": "1.3.0",
+    "@sewed/electrobun": "1.3.0",
+    "effect": "4.2.3"
   },
   "peerDependenciesMeta": {
     "@sewed/electrobun": {

@@ -15,20 +15,20 @@
   "dependencies": {
     "@sewed/core": "{{version}}",
     "@sewed/react": "{{version}}",
-    "effect": "4.2.1",
+    "effect": "4.2.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.77.1",
+    "@effect/tsgo": "0.81.1",
     "@sewed/vite": "{{version}}",
-    "@types/node": "^24.19.5",
-    "@types/react": "^19.3.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
-    "electron": "45.7.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "45.8.3",
     "esbuild": "^0.28.2",
-    "typescript": "7.0.2",
-    "vite": "8.4.2"
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
   }
 }

@@ -4578,6 +4578,8 @@ The macOS dock menu: commands, checkboxes, radios, separators and submenus, with
 ```ts
 const DockOptions: Schema.Struct<{
     readonly items: Schema.NonEmptyArray<Schema.suspend<Schema.Codec<Submenu | {
+        readonly kind: "separator";
+    } | {
         readonly id: string;
         readonly label: string;
         readonly enabled?: boolean;
@@ -4624,9 +4626,9 @@ const DockOptions: Schema.Struct<{
         };
         readonly kind: "radio";
         readonly checked: boolean;
-    } | {
-        readonly kind: "separator";
     }, Submenu | {
+        readonly kind: "separator";
+    } | {
         readonly id: string;
         readonly label: string;
         readonly enabled?: boolean;
@@ -4673,8 +4675,6 @@ const DockOptions: Schema.Struct<{
         };
         readonly kind: "radio";
         readonly checked: boolean;
-    } | {
-        readonly kind: "separator";
     }, never, never>>>;
 }>;
 type DockOptions = typeof DockOptions.Type;
@@ -4775,6 +4775,8 @@ type ItemUpdate = typeof ItemUpdate.Type;
 ```ts
 const PopupOptions: Schema.Struct<{
     readonly items: Schema.NonEmptyArray<Schema.suspend<Schema.Codec<Submenu | {
+        readonly kind: "separator";
+    } | {
         readonly id: string;
         readonly label: string;
         readonly enabled?: boolean;
@@ -4821,9 +4823,9 @@ const PopupOptions: Schema.Struct<{
         };
         readonly kind: "radio";
         readonly checked: boolean;
-    } | {
-        readonly kind: "separator";
     }, Submenu | {
+        readonly kind: "separator";
+    } | {
         readonly id: string;
         readonly label: string;
         readonly enabled?: boolean;
@@ -4870,8 +4872,6 @@ const PopupOptions: Schema.Struct<{
         };
         readonly kind: "radio";
         readonly checked: boolean;
-    } | {
-        readonly kind: "separator";
     }, never, never>>>;
     readonly position: Schema.optionalKey<Schema.Struct<{
         readonly x: Schema.Finite;
@@ -11436,14 +11436,14 @@ const activity: {
         readonly kind: "will-continue";
         readonly type: string;
     } | {
+        readonly kind: "continue-error";
+        readonly type: string;
+        readonly error: string;
+    } | {
         readonly kind: "continue" | "update-state" | "was-continued";
         readonly type: string;
         readonly userInfo: Schema.Json;
         readonly webpageUrl?: string;
-    } | {
-        readonly kind: "continue-error";
-        readonly type: string;
-        readonly error: string;
     }, SewedError, MainContext>;
 };
 ```
@@ -19462,7 +19462,7 @@ interface Span extends Diagnostics.TraceSpan {
 ### `sewedDevTools`
 
 ```ts
-const sewedDevTools: (options: SewedViteOptions) => vite.Plugin<any>;
+const sewedDevTools: (options: SewedViteOptions) => ReturnType<typeof sewed>;
 ```
 
 ## `@sewed/forge`

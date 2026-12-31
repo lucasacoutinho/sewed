@@ -4,16 +4,16 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { SyntaxKind } from "typescript/unstable/ast";
-import { isExportDeclaration, isSourceFile } from "typescript/unstable/ast/is";
+import { SyntaxKind } from "typescript/ast";
+import { isExportDeclaration, isSourceFile } from "typescript/ast/is";
 import {
   createScanner,
   getLeadingCommentRanges,
   skipTrivia,
   tokenIsIdentifierOrKeyword,
-} from "typescript/unstable/ast/scanner";
+} from "typescript/ast/scanner";
 import { referenceNotes } from "./internal/reference-notes.mjs";
-import { API, SymbolFlags } from "typescript/unstable/sync";
+import { API, SymbolFlags } from "typescript/sync";
 import { readManifest, readObject, typedExports } from "./internal/package-manifest.mjs";
 
 const args = process.argv.slice(2);
@@ -232,7 +232,7 @@ const format = async (file) => {
   });
 };
 
-/** @param {import("typescript/unstable/ast").Node} node */
+/** @param {import("typescript/ast").Node} node */
 const sourceFileOf = (node) => {
   let current = node;
   while (!isSourceFile(current)) {
@@ -241,7 +241,7 @@ const sourceFileOf = (node) => {
   return current;
 };
 
-/** Whether an import or export declaration, or the clause around it, is `type`-only. @param {import("typescript/unstable/ast").Node} node */
+/** Whether an import or export declaration, or the clause around it, is `type`-only. @param {import("typescript/ast").Node} node */
 const typeOnlyClause = (node) => {
   for (let current = node; current.kind !== SyntaxKind.SourceFile; current = current.parent) {
     if ("isTypeOnly" in current && current.isTypeOnly === true) {
@@ -251,7 +251,7 @@ const typeOnlyClause = (node) => {
   return false;
 };
 
-/** Whether a module names an export itself, by declaration or by a named re-export. @param {import("typescript/unstable/sync").Symbol} module @param {string} name */
+/** Whether a module names an export itself, by declaration or by a named re-export. @param {import("typescript/sync").Symbol} module @param {string} name */
 const declares = (module, name) =>
   [...module.getExports().keys()].some((key) => String(key) === name);
 
@@ -275,7 +275,7 @@ writeFileSync(
 const api = new API({ cwd: root });
 
 try {
-  const project = api.updateSnapshot({ openProject: config }).getProject(config);
+  const project = api.createSnapshot({ openProjects: [config] }).getConfiguredProject(config);
   if (project === undefined) {
     throw new Error("The compiler opened no project for the reference");
   }
@@ -343,14 +343,14 @@ try {
     return typeOnly;
   };
 
-  /** Follows one export to its original declarations. @param {string} file @param {import("typescript/unstable/sync").Symbol} symbol @returns {Member | undefined} */
+  /** Follows one export to its original declarations. @param {string} file @param {import("typescript/sync").Symbol} symbol @returns {Member | undefined} */
   const memberOf = (file, symbol) => {
     const module = moduleOf(file).symbol;
     const own = module !== undefined && declares(module, symbol.name);
     let typeOnly = own ? false : (starTypeOnly(file, symbol.name, new Set()) ?? false);
-    /** @type {{ node: import("typescript/unstable/ast").Node; name: string }[]} */
+    /** @type {{ node: import("typescript/ast").Node; name: string }[]} */
     const declared = [];
-    /** A name may be both declared and forwarded: a type beside `export { value as Name }`. @param {import("typescript/unstable/sync").Symbol} from */
+    /** A name may be both declared and forwarded: a type beside `export { value as Name }`. @param {import("typescript/sync").Symbol} from */
     const collect = (from) => {
       for (const handle of from.declarations) {
         const node = handle.resolve(project);

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -583,7 +591,8 @@ void test("unsupported worker/utility configurations fail clearly while valid no
 });
 
 void test("resolveBuilderTool resolves manifest bin scripts via Node and preserves native tools and overrides", () => {
-  const root = mkdtempSync(join(tmpdir(), "sewed-builder-toolcli-"));
+  // Node resolves package manifests through symlinks, including /var on macOS.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sewed-builder-toolcli-")));
   try {
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fixture-app" }));
     const ebPkg = join(root, "node_modules", "electron-builder");

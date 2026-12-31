@@ -11,7 +11,7 @@ Use Node.js 24 or later. Choose your package manager to create an Electron app, 
 ### npm
 
 ```sh
-npm create @sewed@1.2.0 my-app
+npm create @sewed@1.3.0 my-app
 cd my-app
 npm install
 npm run dev
@@ -20,7 +20,7 @@ npm run dev
 ### pnpm
 
 ```sh
-pnpm dlx @sewed/create@1.2.0 my-app
+pnpm dlx @sewed/create@1.3.0 my-app
 cd my-app
 pnpm install
 pnpm run dev
@@ -29,7 +29,7 @@ pnpm run dev
 ### Bun
 
 ```sh
-bunx @sewed/create@1.2.0 my-app
+bunx @sewed/create@1.3.0 my-app
 cd my-app
 bun install
 bun run dev
@@ -37,7 +37,7 @@ bun run dev
 
 [How Sewed works](docs/overview.md) · [Electron walkthrough](docs/getting-started.md) · [Electrobun walkthrough](docs/electrobun.md)
 
-Sewed 1.2.0 uses Effect 4.2.1 and supports Electron 41 through 45 and Electrobun 2.x.
+Sewed 1.3.0 uses Effect 4.2.3 and supports Electron 41 through 45 and Electrobun 2.x.
 
 ## Electron example
 
@@ -135,7 +135,7 @@ pnpm check:consumer   # packs all tarballs and tests fresh and frozen scaffolded
 pnpm check:packaging  # packages a scaffolded app with Electron Forge and boots it
 ```
 
-The workspace pins Effect 4.2.1. Keep the Effect version from your starter when using a published release.
+The workspace pins Effect 4.2.3. Keep the Effect version from your starter when using a published release.
 
 Run `pnpm build` before `pnpm lint` so the type-aware rules in [Cloudflare's Oxlint preset](https://github.com/cloudflare/oxlint-config) can resolve workspace declarations. To check one file or directory, run `pnpm exec oxlint <path>`. Compiler diagnostics stay with `pnpm test` and `pnpm website:check`, which use the workspace and Astro project settings.
 

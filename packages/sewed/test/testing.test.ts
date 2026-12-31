@@ -268,12 +268,10 @@ void test("a payload the client's own schema refuses fails Protocol on a stream-
         // test above does: a stream-shaped operation's payload is checked eagerly, before the
         // Stream value even exists, so the refusal must surface as a typed Stream.fail, not a
         // thrown exception.
-        return yield* (
-          strict
-            // @ts-expect-error Exercise invalid input that JavaScript callers can supply.
-            .events({ filter: undefined })
-            .pipe(Stream.runCollect, Effect.flip)
-        );
+        return yield* strict
+          // @ts-expect-error Exercise invalid input that JavaScript callers can supply.
+          .events({ filter: undefined })
+          .pipe(Stream.runCollect, Effect.flip);
       }).pipe(Effect.provide(testingClient(Strict, handlers))),
     ),
   );

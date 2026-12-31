@@ -1,6 +1,6 @@
 {
   "name": "@sewed/core",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Typed desktop applications with Effect, Electron and Electrobun",
   "homepage": "https://lucasacoutinho.github.io/sewed/",
   "bugs": {
@@ -60,11 +60,11 @@
     "access": "public"
   },
   "devDependencies": {
-    "effect": "4.2.1",
-    "electron": "45.7.0"
+    "effect": "4.2.3",
+    "electron": "45.8.3"
   },
   "peerDependencies": {
-    "effect": "4.2.1",
+    "effect": "4.2.3",
     "electron": ">=41 <46"
   },
   "peerDependenciesMeta": {
